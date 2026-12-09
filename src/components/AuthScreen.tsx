@@ -20,7 +20,11 @@ const HEADER_MODULES: Array<{ id: VisionModuleId; label: string }> = [
 
 interface AuthScreenProps {
   onGoogleSignIn: (ctx: { rol: UserRole; sinifDuzeyi?: string }) => void;
-  onEmailSignIn: (email: string, password: string) => void;
+  onEmailSignIn: (
+    email: string,
+    password: string,
+    ctx?: { rol: UserRole; sinifDuzeyi?: string }
+  ) => void;
   onEmailSignUp: (params: {
     email: string;
     password: string;
@@ -92,7 +96,10 @@ export function AuthScreen({
     }
 
     if (authTab === 'login') {
-      onEmailSignIn(email, password);
+      onEmailSignIn(email, password, {
+        rol: selectedRole,
+        sinifDuzeyi: selectedRole === 'ogrenci' ? sinifDuzeyi : undefined,
+      });
       return;
     }
 

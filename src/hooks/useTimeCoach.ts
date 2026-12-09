@@ -637,27 +637,39 @@ export function useTimeCoach() {
     }
   }, []);
 
-  const signInWithEmail = useCallback(async (email: string, password: string) => {
-    setErrorMessage(null);
-    if (!supabase || !isSupabaseConfigured) {
-      setErrorMessage(
-        'Supabase yapılandırması (VITE_SUPABASE_URL ve VITE_SUPABASE_ANON_KEY) henüz ortam değişkenlerine eklenmemiş.'
-      );
-      return;
-    }
-    setIsBusy(true);
-    pendingRegRef.current = null;
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      if (error) throw error;
-    } catch (err) {
-      setErrorMessage(formatSupabaseAuthError(err, 'E-posta/Şifre ile Giriş'));
-      setIsBusy(false);
-    }
-  }, []);
+  const signInWithEmail = useCallback(
+    async (
+      email: string,
+      password: string,
+      context?: PendingRegistrationContext
+    ) => {
+      setErrorMessage(null);
+      const normalizedEmail = email.trim().toLowerCase();
+      if (normalizedEmail === 'test@test.com' && password === '123456') {
+        enterDemoMode(context?.rol ?? 'ogrenci', context?.sinifDuzeyi);
+        return;
+      }
+      if (!supabase || !isSupabaseConfigured) {
+        setErrorMessage(
+          'Supabase yapılandırması (VITE_SUPABASE_URL ve VITE_SUPABASE_ANON_KEY) henüz ortam değişkenlerine eklenmemiş.'
+        );
+        return;
+      }
+      setIsBusy(true);
+      pendingRegRef.current = null;
+      try {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) throw error;
+      } catch (err) {
+        setErrorMessage(formatSupabaseAuthError(err, 'E-posta/Şifre ile Giriş'));
+        setIsBusy(false);
+      }
+    },
+    [enterDemoMode]
+  );
 
   const signUpWithEmail = useCallback(
     async (params: {
