@@ -1,0 +1,671 @@
+// src/components/FocusModeView.tsx
+// Tarayıcı Tabanlı Odak Modu + A3 (Veli Onayıyla Oturumu Kapatma) +
+// C1 (Odak modunda canlı AI Koç: Metin, Kamera, PDF, Sesli STT/TTS) +
+// D2 (Akıllı Mola kilidi) + D3 (Odak sesleri: Yağmur, Kafe, Sınav Ortamı).
+
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Lock,
+  Pause,
+  Play,
+  ShieldAlert,
+  Square,
+  Volume2,
+} from 'lucide-react';
+import type {
+  FocusApprovalRequest,
+  FocusSession,
+  FocusSoundType,
+  StudyBlock,
+  UserProfile,
+} from '../types/timecoach';
+import {
+  calculateSessionOutcome,
+  formatTimerClock,
+  matchesDistractionSite,
+} from '../utils/focus';
+import { focusSoundEngine } from '../utils/focusAudio';
+import { SmartBreakOverlay } from './SmartBreakOverlay';
+
+interface FocusModeViewProps {
+  profile: UserProfile;
+  blocks: StudyBlock[];
+  sessions: FocusSession[];
+  blockedSites: string[];
+  activeBlock: StudyBlock | null;
+  hasLinkedParent: boolean;
+  pendingFocusApprovals: FocusApprovalRequest[];
+  onSelectBlock: (block: StudyBlock) => void;
+  onSessionSaved: (payload: {
+    blockId: number;
+    hedefSureDk: number;
+    gerceklesenSure: number;
+    gerceklesenSaniye: number;
+    engellenenUygulamaSayisi: number;
+    kesintiNedeni: string | null;
+    completed: boolean;
+    requireParentApproval?: boolean;
+  }) => Promise<{ status: 'saved' | 'awaiting_parent'; approvalRequest?: FocusApprovalRequest } | void>;
+  onUpdateSound: (sound: FocusSoundType) => Promise<void>;
+  onRunningChange: (running: boolean) => void;
+}
+
+interface WarningEvent {
+  id: number;
+  time: string;
+  reason: string;
+}
+
+const SOUND_OPTIONS: Array<{ id: FocusSoundType; label: string }> = [
+  { id: 'sessiz', label: 'Sessiz' },
+  { id: 'yagmur', label: 'Yağmur Sesi' },
+  { id: 'kafe', label: 'Kafe Ortamı' },
+  { id: 'sinav_ortami', label: 'Sınav Ortamı' },
+];
+
+export function FocusModeView({
+  profile,
+  blocks,
+  sessions,
+  blockedSites,
+  activeBlock,
+  hasLinkedParent,
+  pendingFocusApprovals,
+  onSelectBlock,
+  onSessionSaved,
+  onUpdateSound,
+  onRunningChange,
+}: FocusModeViewProps) {
+  const waitingBlocks = blocks.filter((b) => b.durum === 'bekliyor');
+  const selectedBlock = activeBlock ?? waitingBlocks[0] ?? null;
+
+  const targetSeconds = (selectedBlock?.sureDk ?? 50) * 60;
+  const [remainingSeconds, setRemainingSeconds] = useState(targetSeconds);
+  const [isRunning, setIsRunning] = useState(false);
+  const [distractionCount, setDistractionCount] = useState(0);
+  const [warnings, setWarnings] = useState<WarningEvent[]>([]);
+  const [simulatedUrl, setSimulatedUrl] = useState('');
+  const [showEarlyStopModal, setShowEarlyStopModal] = useState(false);
+  const [earlyStopReason, setEarlyStopReason] = useState('Sosyal medya / bildirim dikkatimi dağıttı');
+  const [isSaving, setIsSaving] = useState(false);
+
+  // D3: Odak sesleri
+  const [selectedSound, setSelectedSound] = useState<FocusSoundType>(
+    profile.odakSesiTercihi ?? 'sessiz'
+  );
+  const [previewAudio, setPreviewAudio] = useState(false);
+
+  // D2: Akıllı Mola
+  const [showSmartBreak, setShowSmartBreak] = useState(false);
+
+  const lastBlurTimestampRef = useRef<number>(0);
+
+  const waitingParentApproval = pendingFocusApprovals.find(
+    (p) => p.durum === 'bekliyor'
+  );
+
+  useEffect(() => {
+    setIsRunning(false);
+    setRemainingSeconds((selectedBlock?.sureDk ?? 50) * 60);
+    setDistractionCount(0);
+    setWarnings([]);
+    setShowEarlyStopModal(false);
+  }, [selectedBlock?.blockId, selectedBlock?.sureDk]);
+
+  useEffect(() => {
+    onRunningChange(isRunning);
+  }, [isRunning, onRunningChange]);
+
+  // D3: Ses motorunu odak durumu veya önizleme seçimi ile senkronize et
+  useEffect(() => {
+    if ((isRunning || previewAudio) && selectedSound !== 'sessiz') {
+      focusSoundEngine.start(selectedSound);
+    } else {
+      focusSoundEngine.stop();
+    }
+  }, [isRunning, previewAudio, selectedSound]);
+
+  // Bileşen kapanırken ses motorunu temizle
+  useEffect(() => {
+    return () => {
+      focusSoundEngine.stop();
+    };
+  }, []);
+
+  // Geri sayım zamanlayıcısı
+  useEffect(() => {
+    if (!isRunning) return;
+    const timer = window.setInterval(() => {
+      setRemainingSeconds((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isRunning]);
+
+  // Süre sıfırlandığında otomatik kaydet ve Akıllı Molayı başlat
+  useEffect(() => {
+    if (isRunning && remainingSeconds === 0 && selectedBlock) {
+      setIsRunning(false);
+      const outcome = calculateSessionOutcome({
+        targetMinutes: selectedBlock.sureDk,
+        elapsedSeconds: selectedBlock.sureDk * 60,
+        distractionCount,
+      });
+      void onSessionSaved({
+        blockId: selectedBlock.blockId,
+        ...outcome,
+      }).then((res) => {
+        if (!res || res.status === 'saved') {
+          setShowSmartBreak(true);
+        }
+      });
+    }
+  }, [distractionCount, isRunning, onSessionSaved, remainingSeconds, selectedBlock]);
+
+  // Gerçek tarayıcı sekme değişimi (visibilitychange) ve pencere odak kaybı (blur) dinleyicisi
+  useEffect(() => {
+    if (!isRunning) return;
+
+    const recordWarning = (reason: string) => {
+      const now = Date.now();
+      if (now - lastBlurTimestampRef.current < 1500) return;
+      lastBlurTimestampRef.current = now;
+
+      const timeStr = new Date().toLocaleTimeString('tr-TR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      setDistractionCount((c) => c + 1);
+      setWarnings((prev) => [{ id: now, time: timeStr, reason }, ...prev.slice(0, 4)]);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        recordWarning('Başka sekmeye veya uygulamaya geçildi (visibilitychange)');
+      }
+    };
+
+    const handleWindowBlur = () => {
+      recordWarning('Tarayıcı penceresi odak kaybetti');
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleWindowBlur);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [isRunning]);
+
+  const elapsedSeconds = Math.max(0, targetSeconds - remainingSeconds);
+  const progressPct =
+    targetSeconds > 0 ? Math.min(100, Math.round((elapsedSeconds / targetSeconds) * 100)) : 0;
+
+  const handleSoundSelect = (sound: FocusSoundType) => {
+    setSelectedSound(sound);
+    if (sound !== 'sessiz' && !isRunning) {
+      setPreviewAudio(true);
+    } else if (sound === 'sessiz') {
+      setPreviewAudio(false);
+    }
+    void onUpdateSound(sound);
+  };
+
+  const handleCheckDistractionSite = (e: FormEvent) => {
+    e.preventDefault();
+    if (!simulatedUrl.trim()) return;
+    const matched = matchesDistractionSite(simulatedUrl, blockedSites);
+    const now = Date.now();
+    const timeStr = new Date().toLocaleTimeString('tr-TR', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+
+    if (matched) {
+      setDistractionCount((c) => c + 1);
+      setWarnings((prev) => [
+        {
+          id: now,
+          time: timeStr,
+          reason: `Dikkat dağıtıcı site uyarısı: ${matched} engelliler listende!`,
+        },
+        ...prev.slice(0, 4),
+      ]);
+    } else {
+      setWarnings((prev) => [
+        {
+          id: now,
+          time: timeStr,
+          reason: `${simulatedUrl.trim()} dikkat dağıtıcı listesinde değil — çalışmaya devam edebilirsin.`,
+        },
+        ...prev.slice(0, 4),
+      ]);
+    }
+    setSimulatedUrl('');
+  };
+
+  const handleCompleteNow = async () => {
+    if (!selectedBlock || isSaving) return;
+    setIsSaving(true);
+    setIsRunning(false);
+    try {
+      const outcome = calculateSessionOutcome({
+        targetMinutes: selectedBlock.sureDk,
+        elapsedSeconds: Math.max(60, elapsedSeconds),
+        distractionCount,
+      });
+      const res = await onSessionSaved({
+        blockId: selectedBlock.blockId,
+        ...outcome,
+        completed: true,
+        requireParentApproval: hasLinkedParent,
+      });
+      if (!res || res.status === 'saved') {
+        setShowSmartBreak(true);
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleConfirmEarlyStop = async () => {
+    if (!selectedBlock || isSaving) return;
+    setIsSaving(true);
+    setIsRunning(false);
+    try {
+      const outcome = calculateSessionOutcome({
+        targetMinutes: selectedBlock.sureDk,
+        elapsedSeconds: Math.max(10, elapsedSeconds),
+        distractionCount,
+        earlyStopReason,
+      });
+      await onSessionSaved({
+        blockId: selectedBlock.blockId,
+        ...outcome,
+        completed: false,
+        requireParentApproval: hasLinkedParent,
+      });
+      setShowEarlyStopModal(false);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+            Web Odak Asistanı
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+            Odak Modu
+          </h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowSmartBreak(true)}
+          className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
+        >
+          Akıllı Mola Egzersizini Aç ({profile.molaSuresiDk} dk)
+        </button>
+      </div>
+
+      {/* Şeffaf tarayıcı kısıtı bilgilendirmesi */}
+      <div
+        role="note"
+        className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs leading-relaxed text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/20 dark:text-amber-200"
+      >
+        <ShieldAlert
+          className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400"
+          aria-hidden="true"
+        />
+        <p>
+          <strong className="font-semibold">Tarayıcı Sınırı Bilgilendirmesi:</strong> Web tarayıcılarında işletim sistemi düzeyinde tam uygulama/site kilidi yapılamaz. Bu mod, oturum aktifken sekme değiştirme ve pencere odak kaybını algılayarak nazik uyarılar üretir.
+        </p>
+      </div>
+
+      {/* A3: Veli onayı bekleniyor bilgisi */}
+      {waitingParentApproval && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-xs leading-relaxed text-sky-950 dark:border-sky-500/30 dark:bg-sky-950/25 dark:text-sky-100"
+        >
+          <Lock
+            className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-400"
+            aria-hidden="true"
+          />
+          <div>
+            <p className="font-semibold">
+              Veli Onayı Bekleniyor ({waitingParentApproval.dersAdi || 'Odak Oturumu'})
+            </p>
+            <p className="mt-0.5">
+              Oturum kapatma isteğin bağlı velin ekranına canlı olarak iletildi. Velin onaylayana kadar odak oturumun kapanmaz; reddedilirse çalışmaya devam edebilirsin.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div className="grid gap-8 lg:grid-cols-12">
+        {/* Sol: Odak sayacı + D3 Odak Sesleri */}
+        <section className="space-y-6 lg:col-span-7">
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#11161f]">
+            <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
+            <div className="p-6 sm:p-8">
+            {selectedBlock ? (
+              <>
+                <div className="flex flex-col gap-3 border-b border-slate-100 pb-5 dark:border-[#1f2633] sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Seçili Çalışma Bloğu
+                    </p>
+                    <h2 className="mt-1 font-display text-xl font-semibold text-slate-900 dark:text-white">
+                      {selectedBlock.dersAdi}
+                    </h2>
+                    <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
+                      {selectedBlock.konuNotu || 'Planlı odak oturumu'}
+                    </p>
+                  </div>
+
+                  {waitingBlocks.length > 1 && (
+                    <div>
+                      <label htmlFor="focus-block-select" className="sr-only">
+                        Çalışma bloğu seç
+                      </label>
+                      <select
+                        id="focus-block-select"
+                        value={selectedBlock.blockId}
+                        disabled={isRunning}
+                        onChange={(e) => {
+                          const found = waitingBlocks.find(
+                            (b) => b.blockId === Number(e.target.value)
+                          );
+                          if (found) onSelectBlock(found);
+                        }}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 disabled:opacity-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                      >
+                        {waitingBlocks.map((b) => (
+                          <option key={b.blockId} value={b.blockId}>
+                            {b.dersAdi} ({b.sureDk} dk)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {/* Sayaç ekranı */}
+                <div className="py-8 text-center">
+                  <p
+                    data-testid="focus-timer-display"
+                    className="font-mono-tabular text-6xl font-semibold tracking-tight text-slate-900 dark:text-white sm:text-7xl"
+                  >
+                    {formatTimerClock(remainingSeconds)}
+                  </p>
+                  <p className="mt-3 font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                    Hedef: {selectedBlock.sureDk} dk · Geçen: {Math.floor(elapsedSeconds / 60)} dk{' '}
+                    {elapsedSeconds % 60} sn · Uyarı: {distractionCount}
+                  </p>
+
+                  <div className="mx-auto mt-6 h-2 max-w-md overflow-hidden rounded-full bg-slate-100 dark:bg-[#1f2633]">
+                    <div
+                      className="h-full bg-sky-500 transition-all duration-300"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* D3: Arka Plan Odak Sesleri */}
+                <div className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      <Volume2 className="h-4 w-4 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                      Odak Sesleri (Telifsiz Arka Plan)
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {selectedSound === 'sessiz'
+                        ? 'Ses kapalı'
+                        : isRunning || previewAudio
+                        ? 'Çalıyor'
+                        : 'Oturum başlayınca çalar'}
+                    </span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {SOUND_OPTIONS.map((opt) => {
+                      const active = selectedSound === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSoundSelect(opt.id)}
+                          className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                            active
+                              ? 'border-sky-500 bg-sky-600 text-white'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300 dark:hover:border-slate-600'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Kontrol butonları */}
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setIsRunning((r) => !r)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-500 min-h-[44px]"
+                  >
+                    {isRunning ? (
+                      <>
+                        <Pause className="h-4 w-4" aria-hidden="true" />
+                        Duraklat
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-4 w-4" aria-hidden="true" />
+                        {elapsedSeconds > 0 ? 'Devam Et' : 'Odaklanmayı Başlat'}
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={handleCompleteNow}
+                    className="inline-flex items-center gap-2 rounded-lg border border-emerald-700 bg-emerald-700 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 min-h-[44px]"
+                  >
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    {hasLinkedParent ? 'Veli Onaylı Tamamla' : 'Oturumu Tamamla'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => setShowEarlyStopModal(true)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#161c28] min-h-[44px]"
+                  >
+                    <Square className="h-4 w-4" aria-hidden="true" />
+                    {hasLinkedParent ? 'Oturumu Kapat (Veli Onayı)' : 'Erken Bitir'}
+                  </button>
+                </div>
+
+                {showEarlyStopModal && (
+                  <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+                    <label
+                      htmlFor="early-stop-reason"
+                      className="block text-xs font-semibold text-slate-800 dark:text-slate-200"
+                    >
+                      {hasLinkedParent
+                        ? 'Veli Onayına Gönderilecek Kapatma Nedeni'
+                        : 'Kesinti Nedeni (AI Koç bunu yargılamadan analiz eder)'}
+                    </label>
+                    <select
+                      id="early-stop-reason"
+                      value={earlyStopReason}
+                      onChange={(e) => setEarlyStopReason(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                    >
+                      <option value="Sosyal medya / bildirim dikkatimi dağıttı">
+                        Sosyal medya / bildirim dikkatimi dağıttı
+                      </option>
+                      <option value="Konu beklediğimden zor geldi, yoruldum">
+                        Konu beklediğimden zor geldi, yoruldum
+                      </option>
+                      <option value="Evde / okulda acil bir iş çıktı">
+                        Evde / okulda acil bir iş çıktı
+                      </option>
+                    </select>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowEarlyStopModal(false)}
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300"
+                      >
+                        Vazgeç
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmEarlyStop}
+                        className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                      >
+                        {hasLinkedParent ? 'Veliden Onay İste' : 'Kesintiyi Kaydet'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="py-12 text-center">
+                <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                  Bekleyen çalışma bloğu kalmadı
+                </h2>
+                <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                  Programım sekmesinden yeni bir çalışma bloğu ekleyebilir veya haftalık program oluşturabilirsin.
+                </p>
+              </div>
+            )}
+            </div>
+          </div>
+        </section>
+
+        {/* Sağ: Dikkat dağıtıcı site uyarısı ve canlı uyarı günlüğü */}
+        <section className="space-y-6 lg:col-span-5">
+          <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Dikkat Dağıtıcı Site Kontrolü
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              İzlenen liste: {blockedSites.join(' · ')}
+            </p>
+
+            <form onSubmit={handleCheckDistractionSite} className="mt-4 flex gap-2">
+              <label htmlFor="distraction-url-input" className="sr-only">
+                Site adresi test et
+              </label>
+              <input
+                id="distraction-url-input"
+                type="text"
+                value={simulatedUrl}
+                onChange={(e) => setSimulatedUrl(e.target.value)}
+                placeholder="Örn: instagram.com veya youtube.com"
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 whitespace-nowrap shrink-0"
+              >
+                Kontrol Et
+              </button>
+            </form>
+
+            <div className="mt-4 space-y-2">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Canlı Uyarı Günlüğü ({warnings.length})
+              </p>
+              {warnings.length === 0 ? (
+                <p className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-3 text-xs text-slate-500 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
+                  Henüz sekme ayrılışı veya dikkat dağıtıcı uyarısı tetiklenmedi.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {warnings.map((w) => (
+                    <li
+                      key={w.id}
+                      className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2 text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/20 dark:text-amber-200"
+                    >
+                      <AlertTriangle
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400"
+                        aria-hidden="true"
+                      />
+                      <div>
+                        <span className="font-mono-tabular text-amber-800 dark:text-amber-300">
+                          {w.time}
+                        </span>
+                        <span aria-hidden="true"> · </span>
+                        <span>{w.reason}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          {/* Son Focus_Sessions geçmişi */}
+          <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Son Odak Oturumları
+            </h2>
+            {sessions.length === 0 ? (
+              <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+                Henüz kaydedilmiş odak oturumu bulunmuyor.
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-slate-100 dark:divide-[#1f2633]">
+                {sessions.slice(0, 5).map((s) => (
+                  <div
+                    key={s.sessionId}
+                    className="flex items-center justify-between py-2.5 text-xs"
+                  >
+                    <div>
+                      <p className="font-medium text-slate-800 dark:text-slate-200">
+                        {s.gerceklesenSure} / {s.hedefSureDk} dk odak
+                      </p>
+                      <p className="text-slate-500 dark:text-slate-400">
+                        {s.kesintiNedeni ? s.kesintiNedeni : 'Kesintisiz tamamlandı'}
+                      </p>
+                    </div>
+                    <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                      {s.engellenenUygulamaSayisi} uyarı
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <SmartBreakOverlay
+        isOpen={showSmartBreak}
+        durationMinutes={profile.molaSuresiDk || 10}
+        subjectName={selectedBlock?.dersAdi}
+        onFinishBreak={() => setShowSmartBreak(false)}
+      />
+    </div>
+  );
+}

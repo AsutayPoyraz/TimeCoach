@@ -1,0 +1,223 @@
+// src/components/SmartBreakOverlay.tsx
+// D2: Akıllı Mola modu. Mola süresi boyunca uygulama içi gezinmeyi kilitler,
+// göz dinlendirme (20-20-20 ve sonsuzluk bakışı) + boyun/omuz esnetme rehberi sunar.
+
+import { useEffect, useState } from 'react';
+import { Eye, PauseCircle, Sparkles } from 'lucide-react';
+import { formatTimerClock } from '../utils/focus';
+
+interface SmartBreakOverlayProps {
+  isOpen: boolean;
+  durationMinutes: number;
+  subjectName?: string;
+  onFinishBreak: () => void;
+}
+
+type ExerciseTab = 'goz' | 'boyun';
+
+export function SmartBreakOverlay({
+  isOpen,
+  durationMinutes,
+  subjectName,
+  onFinishBreak,
+}: SmartBreakOverlayProps) {
+  const [remainingSeconds, setRemainingSeconds] = useState(durationMinutes * 60);
+  const [exerciseTab, setExerciseTab] = useState<ExerciseTab>('goz');
+  const [breathPhase, setBreathPhase] = useState<'nefes_al' | 'tut' | 'ver'>('nefes_al');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setRemainingSeconds(Math.max(1, durationMinutes) * 60);
+  }, [durationMinutes, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = window.setInterval(() => {
+      setRemainingSeconds((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          onFinishBreak();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, onFinishBreak]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let tick = 0;
+    const phases: Array<'nefes_al' | 'tut' | 'ver'> = ['nefes_al', 'tut', 'ver'];
+    const pTimer = window.setInterval(() => {
+      tick = (tick + 1) % 3;
+      setBreathPhase(phases[tick]);
+    }, 4000);
+    return () => window.clearInterval(pTimer);
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const breathLabel =
+    breathPhase === 'nefes_al'
+      ? '4 saniye burundan yavaşça nefes al'
+      : breathPhase === 'tut'
+      ? 'Nefesini 4 saniye yumuşakça tut'
+      : '6 saniyede omuzlarını düşürerek ver';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="smart-break-title"
+    >
+      <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]">
+        <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
+        <div className="p-6 sm:p-8 space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4 dark:border-[#1f2633]">
+          <div>
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 dark:text-sky-400">
+              <PauseCircle className="h-4 w-4" aria-hidden="true" />
+              Akıllı Mola Kilidi Aktif
+            </p>
+            <h2
+              id="smart-break-title"
+              className="mt-1 font-display text-2xl font-bold text-slate-900 dark:text-white"
+            >
+              {subjectName ? `${subjectName} Sonrası Yenilenme` : 'Zihin ve Göz Dinlendirme Molası'}
+            </h2>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+              Mola bitene kadar uygulama sekmeleri kilitlidir; kısa video akışları yerine gözlerini ve boynunu dinlendir.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-center dark:border-sky-500/40 dark:bg-[#0a1929]">
+            <p className="text-[11px] font-medium text-sky-700 dark:text-sky-400">Kalan Mola</p>
+            <p className="font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
+              {formatTimerClock(remainingSeconds)}
+            </p>
+          </div>
+        </div>
+
+        {/* Egzersiz seçici */}
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setExerciseTab('goz')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+              exerciseTab === 'goz'
+                ? 'bg-sky-600 text-white'
+                : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300 dark:hover:bg-[#161c28]'
+            }`}
+          >
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            Göz Egzersizi (20-20-20)
+          </button>
+          <button
+            type="button"
+            onClick={() => setExerciseTab('boyun')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+              exerciseTab === 'boyun'
+                ? 'bg-sky-600 text-white'
+                : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300 dark:hover:bg-[#161c28]'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            Boyun & Omuz Esnetme
+          </button>
+        </div>
+
+        {exerciseTab === 'goz' ? (
+          <div className="grid gap-6 sm:grid-cols-12 items-center rounded-xl border border-slate-200 bg-slate-50 p-5 dark:border-[#1f2633] dark:bg-[#0d1017]">
+            <div className="sm:col-span-5 flex justify-center">
+              <svg
+                viewBox="0 0 180 120"
+                className="h-32 w-44 text-sky-500"
+                aria-label="Sonsuzluk göz takip animasyonu"
+              >
+                <path
+                  d="M35,60 C35,32 75,32 90,60 C105,88 145,88 145,60 C145,32 105,32 90,60 C75,88 35,88 35,60 Z"
+                  fill="none"
+                  stroke="#334155"
+                  strokeWidth="4"
+                />
+                <circle r="7" fill="#0ea5e9">
+                  <animateMotion
+                    dur="6s"
+                    repeatCount="indefinite"
+                    path="M35,60 C35,32 75,32 90,60 C105,88 145,88 145,60 C145,32 105,32 90,60 C75,88 35,88 35,60 Z"
+                  />
+                </circle>
+              </svg>
+            </div>
+            <div className="sm:col-span-7 space-y-2 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                20-20-20 Kuralı ve Sekiz Çizme
+              </p>
+              <p>1. Ekrandan başını kaldırıp en az 6 metre uzaktaki bir noktaya 20 saniye odaklan.</p>
+              <p>2. Soldaki mavi noktayı başını oynatmadan sadece gözlerinle 4 tur takip et.</p>
+              <p>3. 5 kez bilinçli ve yavaş şekilde göz kırpıp gözyaşı tabakasını tazele.</p>
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-6 sm:grid-cols-12 items-center rounded-xl border border-slate-200 bg-slate-50 p-5 dark:border-[#1f2633] dark:bg-[#0d1017]">
+            <div className="sm:col-span-5 flex justify-center">
+              <svg
+                viewBox="0 0 160 130"
+                className="h-32 w-40"
+                aria-label="Boyun ve omuz esnetme rehberi"
+              >
+                <circle cx="80" cy="36" r="16" fill="#e2e8f0" stroke="#475569" strokeWidth="2.5">
+                  <animateTransform
+                    attributeName="transform"
+                    type="rotate"
+                    values="-8 80 65; 8 80 65; -8 80 65"
+                    dur="5s"
+                    repeatCount="indefinite"
+                  />
+                </circle>
+                <path
+                  d="M45,104 C45,76 62,64 80,64 C98,64 115,76 115,104"
+                  fill="#0ea5e9"
+                  fillOpacity="0.25"
+                  stroke="#0ea5e9"
+                  strokeWidth="2.5"
+                />
+                <path
+                  d="M42,88 Q80,74 118,88"
+                  fill="none"
+                  stroke="#64748b"
+                  strokeDasharray="4 4"
+                  strokeWidth="2"
+                />
+              </svg>
+            </div>
+            <div className="sm:col-span-7 space-y-2 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                Masa Başı Boyun ve Sırt Açma (60 sn)
+              </p>
+              <p>1. Sağ kulağını sağ omzuna doğru yaklaştır, 15 sn bekle; sol tarafta tekrarla.</p>
+              <p>2. İki omzunu kulaklarına doğru çekip arkaya doğru 5 büyük daire çiz.</p>
+              <p>3. Ayağa kalkıp iki kolunu yukarı uzatarak omurganı dikleştir.</p>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+          <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+            Nefes Ritim Rehberi: {breathLabel}
+          </p>
+          <button
+            type="button"
+            onClick={onFinishBreak}
+            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
+          >
+            Molayı Bitir ve Derse Dön
+          </button>
+        </div>
+        </div>
+      </div>
+    </div>
+  );
+}

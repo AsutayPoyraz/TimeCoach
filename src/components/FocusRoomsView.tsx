@@ -1,0 +1,523 @@
+// src/components/FocusRoomsView.tsx
+// D1: Sosyal Odak Odaları — Oda kurma, davet koduyla katılma (kurucu onayı zorunlu),
+// canlı sohbet, dahili AI katılımcı (@ai) ve reşit olmayan kullanıcılar için moderasyon + şikayet araçları.
+
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  Check,
+  Copy,
+  Flag,
+  MessageSquare,
+  Plus,
+  Send,
+  Shield,
+  UserCheck,
+  UserMinus,
+  Users,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { FocusRoomDetail, UserProfile } from '../types/timecoach';
+
+interface FocusRoomsViewProps {
+  profile: UserProfile;
+  rooms: FocusRoomDetail[];
+  onCreateRoom: (odaAdi: string) => Promise<FocusRoomDetail | null>;
+  onJoinRoom: (davetKodu: string) => Promise<FocusRoomDetail | null>;
+  onModerateRoom: (
+    odaId: number,
+    targetUserId: number,
+    action: 'approve' | 'reject' | 'mute' | 'unmute' | 'kick'
+  ) => Promise<void>;
+  onSendRoomMessage: (odaId: number, icerik: string, askAi: boolean) => Promise<void>;
+  onReportMember: (odaId: number, hedefUserId: number, neden: string) => Promise<void>;
+}
+
+export function FocusRoomsView({
+  profile,
+  rooms,
+  onCreateRoom,
+  onJoinRoom,
+  onModerateRoom,
+  onSendRoomMessage,
+  onReportMember,
+}: FocusRoomsViewProps) {
+  const [selectedRoomId, setSelectedRoomId] = useState<number>(rooms[0]?.odaId ?? 0);
+  const [newRoomName, setNewRoomName] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [chatText, setChatText] = useState('');
+  const [askAiFlag, setAskAiFlag] = useState(false);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [reportingMemberId, setReportingMemberId] = useState<number | null>(null);
+  const [reportReason, setReportReason] = useState('Uygunsuz mesaj / dikkat dağıtıcı davranış');
+  const [localError, setLocalError] = useState<string | null>(null);
+  const prevRoomIdsRef = useRef<number[]>(rooms.map((r) => r.odaId));
+
+  useEffect(() => {
+    const prevIds = prevRoomIdsRef.current;
+    const newlyAdded = rooms.find((r) => !prevIds.includes(r.odaId));
+    if (newlyAdded) {
+      setSelectedRoomId(newlyAdded.odaId);
+    } else if (rooms.length > 0 && !rooms.some((r) => r.odaId === selectedRoomId)) {
+      setSelectedRoomId(rooms[0].odaId);
+    }
+    prevRoomIdsRef.current = rooms.map((r) => r.odaId);
+  }, [rooms, selectedRoomId]);
+
+  const activeRoom =
+    rooms.find((r) => r.odaId === selectedRoomId) ?? rooms[0] ?? null;
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    if (newRoomName.trim().length < 2) {
+      setLocalError('Oda adı en az 2 karakter olmalıdır.');
+      return;
+    }
+    const created = await onCreateRoom(newRoomName.trim());
+    if (created) {
+      setSelectedRoomId(created.odaId);
+    }
+    setNewRoomName('');
+  };
+
+  const handleJoin = async (e: FormEvent) => {
+    e.preventDefault();
+    setLocalError(null);
+    if (!inviteCode.trim()) {
+      setLocalError('Lütfen arkadaşından aldığın oda davet kodunu gir.');
+      return;
+    }
+    try {
+      const joined = await onJoinRoom(inviteCode.trim());
+      if (joined) {
+        setSelectedRoomId(joined.odaId);
+      }
+      setInviteCode('');
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Odaya katılınamadı.');
+    }
+  };
+
+  const handleSendChat = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeRoom || !chatText.trim()) return;
+    await onSendRoomMessage(activeRoom.odaId, chatText.trim(), askAiFlag);
+    setChatText('');
+    setAskAiFlag(false);
+  };
+
+  const copyInviteCode = (code: string) => {
+    navigator.clipboard?.writeText(code).catch(() => undefined);
+    setCopiedCode(code);
+    window.setTimeout(() => setCopiedCode(null), 1800);
+  };
+
+  const isHost = activeRoom?.myRole === 'kurucu';
+  const pendingMembers =
+    activeRoom?.members.filter((m) => m.onayDurumu === 'bekliyor') ?? [];
+  const approvedMembers =
+    activeRoom?.members.filter((m) => m.onayDurumu === 'onaylandi') ?? [];
+  const myMember = activeRoom?.members.find((m) => m.userId === profile.id);
+
+  return (
+    <div className="space-y-6">
+      {/* Oda Kur / Davet Kodu ile Katıl */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <form
+          onSubmit={handleCreate}
+          className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
+        >
+          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+            Yeni Sosyal Odak Odası Kur
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            Arkadaşlarınla birlikte sessiz odaklan ve sohbetten @ai ile AI Katılımcıya soru sor.
+          </p>
+          <div className="flex gap-2">
+            <label htmlFor="new-room-name" className="sr-only">
+              Odak odası adı
+            </label>
+            <input
+              id="new-room-name"
+              type="text"
+              value={newRoomName}
+              onChange={(e) => setNewRoomName(e.target.value)}
+              placeholder="Örn: YKS Akşam Sayısal Odası"
+              className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Oda Kur
+            </button>
+          </div>
+        </form>
+
+        <form
+          onSubmit={handleJoin}
+          className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
+        >
+          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+            Davet Kodu ile Odaya Katıl
+          </h2>
+          <p className="text-xs text-slate-600 dark:text-slate-300">
+            Güvenlik gereği davet koduyla katılan üyeler oda kurucusu onayladıktan sonra sohbete katılabilir.
+          </p>
+          <div className="flex gap-2">
+            <label htmlFor="join-room-code" className="sr-only">
+              Oda davet kodu
+            </label>
+            <input
+              id="join-room-code"
+              type="text"
+              value={inviteCode}
+              onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+              placeholder="Örn: ODA-A7K9M2"
+              className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs uppercase text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:border dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 shrink-0"
+            >
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              Katıl
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {localError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900 dark:border-red-900/70 dark:bg-red-950/35 dark:text-red-200"
+        >
+          {localError}
+        </div>
+      )}
+
+      {/* Odalar Listesi + Aktif Oda Paneli */}
+      {rooms.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-400">
+          Henüz dahil olduğun bir sosyal odak odası yok. Yukarıdan yeni bir oda kurabilir veya arkadaşının davet koduyla katılabilirsin.
+        </div>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-12">
+          {/* Sol: Odalar listesi & Üye Moderasyonu */}
+          <div className="space-y-4 lg:col-span-5">
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2 dark:border-[#1f2633] dark:bg-[#0d1017]">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Odalarım ({rooms.length})</p>
+              <div className="space-y-2">
+                {rooms.map((room) => {
+                  const selected = activeRoom?.odaId === room.odaId;
+                  return (
+                    <button
+                      key={room.odaId}
+                      type="button"
+                      onClick={() => setSelectedRoomId(room.odaId)}
+                      className={`w-full rounded-lg border px-3.5 py-2.5 text-left transition-colors ${
+                        selected
+                          ? 'border-sky-600 bg-sky-50/70 dark:border-sky-500/70 dark:bg-[#102538]'
+                          : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-[#1f2633] dark:bg-[#07090d] dark:hover:border-[#2e384d]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                          {room.odaAdi}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                          {room.members.filter((m) => m.onayDurumu === 'onaylandi').length} üye
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                        Kod: {room.davetKodu} ·{' '}
+                        {room.myRole === 'kurucu' ? 'Kurucu' : room.myStatus === 'bekliyor' ? 'Onay Bekliyor' : 'Üye'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {activeRoom && (
+              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-[#1f2633]">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">Davet Kodu ve Güvenlik</p>
+                    <p className="font-mono-tabular text-sm font-bold text-sky-700 dark:text-sky-400">
+                      {activeRoom.davetKodu}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => copyInviteCode(activeRoom.davetKodu)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
+                  >
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    {copiedCode === activeRoom.davetKodu ? 'Kopyalandı' : 'Kopyala'}
+                  </button>
+                </div>
+
+                {/* Kurucu onay kuyruğu */}
+                {isHost && pendingMembers.length > 0 && (
+                  <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/70 p-3 dark:border-amber-500/30 dark:bg-amber-950/20">
+                    <p className="text-xs font-semibold text-amber-950 dark:text-amber-200">
+                      Onay Bekleyen Katılım İstekleri ({pendingMembers.length})
+                    </p>
+                    {pendingMembers.map((m) => (
+                      <div
+                        key={m.id}
+                        className="flex items-center justify-between gap-2 rounded bg-white px-2.5 py-2 text-xs dark:border dark:border-[#252d3d] dark:bg-[#07090d]"
+                      >
+                        <span className="font-medium text-slate-800 dark:text-slate-200">{m.adSoyad}</span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onModerateRoom(activeRoom.odaId, m.userId, 'approve')
+                            }
+                            aria-label={`${m.adSoyad} isteğini onayla`}
+                            className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-emerald-600"
+                          >
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                            Onayla
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onModerateRoom(activeRoom.odaId, m.userId, 'reject')
+                            }
+                            aria-label={`${m.adSoyad} isteğini reddet`}
+                            className="inline-flex items-center gap-1 rounded border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 dark:border-[#252d3d] dark:text-slate-300"
+                          >
+                            <X className="h-3 w-3" aria-hidden="true" />
+                            Reddet
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Üye listesi ve moderasyon / şikayet */}
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Onaylı Oda Üyeleri ({approvedMembers.length})
+                  </p>
+                  <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
+                    {approvedMembers.map((member) => (
+                      <div
+                        key={member.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs dark:bg-[#07090d]"
+                      >
+                        <div>
+                          <span className="font-medium text-slate-900 dark:text-white">{member.adSoyad}</span>
+                          {member.rol === 'kurucu' && (
+                            <span className="ml-1.5 text-[11px] font-semibold text-sky-700 dark:text-sky-400">
+                              · Kurucu
+                            </span>
+                          )}
+                          {member.susturulduMu && (
+                            <span className="ml-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                              · Susturuldu
+                            </span>
+                          )}
+                        </div>
+
+                        {member.userId !== profile.id && (
+                          <div className="flex items-center gap-1">
+                            {isHost && (
+                              <>
+                                <button
+                                  type="button"
+                                  title={member.susturulduMu ? 'Susturmayı Kaldır' : 'Sustur'}
+                                  onClick={() =>
+                                    onModerateRoom(
+                                      activeRoom.odaId,
+                                      member.userId,
+                                      member.susturulduMu ? 'unmute' : 'mute'
+                                    )
+                                  }
+                                  className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-[#11161f]"
+                                >
+                                  <VolumeX className="h-3 w-3 inline mr-1" aria-hidden="true" />
+                                  {member.susturulduMu ? 'Aç' : 'Sustur'}
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Odadan Çıkar"
+                                  onClick={() =>
+                                    onModerateRoom(activeRoom.odaId, member.userId, 'kick')
+                                  }
+                                  className="rounded border border-red-200 px-2 py-1 text-[11px] text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
+                                >
+                                  <UserMinus className="h-3 w-3 inline mr-1" aria-hidden="true" />
+                                  Çıkar
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setReportingMemberId(member.userId)}
+                              className="rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-50 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-[#11161f]"
+                            >
+                              <Flag className="h-3 w-3 inline mr-1" aria-hidden="true" />
+                              Şikayet Et
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {reportingMemberId && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-2 text-xs dark:border-red-900/70 dark:bg-red-950/35">
+                    <p className="font-semibold text-red-900 dark:text-red-200">Güvenlik Şikayeti Bildir</p>
+                    <input
+                      type="text"
+                      value={reportReason}
+                      onChange={(e) => setReportReason(e.target.value)}
+                      className="w-full rounded border border-red-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-red-900/70 dark:bg-[#07090d] dark:text-slate-100"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setReportingMemberId(null)}
+                        className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200"
+                      >
+                        Vazgeç
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onReportMember(activeRoom.odaId, reportingMemberId, reportReason);
+                          setReportingMemberId(null);
+                        }}
+                        className="rounded bg-red-700 px-2.5 py-1 text-xs font-semibold text-white"
+                      >
+                        Bildir
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300">
+                  <Shield className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                  <span>
+                    Lise Güvenliği: Odalara yalnızca kurucu onayıyla girilir; kurucu üyeleri susturabilir veya çıkarabilir, herkes uygunsuz mesajı şikayet edebilir.
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Sağ: Canlı Oda Sohbeti + AI Katılımcı */}
+          {activeRoom && (
+            <div className="flex flex-col rounded-2xl border border-slate-200 bg-white overflow-hidden dark:border-[#1f2633] dark:bg-[#11161f] lg:col-span-7">
+              <div className="h-[2px] w-full bg-sky-500" />
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
+                <div className="flex items-center gap-2">
+                  <MessageSquare className="h-4 w-4 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                  <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    {activeRoom.odaAdi} · Oda Sohbeti
+                  </h3>
+                </div>
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                  <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  AI Katılımcı Aktif
+                </span>
+              </div>
+
+              {activeRoom.myStatus === 'bekliyor' ? (
+                <div className="p-8 text-center text-xs text-slate-600 dark:text-slate-300">
+                  Bu odaya katılım isteğin gönderildi. Oda kurucusu onayladığında canlı sohbete ve ortak odak akışına erişebileceksin.
+                </div>
+              ) : (
+                <>
+                  <div className="flex-1 max-h-96 overflow-y-auto bg-slate-50/70 p-5 space-y-3 dark:bg-[#07090d]">
+                    {activeRoom.messages.map((msg) => {
+                      const isAi = msg.gonderenTipi === 'ai' || msg.gonderenTipi === 'sistem';
+                      const isMe = msg.userId === profile.id;
+                      return (
+                        <div
+                          key={msg.mesajId}
+                          className={`rounded-xl px-4 py-3 text-xs ${
+                            isAi
+                              ? 'border border-sky-200 bg-sky-50/80 text-sky-950 dark:border-sky-500/30 dark:bg-sky-950/25 dark:text-sky-100'
+                              : isMe
+                              ? 'ml-10 bg-sky-600 text-white'
+                              : 'mr-10 border border-slate-200 bg-white text-slate-800 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <span className="font-semibold">{msg.gonderenAd}</span>
+                            <span className="font-mono-tabular opacity-70">
+                              {new Date(msg.createdAt).toLocaleTimeString('tr-TR', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                          <p className="leading-relaxed whitespace-pre-wrap">{msg.icerik}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <form
+                    onSubmit={handleSendChat}
+                    className="border-t border-slate-200 bg-white p-4 space-y-2 dark:border-[#1f2633] dark:bg-[#11161f]"
+                  >
+                    {myMember?.susturulduMu ? (
+                      <p className="text-xs text-amber-800 dark:text-amber-300">
+                        Oda kurucusu tarafından geçici olarak susturuldun; sessizce odaklanmaya devam edebilirsin.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
+                            <input
+                              type="checkbox"
+                              checked={askAiFlag}
+                              onChange={(e) => setAskAiFlag(e.target.checked)}
+                              className="rounded border-slate-300 accent-sky-600 dark:border-[#252d3d]"
+                            />
+                            AI Katılımcı da yanıtlasın (veya mesaj başına <code className="font-mono-tabular">@ai</code> yaz)
+                          </label>
+                        </div>
+                        <div className="flex gap-2">
+                          <label htmlFor="room-chat-input" className="sr-only">
+                            Oda sohbet mesajı
+                          </label>
+                          <input
+                            id="room-chat-input"
+                            type="text"
+                            value={chatText}
+                            onChange={(e) => setChatText(e.target.value)}
+                            placeholder="Örn: @ai İntegralde değişken değiştirme kuralını kısaca özetler misin?"
+                            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+                          />
+                          <button
+                            type="submit"
+                            disabled={!chatText.trim()}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+                          >
+                            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                            Gönder
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </form>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

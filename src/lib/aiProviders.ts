@@ -1,0 +1,597 @@
+// src/lib/aiProviders.ts
+// Çoklu AI Sağlayıcı Bağlantısı (Google Gemini, Groq, NVIDIA Build NIM, EVREN OpenAI-Uyumlu API),
+// E1: EVREN API endpoint/405 düzeltmesi (https://evren-llmapi.ssyz.org.tr/v1/chat/completions),
+// E2: 401/403, 429, 503/UNAVAILABLE ve 405 hata ayrımı + üstel geri çekilmeli (exponential backoff) yeniden deneme,
+// minimum token'lık bağlantı testi, NVIDIA dinamik model listesi ve çok modlu (görsel/PDF) desteği.
+
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import type { AiModelOption, AiProviderName, ScheduleOperation } from '../types/timecoach.ts';
+import { AI_PROVIDER_CATALOG, mergeNvidiaDynamicModels } from '../utils/aiCatalog.ts';
+
+// Kullanıcı başına günlük istek sayacı (kötüye kullanımı önlemek için)
+const DAILY_LIMIT_PER_USER = 60;
+const usageCounters = new Map<string, { dateKey: string; count: number }>();
+
+export type ProviderErrorKind = 'AUTH_ERROR' | 'RATE_LIMIT' | 'OVERLOADED' | 'METHOD_NOT_ALLOWED' | 'BAD_REQUEST' | 'NETWORK' | 'UNKNOWN';
+
+export function supportsGeminiThinkingLevel(model?: string | null): boolean {
+  if (!model) return true;
+  return /^gemini-[34]/i.test(model.trim());
+}
+
+export class ProviderApiError extends Error {
+  status: number;
+  kind: ProviderErrorKind;
+  retryable: boolean;
+  attempts: number;
+
+  constructor(params: {
+    message: string;
+    status: number;
+    kind: ProviderErrorKind;
+    retryable: boolean;
+    attempts?: number;
+  }) {
+    super(params.message);
+    this.name = 'ProviderApiError';
+    this.status = params.status;
+    this.kind = params.kind;
+    this.retryable = params.retryable;
+    this.attempts = params.attempts ?? 1;
+  }
+}
+
+export function checkAndIncrementDailyLimit(userKey: string): {
+  allowed: boolean;
+  remaining: number;
+} {
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const current = usageCounters.get(userKey);
+  if (!current || current.dateKey !== todayKey) {
+    usageCounters.set(userKey, { dateKey: todayKey, count: 1 });
+    return { allowed: true, remaining: DAILY_LIMIT_PER_USER - 1 };
+  }
+  if (current.count >= DAILY_LIMIT_PER_USER) {
+    return { allowed: false, remaining: 0 };
+  }
+  current.count += 1;
+  return { allowed: true, remaining: DAILY_LIMIT_PER_USER - current.count };
+}
+
+/**
+ * E1: EVREN ve diğer OpenAI-uyumlu sağlayıcılar için kesin endpoint normalizasyonu.
+ * Resmi EVREN Inference katmanı: https://evren-llmapi.ssyz.org.tr/v1/chat/completions
+ */
+export function resolveEvrenChatEndpoint(overrideBaseUrl?: string | null): string {
+  const raw = (overrideBaseUrl || process.env.EVREN_API_BASE_URL || 'https://evren-llmapi.ssyz.org.tr/v1').trim();
+  const withoutTrailing = raw.replace(/\/+$/, '');
+  if (withoutTrailing.endsWith('/chat/completions')) {
+    return withoutTrailing;
+  }
+  if (withoutTrailing.endsWith('/v1')) {
+    return `${withoutTrailing}/chat/completions`;
+  }
+  return `${withoutTrailing}/v1/chat/completions`;
+}
+
+function getOpenAiCompatibleConfig(provider: Exclude<AiProviderName, 'gemini'>, modelOverride?: string | null) {
+  if (provider === 'groq') {
+    return {
+      endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+      model: modelOverride?.trim() || AI_PROVIDER_CATALOG.groq.defaultModel,
+      label: 'Groq API',
+    };
+  }
+  if (provider === 'evren') {
+    return {
+      endpoint: resolveEvrenChatEndpoint(),
+      model: modelOverride?.trim() || AI_PROVIDER_CATALOG.evren.defaultModel,
+      label: 'EVREN API',
+    };
+  }
+  return {
+    endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
+    model: modelOverride?.trim() || AI_PROVIDER_CATALOG.nvidia.defaultModel,
+    label: 'NVIDIA Build (NIM)',
+  };
+}
+
+/**
+ * E2: Hata kodlarına göre net, yanıltıcı olmayan Türkçe mesaj sınıflandırıcı.
+ */
+export function classifyProviderFailure(params: {
+  status?: number;
+  rawMessage?: string;
+  providerLabel: string;
+}): {
+  status: number;
+  kind: ProviderErrorKind;
+  retryable: boolean;
+  userMessage: string;
+} {
+  const msg = params.rawMessage || '';
+  const lower = msg.toLowerCase();
+  const extractedStatus =
+    params.status ??
+    (/\b503\b|unavailable|overloaded|high demand|model is currently experiencing/i.test(msg)
+      ? 503
+      : /\b429\b|resource_exhausted|rate limit|too many requests|quota/i.test(msg)
+      ? 429
+      : /\b401\b|\b403\b|api_key_invalid|invalid api key|unauthorized|permission_denied/i.test(msg)
+      ? 401
+      : /\b405\b|method not allowed/i.test(msg)
+      ? 405
+      : 502);
+
+  if (extractedStatus === 401 || extractedStatus === 403) {
+    return {
+      status: extractedStatus,
+      kind: 'AUTH_ERROR',
+      retryable: false,
+      userMessage: 'API anahtarı geçersiz, lütfen kontrol edin',
+    };
+  }
+
+  if (extractedStatus === 429) {
+    return {
+      status: 429,
+      kind: 'RATE_LIMIT',
+      retryable: true,
+      userMessage: 'Kota/hız sınırına ulaşıldı, birkaç dakika sonra tekrar deneyin',
+    };
+  }
+
+  if (extractedStatus === 503 || lower.includes('unavailable') || lower.includes('overloaded')) {
+    return {
+      status: 503,
+      kind: 'OVERLOADED',
+      retryable: true,
+      userMessage: 'Model şu anda yoğun, otomatik olarak tekrar deneniyor...',
+    };
+  }
+
+  if (extractedStatus === 405) {
+    return {
+      status: 405,
+      kind: 'METHOD_NOT_ALLOWED',
+      retryable: false,
+      userMessage: `${params.providerLabel} istek yolu/metodu reddedildi (HTTP 405). Bağlantı adresinin OpenAI uyumlu /v1/chat/completions ve POST metodu olduğundan emin olun.`,
+    };
+  }
+
+  if (lower.includes('fetch failed') || lower.includes('network') || lower.includes('abort')) {
+    return {
+      status: 504,
+      kind: 'NETWORK',
+      retryable: true,
+      userMessage: `${params.providerLabel} sunucusuna şu anda ulaşılamıyor. Ağ bağlantınızı kontrol edip tekrar deneyin.`,
+    };
+  }
+
+  return {
+    status: extractedStatus,
+    kind: 'UNKNOWN',
+    retryable: false,
+    userMessage: `${params.providerLabel} hatası: ${msg || `HTTP ${extractedStatus}`}`,
+  };
+}
+
+/**
+ * E2: 503 ve 429 için üstel geri çekilmeli (exponential backoff) otomatik yeniden deneme yardımcısı.
+ */
+export async function executeWithRetry<T>(
+  task: (attempt: number) => Promise<T>,
+  options?: {
+    maxRetries?: number;
+    baseDelayMs?: number;
+    sleepFn?: (ms: number) => Promise<void>;
+    onRetry?: (info: { attempt: number; delayMs: number; error: ProviderApiError }) => void;
+  }
+): Promise<{ result: T; attempts: number }> {
+  const maxRetries = options?.maxRetries ?? 2; // İlk deneme + 2 otomatik tekrar = 3 deneme
+  const baseDelayMs = options?.baseDelayMs ?? 750;
+  const sleep = options?.sleepFn ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+
+  let lastError: ProviderApiError | null = null;
+  for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
+    try {
+      const result = await task(attempt);
+      return { result, attempts: attempt };
+    } catch (err) {
+      const apiErr =
+        err instanceof ProviderApiError
+          ? err
+          : new ProviderApiError({
+              message: err instanceof Error ? err.message : 'Bilinmeyen hata',
+              status: 500,
+              kind: 'UNKNOWN',
+              retryable: false,
+              attempts: attempt,
+            });
+      apiErr.attempts = attempt;
+      lastError = apiErr;
+
+      if (!apiErr.retryable || attempt > maxRetries) {
+        throw apiErr;
+      }
+
+      const delayMs = baseDelayMs * Math.pow(2, attempt - 1);
+      options?.onRetry?.({ attempt, delayMs, error: apiErr });
+      await sleep(delayMs);
+    }
+  }
+
+  throw lastError ?? new Error('İstek başarısız oldu.');
+}
+
+async function runSingleProviderAttempt(params: {
+  provider: AiProviderName;
+  apiKey: string;
+  model?: string | null;
+  systemInstruction: string;
+  userPrompt: string;
+  maxTokens: number;
+  media?: {
+    mimeType: string;
+    base64Data: string;
+  } | null;
+}): Promise<string> {
+  const { provider, apiKey, model, systemInstruction, userPrompt, maxTokens, media } = params;
+
+  if (provider === 'gemini') {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: apiKey.trim(),
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+      const chosenModel = model?.trim() || AI_PROVIDER_CATALOG.gemini.defaultModel;
+      const contents = media
+        ? [
+            {
+              role: 'user' as const,
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: media.mimeType,
+                    data: media.base64Data,
+                  },
+                },
+                { text: userPrompt },
+              ],
+            },
+          ]
+        : userPrompt;
+
+      const response = await ai.models.generateContent({
+        model: chosenModel,
+        contents,
+        config: {
+          systemInstruction,
+          maxOutputTokens: maxTokens,
+          ...(supportsGeminiThinkingLevel(chosenModel)
+            ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+            : {}),
+        },
+      });
+      const text = response.text?.trim();
+      if (!text) {
+        throw new ProviderApiError({
+          message: 'Gemini API boş yanıt döndürdü.',
+          status: 502,
+          kind: 'UNKNOWN',
+          retryable: false,
+        });
+      }
+      return text;
+    } catch (err) {
+      if (err instanceof ProviderApiError) throw err;
+      const rawMsg = err instanceof Error ? err.message : 'Bilinmeyen hata';
+      const statusCandidate = (err as { status?: number })?.status;
+      const classified = classifyProviderFailure({
+        status: statusCandidate,
+        rawMessage: rawMsg,
+        providerLabel: 'Google Gemini',
+      });
+      throw new ProviderApiError({
+        message: classified.userMessage,
+        status: classified.status,
+        kind: classified.kind,
+        retryable: classified.retryable,
+      });
+    }
+  }
+
+  const cfg = getOpenAiCompatibleConfig(provider, model);
+
+  let res: Response;
+  try {
+    res = await fetch(cfg.endpoint, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${apiKey.trim()}`,
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: userPrompt },
+        ],
+        max_tokens: maxTokens,
+      }),
+    });
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'Ağ hatası';
+    const classified = classifyProviderFailure({
+      status: 504,
+      rawMessage: rawMsg,
+      providerLabel: cfg.label,
+    });
+    throw new ProviderApiError({
+      message: classified.userMessage,
+      status: classified.status,
+      kind: classified.kind,
+      retryable: classified.retryable,
+    });
+  }
+
+  const rawTextBody = await res.text().catch(() => '');
+  let json: {
+    choices?: Array<{ message?: { content?: string } }>;
+    error?: { message?: string };
+    detail?: string;
+    message?: string;
+  } = {};
+  try {
+    json = rawTextBody ? JSON.parse(rawTextBody) : {};
+  } catch {
+    // HTML veya düz metin yanıtı
+  }
+
+  if (!res.ok) {
+    const apiErr = json.error?.message || json.detail || json.message || rawTextBody.slice(0, 180) || `HTTP ${res.status}`;
+    const classified = classifyProviderFailure({
+      status: res.status,
+      rawMessage: apiErr,
+      providerLabel: cfg.label,
+    });
+    throw new ProviderApiError({
+      message: classified.userMessage,
+      status: classified.status,
+      kind: classified.kind,
+      retryable: classified.retryable,
+    });
+  }
+
+  const content = json.choices?.[0]?.message?.content?.trim();
+  if (!content) {
+    throw new ProviderApiError({
+      message: `${cfg.label} boş yanıt döndürdü.`,
+      status: 502,
+      kind: 'UNKNOWN',
+      retryable: false,
+    });
+  }
+  return content;
+}
+
+export async function generateWithUserProvider(params: {
+  provider: AiProviderName;
+  apiKey: string;
+  model?: string | null;
+  systemInstruction: string;
+  userPrompt: string;
+  maxTokens?: number;
+  media?: {
+    mimeType: string;
+    base64Data: string;
+  } | null;
+}): Promise<string> {
+  const { provider, apiKey, model, systemInstruction, userPrompt, maxTokens = 600, media } = params;
+
+  if (!apiKey || apiKey.trim().length < 6) {
+    throw new ProviderApiError({
+      message: 'API anahtarı geçersiz, lütfen kontrol edin',
+      status: 401,
+      kind: 'AUTH_ERROR',
+      retryable: false,
+    });
+  }
+
+  if (media && provider !== 'gemini') {
+    throw new ProviderApiError({
+      message:
+        'Bu sağlayıcı görsel veya PDF soru girdisini doğrudan desteklemiyor. Yazılı soru sorabilir veya Google Gemini sağlayıcısını seçebilirsiniz.',
+      status: 400,
+      kind: 'BAD_REQUEST',
+      retryable: false,
+    });
+  }
+
+  try {
+    const { result } = await executeWithRetry(
+      () =>
+        runSingleProviderAttempt({
+          provider,
+          apiKey,
+          model,
+          systemInstruction,
+          userPrompt,
+          maxTokens,
+          media,
+        }),
+      { maxRetries: 2, baseDelayMs: 800 }
+    );
+    return result;
+  } catch (err) {
+    if (err instanceof ProviderApiError && err.kind === 'OVERLOADED') {
+      throw new ProviderApiError({
+        message:
+          'Model şu anda yoğun (503). Otomatik tekrar denemeler tamamlandı ancak yoğunluk sürüyor; lütfen kısa süre sonra tekrar deneyin veya başka bir model seçin.',
+        status: 503,
+        kind: 'OVERLOADED',
+        retryable: true,
+        attempts: err.attempts,
+      });
+    }
+    throw err;
+  }
+}
+
+/**
+ * B1 + E2: Minimum token'lık ("ping") bağlantı doğrulaması.
+ * Artık 401/403, 429, 503 ve 405 hatalarını ayırıp doğru Türkçe mesaj döndürür.
+ */
+export async function testProviderConnection(params: {
+  provider: AiProviderName;
+  apiKey: string;
+  model?: string | null;
+}): Promise<{
+  ok: boolean;
+  message: string;
+  detail?: string;
+  statusCode?: number;
+  errorKind?: ProviderErrorKind;
+  attempts?: number;
+}> {
+  try {
+    const { attempts } = await executeWithRetry(
+      () =>
+        runSingleProviderAttempt({
+          provider: params.provider,
+          apiKey: params.apiKey,
+          model: params.model,
+          systemInstruction: 'Reply with a single word: ok',
+          userPrompt: 'ping',
+          maxTokens: params.provider === 'gemini' ? 64 : 16,
+        }),
+      { maxRetries: 2, baseDelayMs: 700 }
+    );
+    return {
+      ok: true,
+      message: attempts > 1 ? `Bağlantı başarılı (${attempts}. denemede yanıt alındı) ✅` : 'Bağlantı başarılı ✅',
+      attempts,
+    };
+  } catch (err) {
+    if (err instanceof ProviderApiError) {
+      const headline =
+        err.kind === 'AUTH_ERROR'
+          ? 'API anahtarı geçersiz, lütfen kontrol edin'
+          : err.kind === 'RATE_LIMIT'
+          ? 'Kota/hız sınırına ulaşıldı, birkaç dakika sonra tekrar deneyin'
+          : err.kind === 'OVERLOADED'
+          ? 'Model şu anda yoğun (503). Otomatik tekrar denemeler sonrasında da yanıt alınamadı; lütfen biraz sonra tekrar deneyin.'
+          : err.message;
+      return {
+        ok: false,
+        message: headline,
+        detail: `HTTP ${err.status} (${err.attempts} deneme)`,
+        statusCode: err.status,
+        errorKind: err.kind,
+        attempts: err.attempts,
+      };
+    }
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Bağlantı başarısız, lütfen tekrar deneyin',
+      detail: 'Doğrulama başarısız',
+      statusCode: 502,
+      errorKind: 'UNKNOWN',
+    };
+  }
+}
+
+/**
+ * B3: NVIDIA Build model listesini API'den dinamik çeker; hata durumunda yönetilebilir listeye döner.
+ */
+export async function fetchNvidiaModels(apiKey?: string | null): Promise<{
+  models: AiModelOption[];
+  source: 'dynamic' | 'catalog';
+}> {
+  if (!apiKey || apiKey.trim().length < 6) {
+    return { models: AI_PROVIDER_CATALOG.nvidia.models, source: 'catalog' };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch('https://integrate.api.nvidia.com/v1/models', {
+      headers: {
+        Authorization: `Bearer ${apiKey.trim()}`,
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!res.ok) {
+      return { models: AI_PROVIDER_CATALOG.nvidia.models, source: 'catalog' };
+    }
+
+    const data = (await res.json().catch(() => ({}))) as {
+      data?: Array<{ id?: string }>;
+    };
+    const ids = Array.isArray(data.data)
+      ? data.data.map((m) => m.id).filter((id): id is string => typeof id === 'string')
+      : [];
+
+    if (ids.length === 0) {
+      return { models: AI_PROVIDER_CATALOG.nvidia.models, source: 'catalog' };
+    }
+
+    return {
+      models: mergeNvidiaDynamicModels(ids),
+      source: 'dynamic',
+    };
+  } catch {
+    return { models: AI_PROVIDER_CATALOG.nvidia.models, source: 'catalog' };
+  }
+}
+
+/**
+ * AI Rehber / Birleşik Sohbet yanıtından güvenli şekilde JSON { reply, operations } çıkarır.
+ */
+export function parseGuideJsonResponse(rawText: string): {
+  reply: string;
+  operations: ScheduleOperation[];
+} {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  const jsonSlice =
+    firstBrace !== -1 && lastBrace > firstBrace
+      ? cleaned.slice(firstBrace, lastBrace + 1)
+      : cleaned;
+
+  try {
+    const parsed = JSON.parse(jsonSlice) as {
+      reply?: unknown;
+      operations?: unknown;
+    };
+    const reply =
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : 'Takvimini isteğine göre güncelledim.';
+    const operations = Array.isArray(parsed.operations)
+      ? (parsed.operations.filter(
+          (op) => op && typeof op === 'object' && typeof (op as { type?: unknown }).type === 'string'
+        ) as ScheduleOperation[])
+      : [];
+    return { reply, operations };
+  } catch {
+    return {
+      reply: cleaned.slice(0, 600) || 'İsteğin işlendi.',
+      operations: [],
+    };
+  }
+}

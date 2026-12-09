@@ -1,0 +1,158 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-body: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --tc-bg: #f8fafc;
+    --tc-surface: #ffffff;
+    --tc-text: #0f172a;
+    --tc-border: #e2e8f0;
+    --tc-grid-alpha-dark: 0.03;
+    --tc-grid-alpha-light: 0.04;
+    --tc-grid-pct: 25%;
+  }
+
+  html {
+    scroll-padding-top: 6rem;
+  }
+
+  html.font-scale-lg {
+    font-size: 112.5%;
+  }
+
+  html.reduce-motion *,
+  html.reduce-motion *::before,
+  html.reduce-motion *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  html.high-contrast body {
+    filter: contrast(1.08);
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: var(--tc-bg);
+    color: var(--tc-text);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-body);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 2030 Blueprint arka plan ızgarası */
+  .tc-blueprint-grid-dark {
+    background-color: #07090d;
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, var(--tc-grid-alpha-dark)) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, var(--tc-grid-alpha-dark)) 1px, transparent 1px);
+    background-size: 36px 36px;
+  }
+
+  .tc-blueprint-grid-light {
+    background-color: #f8fafc;
+    background-image:
+      linear-gradient(to right, rgba(15, 23, 42, var(--tc-grid-alpha-light)) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(15, 23, 42, var(--tc-grid-alpha-light)) 1px, transparent 1px);
+    background-size: 36px 36px;
+  }
+
+  /* Apple Control Center tarzı saydamlık çubuğu */
+  .tc-apple-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 18px;
+    border-radius: 9999px;
+    background: linear-gradient(
+      to right,
+      #0ea5e9 0%,
+      #0ea5e9 var(--tc-grid-pct),
+      rgba(148, 163, 184, 0.24) var(--tc-grid-pct),
+      rgba(148, 163, 184, 0.24) 100%
+    );
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    outline: none;
+    transition: box-shadow 0.15s ease;
+  }
+
+  .tc-apple-slider:focus-visible {
+    box-shadow: 0 0 0 2px rgba(14, 165, 233, 0.45);
+  }
+
+  .tc-apple-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 9999px;
+    background: #ffffff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+  }
+
+  .tc-apple-slider::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border: none;
+    border-radius: 9999px;
+    background: #ffffff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+  }
+
+  /* E5: Sticky header odak çakışmasını önle */
+  input, select, textarea, button {
+    scroll-margin-top: 6rem;
+  }
+
+  /* B5: Sıcak Kâğıt Okuma Teması (Sepya / Warm Paper) */
+  html.theme-kagit,
+  html.theme-kagit body {
+    --tc-bg: #f5efe2;
+    --tc-surface: #fbf7ee;
+    --tc-text: #2c241b;
+    --tc-border: #dfd4be;
+    background-color: #f5efe2 !important;
+    color: #2c241b !important;
+  }
+
+  html.theme-kagit .bg-slate-50,
+  html.theme-kagit .bg-slate-50\/70 {
+    background-color: #f3ecdd !important;
+  }
+
+  html.theme-kagit .bg-white,
+  html.theme-kagit .bg-white\/95 {
+    background-color: #fbf7ee !important;
+  }
+
+  html.theme-kagit .border-slate-200,
+  html.theme-kagit .border-slate-100 {
+    border-color: #dfd4be !important;
+  }
+
+  /* B5: Disleksi Dostu Yazı Tipi ve Harf Aralığı */
+  html.font-dyslexia,
+  html.font-dyslexia body,
+  html.font-dyslexia h1,
+  html.font-dyslexia h2,
+  html.font-dyslexia h3,
+  html.font-dyslexia h4,
+  html.font-dyslexia .font-display {
+    font-family: "OpenDyslexic", "Lexend", "Verdana", sans-serif !important;
+    letter-spacing: 0.03em;
+    word-spacing: 0.08em;
+    line-height: 1.65;
+  }
+}

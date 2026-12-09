@@ -1,0 +1,6 @@
+{
+  "name": "TimeCoach AI",
+  "description": "Lise öğrencileri için yapay zekâ destekli çalışma planlayıcı, tarayıcı odak modu ve empatik AI koç asistanı.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

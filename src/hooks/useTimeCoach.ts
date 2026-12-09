@@ -1,0 +1,2022 @@
+// src/hooks/useTimeCoach.ts
+// Kapsamlı durum kancası: WebSocket canlı bildirimleri, A1-A3 (1-12+Mezun, Supabase auth yönetimi,
+// veli odak onayı), B1-B5 (test, rehber, NVIDIA dinamik model, EVREN, sihirbaz),
+// C1-C3 (odak soru sorma, 25 hazır mesaj, birleşik AI Koç sohbeti) ve D1-D4 (sosyal odalar, sesler, sınıf grupları).
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import {
+  fetchSupabaseAuthSettings,
+  isSupabaseConfigured,
+  supabase,
+} from '../lib/supabase';
+import type {
+  AiModelOption,
+  AiProviderName,
+  ApiConnectionInfo,
+  ClassGroupSummary,
+  CoachFeedback,
+  CoachLog,
+  FocusApprovalRequest,
+  FocusRoomDetail,
+  FocusSession,
+  FocusSoundType,
+  GuideMessage,
+  ParentLinkInvite,
+  ParentStudentSummary,
+  PresetMessage,
+  ScheduleOperation,
+  StudyBlock,
+  TeacherPilotStats,
+  UserProfile,
+  UserRole,
+  WeeklyAnalysis,
+  WeeklyAvailability,
+} from '../types/timecoach';
+import { AI_PROVIDER_CATALOG, PRESET_MESSAGES_100 } from '../utils/aiCatalog';
+import { createDemoState, DEFAULT_AVAILABILITY } from '../utils/demoSeed';
+import { buildCoachRecoveryBlock, generateWeeklySchedule } from '../utils/planner';
+import { analyzeLast7Days } from '../utils/coach';
+import { applyScheduleOperations } from '../utils/guide';
+
+export type AuthMode = 'loading' | 'unauthenticated' | 'supabase' | 'demo';
+
+const DEMO_STORAGE_KEY = 'timecoach_demo_state_v3';
+const PENDING_REG_STORAGE_KEY = 'timecoach_pending_reg_v1';
+
+interface StoredDemoState {
+  profile: UserProfile;
+  blocks: StudyBlock[];
+  sessions: FocusSession[];
+  coachLogs: CoachLog[];
+  linkedStudents: ParentStudentSummary[];
+}
+
+interface PendingRegistrationContext {
+  rol: UserRole;
+  sinifDuzeyi?: string;
+  adSoyad?: string;
+  telefon?: string;
+}
+
+function formatSupabaseAuthError(err: unknown, providerHint?: string): string {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  const lower = message.toLowerCase();
+  if (lower.includes('already registered') || lower.includes('user already exists')) {
+    return 'Bu e-posta adresi zaten kayıtlı. Giriş Yap sekmesini deneyin.';
+  }
+  if (lower.includes('invalid login credentials')) {
+    return 'E-posta veya şifre hatalı görünüyor.';
+  }
+  if (lower.includes('email not confirmed')) {
+    return 'E-posta adresiniz henüz doğrulanmamış. Lütfen gelen kutunuzu kontrol edin.';
+  }
+  if (lower.includes('password') && (lower.includes('6') || lower.includes('short'))) {
+    return 'Şifreniz en az 6 karakter olmalıdır.';
+  }
+  if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
+    const label = providerHint || 'İlgili giriş sağlayıcısı';
+    return `${label} henüz Supabase projesinde etkinleştirilmemiş (Authentication → Providers sekmesinden açın).`;
+  }
+  if (lower.includes('redirect') || lower.includes('url')) {
+    return `Yönlendirme URL'i Supabase Yetkili URL listesinde olmayabilir (Authentication → URL Configuration bölümünden bu sitenin adresini ekleyin).`;
+  }
+  return message || 'Giriş sırasında bir hata oluştu.';
+}
+
+export function useTimeCoach() {
+  const [authMode, setAuthMode] = useState<AuthMode>('loading');
+  const [supabaseSession, setSupabaseSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [blocks, setBlocks] = useState<StudyBlock[]>([]);
+  const [sessions, setSessions] = useState<FocusSession[]>([]);
+  const [coachLogs, setCoachLogs] = useState<CoachLog[]>([]);
+  const [apiConnections, setApiConnections] = useState<ApiConnectionInfo[]>([]);
+  const [demoRawApiKey, setDemoRawApiKey] = useState<string | null>(null);
+  const [nvidiaModels, setNvidiaModels] = useState<AiModelOption[]>(
+    AI_PROVIDER_CATALOG.nvidia.models
+  );
+
+  const [hasLinkedParent, setHasLinkedParent] = useState(false);
+  const [pendingFocusApprovals, setPendingFocusApprovals] = useState<FocusApprovalRequest[]>([]);
+  const [parentInvite, setParentInvite] = useState<ParentLinkInvite | null>(null);
+  const [approvedParents, setApprovedParents] = useState<
+    Array<{ baglantiId: number; veliAdSoyad: string; veliEmail: string; olusturulmaTarihi: string }>
+  >([]);
+  const [linkedStudents, setLinkedStudents] = useState<ParentStudentSummary[]>([]);
+  const [teacherStats, setTeacherStats] = useState<TeacherPilotStats | null>(null);
+  const [guideMessages, setGuideMessages] = useState<GuideMessage[]>([]);
+  const [presetMessages, setPresetMessages] = useState<PresetMessage[]>(PRESET_MESSAGES_100);
+
+  const [focusRooms, setFocusRooms] = useState<FocusRoomDetail[]>([]);
+  const [classGroups, setClassGroups] = useState<ClassGroupSummary[]>([]);
+  const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
+
+  const [isBusy, setIsBusy] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  const pendingRegRef = useRef<PendingRegistrationContext | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+
+  const authFetch = useCallback(
+    async (url: string, init: RequestInit = {}) => {
+      let token = supabaseSession?.access_token ?? null;
+      if (supabase) {
+        const { data } = await supabase.auth.getSession();
+        if (data.session?.access_token) {
+          token = data.session.access_token;
+        }
+      }
+      if (!token) {
+        throw new Error('Oturum bulunamadı.');
+      }
+      const headers = new Headers(init.headers);
+      headers.set('Authorization', `Bearer ${token}`);
+      if (init.body && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
+      const res = await fetch(url, { ...init, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `Sunucu hatası (${res.status})`);
+      }
+      return data;
+    },
+    [supabaseSession]
+  );
+
+  // 25 hazır mesajı sunucudan çek (API anahtarı gerekmez)
+  useEffect(() => {
+    fetch('/api/presets')
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d.presets) && d.presets.length > 0) {
+          setPresetMessages(d.presets);
+        }
+      })
+      .catch(() => {
+        // Yerleşik 25 mesaj yedeği kullanılır
+      });
+  }, []);
+
+  // Demo verisini localStorage'a kaydet (API anahtarı hariç)
+  useEffect(() => {
+    if (authMode === 'demo' && profile) {
+      try {
+        const payload: StoredDemoState = {
+          profile,
+          blocks,
+          sessions,
+          coachLogs,
+          linkedStudents,
+        };
+        window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(payload));
+      } catch {
+        // sessiz geç
+      }
+    }
+  }, [authMode, profile, blocks, sessions, coachLogs, linkedStudents]);
+
+  const enterDemoMode = useCallback(
+    (role: UserRole = 'ogrenci', sinifDuzeyi?: string) => {
+      let demo = createDemoState(new Date(), role);
+      if (role === 'ogrenci') {
+        try {
+          const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as StoredDemoState;
+            if (parsed?.profile?.rol === 'ogrenci' && Array.isArray(parsed.blocks)) {
+              demo = { ...demo, ...parsed };
+            }
+          }
+        } catch {
+          // varsayılan demo
+        }
+      }
+      if (sinifDuzeyi && demo.profile.rol === 'ogrenci') {
+        demo.profile = { ...demo.profile, sinifDuzeyi };
+      }
+      setProfile(demo.profile);
+      setBlocks(demo.blocks);
+      setSessions(demo.sessions);
+      setCoachLogs(demo.coachLogs);
+      setLinkedStudents(demo.linkedStudents);
+      setTeacherStats(demo.teacherStats);
+      setApiConnections([]);
+      setDemoRawApiKey(null);
+      setHasLinkedParent(false);
+      setPendingFocusApprovals(
+        role === 'veli'
+          ? [
+              {
+                istekId: 501,
+                ogrenciUserId: 1,
+                ogrenciAdSoyad: 'Deniz Yılmaz',
+                blockId: 106,
+                dersAdi: 'Matematik',
+                hedefSureDk: 50,
+                gerceklesenSure: 22,
+                gerceklesenSaniye: 1320,
+                engellenenUygulamaSayisi: 1,
+                kesintiNedeni: 'Mola ihtiyacı nedeniyle kapatma isteği',
+                markCompleted: false,
+                durum: 'bekliyor',
+                veliNotu: null,
+                createdAt: new Date().toISOString(),
+              },
+            ]
+          : []
+      );
+      setParentInvite(null);
+      setApprovedParents([]);
+      setGuideMessages([]);
+      setFocusRooms([
+        {
+          odaId: 701,
+          kurucuUserId: 1,
+          odaAdi: 'Emir ve Sami ile YKS Matematik',
+          davetKodu: 'ODA-DEMO26',
+          durum: 'aktif',
+          createdAt: new Date().toISOString(),
+          myRole: 'kurucu',
+          myStatus: 'onaylandi',
+          members: [
+            {
+              id: 1,
+              odaId: 701,
+              userId: 1,
+              adSoyad: demo.profile.adSoyad,
+              rol: 'kurucu',
+              onayDurumu: 'onaylandi',
+              susturulduMu: false,
+            },
+            {
+              id: 2,
+              odaId: 701,
+              userId: 2,
+              adSoyad: 'Emir Demir',
+              rol: 'uye',
+              onayDurumu: 'onaylandi',
+              susturulduMu: false,
+            },
+            {
+              id: 3,
+              odaId: 701,
+              userId: 3,
+              adSoyad: 'Sami Kaya',
+              rol: 'uye',
+              onayDurumu: 'bekliyor',
+              susturulduMu: false,
+            },
+          ],
+          messages: [
+            {
+              mesajId: 1,
+              odaId: 701,
+              userId: null,
+              gonderenTipi: 'sistem',
+              gonderenAd: 'TimeCoach AI Katılımcı',
+              icerik:
+                'Odak odası aktif. Davet kodu ile katılan üyeler kurucu onayından sonra sohbete katılabilir. @ai yazarak soru sorabilirsiniz.',
+              createdAt: new Date().toISOString(),
+            },
+            {
+              mesajId: 2,
+              odaId: 701,
+              userId: 2,
+              gonderenTipi: 'kullanici',
+              gonderenAd: 'Emir Demir',
+              icerik: 'Selamlar, ben 50 dakikalık türev tekrarını başlatıyorum!',
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        },
+      ]);
+      setClassGroups([
+        {
+          grupId: 801,
+          ogretmenUserId: role === 'ogretmen' ? 1 : 99,
+          ogretmenAdSoyad: 'Ahmet Kaya (Öğretmen)',
+          grupAdi: '11-A Sayısal YKS Grubu',
+          davetKodu: 'SNF-DEMO11',
+          uyeSayisi: 18,
+          createdAt: new Date().toISOString(),
+          assignments: [
+            {
+              odevId: 901,
+              grupId: 801,
+              baslik: 'Türev ve Ekstremum 20 Soruluk Tarama',
+              aciklama: 'Soruları çözüp takıldığın adımların kısa açıklamasını veya fotoğrafını gönder.',
+              dosyaUrl: null,
+              dosyaAdi: null,
+              sonTarih: new Date(Date.now() + 3 * 86400000).toISOString(),
+              createdAt: new Date().toISOString(),
+              mySubmission: null,
+              submissions:
+                role === 'ogretmen'
+                  ? [
+                      {
+                        cevapId: 1,
+                        odevId: 901,
+                        ogrenciUserId: 1,
+                        ogrenciAdSoyad: 'Deniz Yılmaz',
+                        cevapMetni: '18/20 doğru, 14. soruda yerel maksimum türev işaret tablosunda takıldım.',
+                        cevapDosyaUrl: null,
+                        cevapDosyaAdi: null,
+                        notPuan: null,
+                        ogretmenGeriBildirimi: null,
+                        createdAt: new Date().toISOString(),
+                      },
+                    ]
+                  : undefined,
+            },
+          ],
+        },
+      ]);
+      setAuthMode('demo');
+      setErrorMessage(null);
+    },
+    []
+  );
+
+  // Supabase Auth dinleyicisi ve WebSocket gerçek zamanlı dinleyici
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('autostart') === '1') {
+      const roleParam = params.get('role') as UserRole | null;
+      const role: UserRole =
+        roleParam === 'veli' || roleParam === 'ogretmen' ? roleParam : 'ogrenci';
+      enterDemoMode(role);
+      return;
+    }
+
+    if (!supabase || !isSupabaseConfigured) {
+      setSupabaseSession(null);
+      setAuthMode((prev) => (prev === 'demo' ? 'demo' : 'unauthenticated'));
+      return;
+    }
+
+    const client = supabase;
+    let activeUidSynced: string | null = null;
+
+    const handleSession = async (session: Session | null) => {
+      if (!session) {
+        activeUidSynced = null;
+        setSupabaseSession(null);
+        if (wsRef.current) {
+          wsRef.current.close();
+          wsRef.current = null;
+        }
+        setAuthMode((prev) => (prev === 'demo' ? 'demo' : 'unauthenticated'));
+        return;
+      }
+
+      setSupabaseSession(session);
+      if (activeUidSynced === session.user.id) {
+        return;
+      }
+      activeUidSynced = session.user.id;
+
+      setIsBusy(true);
+      setErrorMessage(null);
+      try {
+        let accessToken = session.access_token;
+        let reg: PendingRegistrationContext | null = pendingRegRef.current;
+        pendingRegRef.current = null;
+
+        if (!reg) {
+          try {
+            const rawStored = sessionStorage.getItem(PENDING_REG_STORAGE_KEY);
+            if (rawStored) {
+              reg = JSON.parse(rawStored) as PendingRegistrationContext;
+              sessionStorage.removeItem(PENDING_REG_STORAGE_KEY);
+            }
+          } catch {
+            // sessionStorage kullanılamıyorsa devam et
+          }
+        }
+
+        const meta = (session.user.user_metadata ?? {}) as Record<string, unknown>;
+        if (!reg && (typeof meta.rol === 'string' || typeof meta.ad_soyad === 'string')) {
+          reg = {
+            rol:
+              meta.rol === 'veli' || meta.rol === 'ogretmen' ? meta.rol : 'ogrenci',
+            sinifDuzeyi: typeof meta.sinif_duzeyi === 'string' ? meta.sinif_duzeyi : undefined,
+            adSoyad: typeof meta.ad_soyad === 'string' ? meta.ad_soyad : undefined,
+            telefon: typeof meta.telefon === 'string' ? meta.telefon : undefined,
+          };
+        }
+
+        const isFreshSignup = Boolean(reg);
+
+        let res = await fetch('/api/me/sync', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(reg ?? {}),
+        });
+
+        if (res.status === 401) {
+          const { data: refreshed } = await client.auth.refreshSession();
+          if (refreshed.session?.access_token) {
+            accessToken = refreshed.session.access_token;
+            setSupabaseSession(refreshed.session);
+            res = await fetch('/api/me/sync', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(reg ?? {}),
+            });
+          }
+        }
+
+        const data = await res.json();
+        if (!res.ok) {
+          if (res.status === 401) {
+            await client.auth.signOut({ scope: 'local' }).catch(() => undefined);
+          }
+          throw new Error(data.error || 'Profil verileri yüklenemedi.');
+        }
+
+        const syncedProfile = data.profile as UserProfile;
+        setProfile(syncedProfile);
+        setBlocks(data.blocks ?? []);
+        setSessions(data.sessions ?? []);
+        setCoachLogs(data.coachLogs ?? []);
+        setApiConnections(data.apiConnections ?? []);
+        setHasLinkedParent(Boolean(data.hasLinkedParent));
+        setPendingFocusApprovals(data.pendingFocusApprovals ?? []);
+        setGuideMessages([]);
+
+        if (isFreshSignup && syncedProfile.rol === 'ogrenci' && (data.apiConnections ?? []).length === 0) {
+          setShowOnboardingWizard(true);
+        }
+
+        if (syncedProfile.rol === 'ogrenci') {
+          const [linksRes, roomsRes, groupsRes] = await Promise.all([
+            fetch('/api/student/parent-links', { headers: { Authorization: `Bearer ${accessToken}` } }),
+            fetch('/api/rooms', { headers: { Authorization: `Bearer ${accessToken}` } }),
+            fetch('/api/groups', { headers: { Authorization: `Bearer ${accessToken}` } }),
+          ]);
+          if (linksRes.ok) {
+            const linksData = await linksRes.json();
+            setParentInvite(linksData.activeInvite ?? null);
+            setApprovedParents(linksData.approvedParents ?? []);
+            setHasLinkedParent((linksData.approvedParents ?? []).length > 0);
+          }
+          if (roomsRes.ok) {
+            const roomsData = await roomsRes.json();
+            setFocusRooms(roomsData.rooms ?? []);
+          }
+          if (groupsRes.ok) {
+            const groupsData = await groupsRes.json();
+            setClassGroups(groupsData.groups ?? []);
+          }
+        } else if (syncedProfile.rol === 'veli') {
+          const [studentsRes, approvalsRes] = await Promise.all([
+            fetch('/api/parent/students', { headers: { Authorization: `Bearer ${accessToken}` } }),
+            fetch('/api/parent/focus-approvals', { headers: { Authorization: `Bearer ${accessToken}` } }),
+          ]);
+          if (studentsRes.ok) {
+            const studentsData = await studentsRes.json();
+            setLinkedStudents(studentsData.students ?? []);
+          }
+          if (approvalsRes.ok) {
+            const approvalsData = await approvalsRes.json();
+            setPendingFocusApprovals(approvalsData.requests ?? []);
+          }
+        } else if (syncedProfile.rol === 'ogretmen') {
+          const [statsRes, groupsRes] = await Promise.all([
+            fetch('/api/teacher/pilot-stats', { headers: { Authorization: `Bearer ${accessToken}` } }),
+            fetch('/api/groups', { headers: { Authorization: `Bearer ${accessToken}` } }),
+          ]);
+          if (statsRes.ok) {
+            const statsData = await statsRes.json();
+            setTeacherStats(statsData.stats ?? null);
+          }
+          if (groupsRes.ok) {
+            const groupsData = await groupsRes.json();
+            setClassGroups(groupsData.groups ?? []);
+          }
+        }
+
+        // WebSocket canlı bağlantısı (A3 veli onayı & D1 odak odaları)
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        if (wsRef.current) {
+          wsRef.current.close();
+        }
+        const ws = new WebSocket(`${wsProto}//${window.location.host}/ws?token=${encodeURIComponent(accessToken)}`);
+        wsRef.current = ws;
+
+        ws.onmessage = async (event) => {
+          try {
+            const msg = JSON.parse(event.data) as { type: string; payload?: Record<string, unknown> };
+            const { data: latestSessionData } = await client.auth.getSession();
+            const latestToken = latestSessionData.session?.access_token ?? accessToken;
+
+            if (msg.type === 'focus:approval-requested') {
+              const r = await fetch('/api/parent/focus-approvals', {
+                headers: { Authorization: `Bearer ${latestToken}` },
+              });
+              if (r.ok) {
+                const d = await r.json();
+                setPendingFocusApprovals(d.requests ?? []);
+                setStatusNotice('Öğrenciden yeni odak oturumu kapatma onayı isteği geldi.');
+              }
+            } else if (msg.type === 'focus:approval-resolved') {
+              const payload = msg.payload ?? {};
+              const decision = payload.decision as string;
+              setPendingFocusApprovals((prev) =>
+                prev.filter((item) => item.istekId !== Number(payload.istekId))
+              );
+              if (decision === 'onaylandi') {
+                if (payload.session) {
+                  setSessions((prev) => [payload.session as FocusSession, ...prev]);
+                }
+                if (payload.block) {
+                  const updatedBlk = payload.block as StudyBlock;
+                  setBlocks((prev) =>
+                    prev.map((b) => (b.blockId === updatedBlk.blockId ? updatedBlk : b))
+                  );
+                }
+                setStatusNotice('Velin odak oturumunu bitirmeyi onayladı ve oturum kaydedildi.');
+              } else {
+                setStatusNotice(
+                  'Velin henüz oturumu bitirmeyi onaylamadı; odak oturumuna devam edebilirsin.'
+                );
+              }
+            } else if (msg.type === 'room:updated') {
+              const r = await fetch('/api/rooms', {
+                headers: { Authorization: `Bearer ${latestToken}` },
+              });
+              if (r.ok) {
+                const d = await r.json();
+                setFocusRooms(d.rooms ?? []);
+              }
+            }
+          } catch {
+            // geçersiz ws mesajı
+          }
+        };
+
+        setAuthMode('supabase');
+      } catch (err) {
+        activeUidSynced = null;
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Veritabanı bağlantısı sırasında bir hata oluştu.'
+        );
+        setAuthMode('unauthenticated');
+      } finally {
+        setIsBusy(false);
+      }
+    };
+
+    void client.auth.getSession().then(({ data }) => {
+      void handleSession(data.session);
+    });
+
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((_event, session) => {
+      void handleSession(session);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [enterDemoMode]);
+
+  const signInWithGoogle = useCallback(async (context?: PendingRegistrationContext) => {
+    setErrorMessage(null);
+    if (!supabase || !isSupabaseConfigured) {
+      setErrorMessage(
+        'Supabase yapılandırması (VITE_SUPABASE_URL ve VITE_SUPABASE_ANON_KEY) henüz ortam değişkenlerine eklenmemiş.'
+      );
+      return;
+    }
+    setIsBusy(true);
+    pendingRegRef.current = context ?? null;
+    try {
+      const settings = await fetchSupabaseAuthSettings();
+      if (settings?.external?.google === false) {
+        pendingRegRef.current = null;
+        setErrorMessage(
+          'Google ile Giriş henüz Supabase projenizde etkinleştirilmemiş. Supabase Paneli → Authentication → Providers → Google seçeneğini açıp Google Client ID/Secret ekleyin (şu an E-posta ve Şifre ile giriş/kayıt aktiftir).'
+        );
+        setIsBusy(false);
+        return;
+      }
+
+      if (context) {
+        try {
+          sessionStorage.setItem(PENDING_REG_STORAGE_KEY, JSON.stringify(context));
+        } catch {
+          // yoksay
+        }
+      }
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: window.location.origin,
+        },
+      });
+      if (error) throw error;
+    } catch (err) {
+      pendingRegRef.current = null;
+      setErrorMessage(formatSupabaseAuthError(err, 'Google ile Giriş'));
+      setIsBusy(false);
+    }
+  }, []);
+
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    setErrorMessage(null);
+    if (!supabase || !isSupabaseConfigured) {
+      setErrorMessage(
+        'Supabase yapılandırması (VITE_SUPABASE_URL ve VITE_SUPABASE_ANON_KEY) henüz ortam değişkenlerine eklenmemiş.'
+      );
+      return;
+    }
+    setIsBusy(true);
+    pendingRegRef.current = null;
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (error) throw error;
+    } catch (err) {
+      setErrorMessage(formatSupabaseAuthError(err, 'E-posta/Şifre ile Giriş'));
+      setIsBusy(false);
+    }
+  }, []);
+
+  const signUpWithEmail = useCallback(
+    async (params: {
+      email: string;
+      password: string;
+      adSoyad: string;
+      rol: UserRole;
+      sinifDuzeyi?: string;
+      telefon?: string;
+    }) => {
+      setErrorMessage(null);
+      if (!supabase || !isSupabaseConfigured) {
+        setErrorMessage(
+          'Supabase yapılandırması (VITE_SUPABASE_URL ve VITE_SUPABASE_ANON_KEY) henüz ortam değişkenlerine eklenmemiş.'
+        );
+        return;
+      }
+      setIsBusy(true);
+      const regCtx: PendingRegistrationContext = {
+        rol: params.rol,
+        sinifDuzeyi: params.sinifDuzeyi,
+        adSoyad: params.adSoyad,
+        telefon: params.telefon,
+      };
+      pendingRegRef.current = regCtx;
+      try {
+        const { data, error } = await supabase.auth.signUp({
+          email: params.email.trim(),
+          password: params.password,
+          options: {
+            data: {
+              full_name: params.adSoyad.trim(),
+              ad_soyad: params.adSoyad.trim(),
+              rol: params.rol,
+              sinif_duzeyi: params.sinifDuzeyi,
+              telefon: params.telefon,
+            },
+          },
+        });
+        if (error) throw error;
+        if (!data.session) {
+          setStatusNotice(
+            'Kayıt oluşturuldu. E-posta doğrulama açıksa gelen kutunuzdaki onay bağlantısına tıklayın.'
+          );
+          setIsBusy(false);
+        }
+      } catch (err) {
+        pendingRegRef.current = null;
+        setErrorMessage(formatSupabaseAuthError(err, 'E-posta/Şifre ile Kayıt'));
+        setIsBusy(false);
+      }
+    },
+    []
+  );
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    setErrorMessage(null);
+    setStatusNotice(null);
+    if (!supabase || !isSupabaseConfigured) {
+      setErrorMessage(
+        'Supabase yapılandırması (VITE_SUPABASE_URL ve VITE_SUPABASE_ANON_KEY) henüz ortam değişkenlerine eklenmemiş.'
+      );
+      return false;
+    }
+    setIsBusy(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      });
+      if (error) throw error;
+      setStatusNotice(
+        'Şifre sıfırlama bağlantısı e-posta adresine gönderildi. Gelen kutunu kontrol edebilirsin.'
+      );
+      return true;
+    } catch (err) {
+      setErrorMessage(formatSupabaseAuthError(err, 'Şifre Sıfırlama'));
+      return false;
+    } finally {
+      setIsBusy(false);
+    }
+  }, []);
+
+  const logout = useCallback(async () => {
+    setErrorMessage(null);
+    if (authMode === 'supabase' && supabase) {
+      await supabase.auth.signOut();
+    }
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+    setProfile(null);
+    setBlocks([]);
+    setSessions([]);
+    setCoachLogs([]);
+    setApiConnections([]);
+    setDemoRawApiKey(null);
+    setLinkedStudents([]);
+    setTeacherStats(null);
+    setGuideMessages([]);
+    setPendingFocusApprovals([]);
+    setFocusRooms([]);
+    setClassGroups([]);
+    setAuthMode('unauthenticated');
+  }, [authMode]);
+
+  const resetDemoData = useCallback(() => {
+    const fresh = createDemoState(new Date(), profile?.rol ?? 'ogrenci');
+    setProfile(fresh.profile);
+    setBlocks(fresh.blocks);
+    setSessions(fresh.sessions);
+    setCoachLogs(fresh.coachLogs);
+    setLinkedStudents(fresh.linkedStudents);
+    setTeacherStats(fresh.teacherStats);
+    setStatusNotice('Demo verileri başlangıç durumuna sıfırlandı.');
+  }, [profile?.rol]);
+
+  const analysis: WeeklyAnalysis = useMemo(
+    () => analyzeLast7Days(blocks, sessions),
+    [blocks, sessions]
+  );
+
+  const activeAiConnection = useMemo(
+    () => apiConnections.find((c) => c.aktifMi) ?? null,
+    [apiConnections]
+  );
+
+  const saveProfileInfo = useCallback(
+    async (updates: {
+      adSoyad: string;
+      sinifDuzeyi: string;
+      hedefSinav: string;
+      gunlukHedefDk: number;
+      oturumSuresiDk: number;
+      molaSuresiDk: number;
+    }) => {
+      setErrorMessage(null);
+      setIsBusy(true);
+      try {
+        if (authMode === 'supabase') {
+          await authFetch('/api/me', {
+            method: 'PUT',
+            body: JSON.stringify(updates),
+          });
+        }
+        setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
+        setStatusNotice('Profil bilgileri ve günlük çalışma hedeflerin kaydedildi.');
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Profil bilgileri kaydedilemedi.');
+        throw err;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [authFetch, authMode]
+  );
+
+  const saveProfileAndGeneratePlan = useCallback(
+    async (updates: {
+      adSoyad: string;
+      sinifDuzeyi: string;
+      hedefSinav: string;
+      gunlukHedefDk: number;
+      oturumSuresiDk: number;
+      molaSuresiDk: number;
+      haftalikMusaitlik: WeeklyAvailability;
+    }) => {
+      setErrorMessage(null);
+      setIsBusy(true);
+      try {
+        if (authMode === 'supabase') {
+          await authFetch('/api/me', {
+            method: 'PUT',
+            body: JSON.stringify(updates),
+          });
+          const generated = await authFetch('/api/planner/generate', {
+            method: 'POST',
+            body: JSON.stringify({
+              gunlukHedefDk: updates.gunlukHedefDk,
+              oturumSuresiDk: updates.oturumSuresiDk,
+              molaSuresiDk: updates.molaSuresiDk,
+              haftalikMusaitlik: updates.haftalikMusaitlik,
+            }),
+          });
+          setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
+          setBlocks(generated.blocks ?? []);
+          setStatusNotice(
+            `Yerel kural motoru ${generated.generatedCount} çalışma bloğu oluşturdu.`
+          );
+          return;
+        }
+
+        const drafts = generateWeeklySchedule({
+          availability: updates.haftalikMusaitlik,
+          gunlukHedefDk: updates.gunlukHedefDk,
+          oturumSuresiDk: updates.oturumSuresiDk,
+          molaSuresiDk: updates.molaSuresiDk,
+          includePastDays: false,
+        });
+        const baseId = Date.now();
+        const preserved = blocks.filter(
+          (b) => !(b.durum === 'bekliyor' && b.kaynak === 'kural_motoru')
+        );
+        const newBlocks: StudyBlock[] = drafts.map((d, idx) => ({
+          blockId: baseId + idx,
+          userId: profile?.id ?? 1,
+          ...d,
+        }));
+        setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
+        setBlocks([...preserved, ...newBlocks]);
+        setStatusNotice(
+          `Yerel kural motoru ${newBlocks.length} yeni çalışma bloğu oluşturdu.`
+        );
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Program oluşturulamadı.');
+        throw err;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [authFetch, authMode, blocks, profile?.id]
+  );
+
+  // D3: Odak ses tercihini güncelle
+  const updateFocusSound = useCallback(
+    async (sound: FocusSoundType) => {
+      setProfile((prev) => (prev ? { ...prev, odakSesiTercihi: sound } : prev));
+      if (authMode === 'supabase') {
+        try {
+          await authFetch('/api/me', {
+            method: 'PUT',
+            body: JSON.stringify({ odakSesiTercihi: sound }),
+          });
+        } catch {
+          // arka plan tercihi hatasını sessiz tut
+        }
+      }
+    },
+    [authFetch, authMode]
+  );
+
+  const addStudyBlock = useCallback(
+    async (draft: {
+      dersAdi: string;
+      konuNotu: string;
+      baslangicZamani: string;
+      sureDk: number;
+      molaDk: number;
+    }) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/blocks', {
+          method: 'POST',
+          body: JSON.stringify({ ...draft, kaynak: 'manuel' }),
+        });
+        setBlocks((prev) => [...prev, res.block]);
+        setStatusNotice(`${draft.dersAdi} bloğu programa eklendi.`);
+        return res.block as StudyBlock;
+      }
+      const newBlock: StudyBlock = {
+        blockId: Date.now(),
+        userId: profile?.id ?? 1,
+        dersAdi: draft.dersAdi,
+        konuNotu: draft.konuNotu,
+        baslangicZamani: draft.baslangicZamani,
+        sureDk: draft.sureDk,
+        molaDk: draft.molaDk,
+        durum: 'bekliyor',
+        kaynak: 'manuel',
+      };
+      setBlocks((prev) => [...prev, newBlock]);
+      setStatusNotice(`${draft.dersAdi} bloğu programa eklendi.`);
+      return newBlock;
+    },
+    [authFetch, authMode, profile?.id]
+  );
+
+  const removeStudyBlock = useCallback(
+    async (blockId: number) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        await authFetch(`/api/blocks/${blockId}`, { method: 'DELETE' });
+      }
+      setBlocks((prev) => prev.filter((b) => b.blockId !== blockId));
+    },
+    [authFetch, authMode]
+  );
+
+  // A3: Oturum kaydetme (Veli bağlıyken kapatma talebi veli onayına gönderilir)
+  const completeFocusSession = useCallback(
+    async (payload: {
+      blockId: number;
+      hedefSureDk: number;
+      gerceklesenSure: number;
+      gerceklesenSaniye: number;
+      engellenenUygulamaSayisi: number;
+      kesintiNedeni: string | null;
+      completed: boolean;
+      requireParentApproval?: boolean;
+    }): Promise<{ status: 'saved' | 'awaiting_parent'; approvalRequest?: FocusApprovalRequest }> => {
+      setErrorMessage(null);
+      const shouldAskParent =
+        payload.requireParentApproval ?? (hasLinkedParent && !payload.completed);
+
+      if (authMode === 'supabase') {
+        if (shouldAskParent) {
+          const res = await authFetch('/api/focus/approval-request', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          setPendingFocusApprovals((prev) => [res.approvalRequest, ...prev]);
+          setStatusNotice(
+            'Veli onayı istendi. Velin onaylayana kadar oturumun açık tutulacak.'
+          );
+          return { status: 'awaiting_parent', approvalRequest: res.approvalRequest };
+        }
+
+        const res = await authFetch('/api/sessions', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (res.requiresParentApproval) {
+          setPendingFocusApprovals((prev) => [res.approvalRequest, ...prev]);
+          setStatusNotice(
+            'Veli onayı istendi. Velin onaylayana kadar oturumun açık tutulacak.'
+          );
+          return { status: 'awaiting_parent', approvalRequest: res.approvalRequest };
+        }
+        setSessions((prev) => [res.session, ...prev]);
+        setBlocks((prev) =>
+          prev.map((b) => (b.blockId === payload.blockId ? res.block : b))
+        );
+        setStatusNotice('Odak oturumu veritabanına kaydedildi.');
+        return { status: 'saved' };
+      }
+
+      if (shouldAskParent) {
+        const req: FocusApprovalRequest = {
+          istekId: Date.now(),
+          ogrenciUserId: profile?.id ?? 1,
+          ogrenciAdSoyad: profile?.adSoyad ?? 'Öğrenci',
+          blockId: payload.blockId,
+          hedefSureDk: payload.hedefSureDk,
+          gerceklesenSure: payload.gerceklesenSure,
+          gerceklesenSaniye: payload.gerceklesenSaniye,
+          engellenenUygulamaSayisi: payload.engellenenUygulamaSayisi,
+          kesintiNedeni: payload.kesintiNedeni,
+          markCompleted: payload.completed,
+          durum: 'bekliyor',
+          veliNotu: null,
+          createdAt: new Date().toISOString(),
+        };
+        setPendingFocusApprovals((prev) => [req, ...prev]);
+        setStatusNotice(
+          'Demo modunda veli onay isteği oluşturuldu; onay gelene kadar oturum kapanmaz.'
+        );
+        return { status: 'awaiting_parent', approvalRequest: req };
+      }
+
+      const now = new Date();
+      const startedAt = new Date(now.getTime() - payload.gerceklesenSaniye * 1000);
+      const newSession: FocusSession = {
+        sessionId: Date.now(),
+        blockId: payload.blockId,
+        userId: profile?.id ?? 1,
+        hedefSureDk: payload.hedefSureDk,
+        gerceklesenSure: payload.gerceklesenSure,
+        gerceklesenSaniye: payload.gerceklesenSaniye,
+        engellenenUygulamaSayisi: payload.engellenenUygulamaSayisi,
+        kesintiNedeni: payload.kesintiNedeni,
+        veliOnayDurumu: 'onay_gerekmiyor',
+        baslangicZamani: startedAt.toISOString(),
+        bitisZamani: now.toISOString(),
+      };
+      setSessions((prev) => [newSession, ...prev]);
+      if (payload.completed) {
+        setBlocks((prev) =>
+          prev.map((b) =>
+            b.blockId === payload.blockId ? { ...b, durum: 'tamamlandi' } : b
+          )
+        );
+      }
+      setStatusNotice('Odak oturumu istatistiklere kaydedildi.');
+      return { status: 'saved' };
+    },
+    [authFetch, authMode, hasLinkedParent, profile?.adSoyad, profile?.id]
+  );
+
+  // A3: Demo veya canlı ortamda veli onayını yanıtla
+  const resolveParentFocusApproval = useCallback(
+    async (istekId: number, decision: 'onaylandi' | 'reddedildi', veliNotu?: string) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/parent/focus-approvals/${istekId}/resolve`, {
+          method: 'POST',
+          body: JSON.stringify({ decision, veliNotu }),
+        });
+        setPendingFocusApprovals(res.requests ?? []);
+        if (res.students) setLinkedStudents(res.students);
+        setStatusNotice(
+          decision === 'onaylandi'
+            ? 'Oturum kapatma isteği onaylandı ve kaydedildi.'
+            : 'İstek reddedildi; öğrenci çalışmaya devam edebilir.'
+        );
+        return;
+      }
+
+      const target = pendingFocusApprovals.find((p) => p.istekId === istekId);
+      setPendingFocusApprovals((prev) => prev.filter((p) => p.istekId !== istekId));
+      if (decision === 'onaylandi' && target) {
+        const newSess: FocusSession = {
+          sessionId: Date.now(),
+          blockId: target.blockId,
+          userId: target.ogrenciUserId,
+          hedefSureDk: target.hedefSureDk,
+          gerceklesenSure: target.gerceklesenSure,
+          gerceklesenSaniye: target.gerceklesenSaniye,
+          engellenenUygulamaSayisi: target.engellenenUygulamaSayisi,
+          kesintiNedeni: target.kesintiNedeni,
+          veliOnayDurumu: 'onaylandi',
+          baslangicZamani: new Date(Date.now() - target.gerceklesenSaniye * 1000).toISOString(),
+          bitisZamani: new Date().toISOString(),
+        };
+        setSessions((prev) => [newSess, ...prev]);
+        if (target.markCompleted) {
+          setBlocks((prev) =>
+            prev.map((b) => (b.blockId === target.blockId ? { ...b, durum: 'tamamlandi' } : b))
+          );
+        }
+        setStatusNotice('Demo veli onayı verildi, oturum kapatılıp kaydedildi.');
+      } else {
+        setStatusNotice('Demo veli onayı reddedildi; öğrenci oturuma devam ediyor.');
+      }
+    },
+    [authFetch, authMode, pendingFocusApprovals]
+  );
+
+  // B1: Minimum token bağlantı testi
+  const testAiConnection = useCallback(
+    async (
+      saglayici: AiProviderName,
+      rawApiKey: string,
+      model?: string | null
+    ): Promise<{ ok: boolean; message: string; detail?: string }> => {
+      const res = await fetch('/api/ai-connections/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ saglayici, apiKey: rawApiKey, model }),
+      });
+      const data = await res.json().catch(() => ({}));
+      return {
+        ok: Boolean(data.ok),
+        message: data.message || 'Bağlantı başarısız, anahtarı kontrol edin ❌',
+        detail: data.detail,
+      };
+    },
+    []
+  );
+
+  // B3: NVIDIA dinamik model listesi yükleme
+  const loadNvidiaModels = useCallback(async (rawApiKey?: string | null) => {
+    try {
+      const res = await fetch('/api/ai-providers/nvidia/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: rawApiKey ?? null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data.models) && data.models.length > 0) {
+        setNvidiaModels(data.models);
+        return data.models as AiModelOption[];
+      }
+    } catch {
+      // katalog yedeği
+    }
+    return AI_PROVIDER_CATALOG.nvidia.models;
+  }, []);
+
+  // Çoklu AI Sağlayıcı kaydet/model güncelle/aktifleştir/sil
+  const saveAiConnection = useCallback(
+    async (saglayici: AiProviderName, rawApiKey: string, seciliModel?: string | null) => {
+      setErrorMessage(null);
+      setIsBusy(true);
+      const chosenModel = seciliModel || AI_PROVIDER_CATALOG[saglayici].defaultModel;
+      try {
+        if (authMode === 'supabase') {
+          const res = await authFetch('/api/ai-connections', {
+            method: 'POST',
+            body: JSON.stringify({ saglayici, apiKey: rawApiKey, seciliModel: chosenModel }),
+          });
+          setApiConnections(res.connections ?? []);
+          setStatusNotice('AI sağlayıcı ve seçili model şifrelenerek kaydedildi.');
+          return;
+        }
+
+        const clean = rawApiKey.trim();
+        const masked = clean.length <= 4 ? '••••' : `••••${clean.slice(-4)}`;
+        setDemoRawApiKey(clean);
+        setApiConnections((prev) => {
+          const inactivePrev = prev.map((c) => ({ ...c, aktifMi: false }));
+          const existingIdx = inactivePrev.findIndex((c) => c.saglayici === saglayici);
+          const entry: ApiConnectionInfo = {
+            baglantiId: existingIdx >= 0 ? inactivePrev[existingIdx].baglantiId : Date.now(),
+            saglayici,
+            seciliModel: chosenModel,
+            maskeliAnahtar: masked,
+            aktifMi: true,
+          };
+          if (existingIdx >= 0) {
+            inactivePrev[existingIdx] = entry;
+            return inactivePrev;
+          }
+          return [entry, ...inactivePrev];
+        });
+        setStatusNotice('AI sağlayıcı bağlantısı ve model seçimi etkinleştirildi.');
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'API anahtarı kaydedilemedi.');
+        throw err;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [authFetch, authMode]
+  );
+
+  const updateAiConnectionModel = useCallback(
+    async (baglantiId: number, seciliModel: string) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/ai-connections/${baglantiId}/model`, {
+          method: 'PATCH',
+          body: JSON.stringify({ seciliModel }),
+        });
+        setApiConnections(res.connections ?? []);
+        setStatusNotice(`Model "${seciliModel}" olarak güncellendi.`);
+        return;
+      }
+      setApiConnections((prev) =>
+        prev.map((c) => (c.baglantiId === baglantiId ? { ...c, seciliModel } : c))
+      );
+      setStatusNotice(`Model "${seciliModel}" olarak güncellendi.`);
+    },
+    [authFetch, authMode]
+  );
+
+  const activateAiConnection = useCallback(
+    async (baglantiId: number) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/ai-connections/${baglantiId}/activate`, {
+          method: 'PATCH',
+        });
+        setApiConnections(res.connections ?? []);
+        return;
+      }
+      setApiConnections((prev) =>
+        prev.map((c) => ({ ...c, aktifMi: c.baglantiId === baglantiId }))
+      );
+    },
+    [authFetch, authMode]
+  );
+
+  const removeAiConnection = useCallback(
+    async (baglantiId: number) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/ai-connections/${baglantiId}`, {
+          method: 'DELETE',
+        });
+        setApiConnections(res.connections ?? []);
+        return;
+      }
+      setApiConnections((prev) => prev.filter((c) => c.baglantiId !== baglantiId));
+      setDemoRawApiKey(null);
+    },
+    [authFetch, authMode]
+  );
+
+  const requestAiCoachMessage = useCallback(
+    async (mode: 'coaching' | 'optimize' = 'coaching') => {
+      setErrorMessage(null);
+      if (!activeAiConnection) {
+        setErrorMessage('AI koçluk için ayarlardan bir sağlayıcı bağlaman gerekiyor.');
+        return null;
+      }
+
+      setIsBusy(true);
+      try {
+        if (authMode === 'supabase') {
+          const res = await authFetch('/api/coach/generate', {
+            method: 'POST',
+            body: JSON.stringify({ mode }),
+          });
+          setCoachLogs((prev) => [res.log, ...prev]);
+          setStatusNotice('AI Koç önerisi oluşturuldu.');
+          return res.log as CoachLog;
+        }
+
+        const res = await fetch('/api/coach/preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: activeAiConnection.saglayici,
+            model: activeAiConnection.seciliModel,
+            apiKey: demoRawApiKey,
+            analysis,
+            user: profile ?? {
+              adSoyad: 'Deniz Yılmaz',
+              sinifDuzeyi: '11. Sınıf',
+              hedefSinav: 'YKS',
+              oturumSuresiDk: 50,
+            },
+            mode,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'AI Koç yanıt üretemedi.');
+        }
+
+        const newLog: CoachLog = {
+          logId: Date.now(),
+          userId: profile?.id ?? 1,
+          tetikleyiciDurum: mode === 'optimize' ? 'program_optimizasyon' : analysis.trigger,
+          uretilenMesaj: data.message,
+          onerilenSureDk: analysis.recommendedDurationDk,
+          onerilenDers: analysis.recommendedSubject,
+          kullaniciTepkisi: null,
+          olusturulmaZamani: new Date().toISOString(),
+        };
+        setCoachLogs((prev) => [newLog, ...prev]);
+        setStatusNotice('AI Koç mesajı bağlı sağlayıcıyla üretildi.');
+        return newLog;
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'AI Koç servisine ulaşılamadı.'
+        );
+        return null;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [activeAiConnection, analysis, authFetch, authMode, demoRawApiKey, profile]
+  );
+
+  const respondToCoachLog = useCallback(
+    async (logId: number, feedback: CoachFeedback): Promise<StudyBlock | null> => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/coach/logs/${logId}/feedback`, {
+          method: 'POST',
+          body: JSON.stringify({ feedback }),
+        });
+        setCoachLogs((prev) =>
+          prev.map((l) => (l.logId === logId ? res.log : l))
+        );
+        if (res.createdBlock) {
+          setBlocks((prev) => [res.createdBlock, ...prev]);
+          setStatusNotice('Hafif telafi bloğu bugünkü programına eklendi.');
+          return res.createdBlock as StudyBlock;
+        }
+        return null;
+      }
+
+      const target = coachLogs.find((l) => l.logId === logId);
+      setCoachLogs((prev) =>
+        prev.map((l) => (l.logId === logId ? { ...l, kullaniciTepkisi: feedback } : l))
+      );
+
+      if (feedback === 'kabul_etti') {
+        const draft = buildCoachRecoveryBlock({
+          dersAdi: target?.onerilenDers ?? analysis.recommendedSubject,
+          sureDk: target?.onerilenSureDk ?? analysis.recommendedDurationDk,
+        });
+        const createdBlock: StudyBlock = {
+          blockId: Date.now(),
+          userId: profile?.id ?? 1,
+          ...draft,
+        };
+        setBlocks((prev) => [createdBlock, ...prev]);
+        setStatusNotice(`${createdBlock.sureDk} dk ${createdBlock.dersAdi} telafi bloğu bugüne eklendi.`);
+        return createdBlock;
+      }
+      return null;
+    },
+    [analysis.recommendedDurationDk, analysis.recommendedSubject, authFetch, authMode, coachLogs, profile?.id]
+  );
+
+  // C3: Birleşik AI Koç & AI Rehber sohbet motoru
+  const sendGuideCommand = useCallback(
+    async (text: string) => {
+      setErrorMessage(null);
+      if (!activeAiConnection) {
+        setErrorMessage('AI koçluk için ayarlardan bir sağlayıcı bağlaman gerekiyor.');
+        return;
+      }
+
+      const userMsg: GuideMessage = {
+        id: Date.now(),
+        role: 'user',
+        text: text.trim(),
+        timestamp: new Date().toISOString(),
+      };
+      setGuideMessages((prev) => [...prev, userMsg]);
+      setIsBusy(true);
+
+      try {
+        if (authMode === 'supabase') {
+          const res = await authFetch('/api/coach/chat', {
+            method: 'POST',
+            body: JSON.stringify({ message: text }),
+          });
+          setBlocks(res.blocks ?? []);
+          setGuideMessages((prev) => [
+            ...prev,
+            {
+              id: Date.now() + 1,
+              role: 'assistant',
+              text: res.reply,
+              appliedSummary: res.summary ?? undefined,
+              timestamp: new Date().toISOString(),
+            },
+          ]);
+          if (res.summary) {
+            setStatusNotice('AI Koç takvimini güncelledi.');
+          }
+          return;
+        }
+
+        const res = await fetch('/api/guide/preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: activeAiConnection.saglayici,
+            model: activeAiConnection.seciliModel,
+            apiKey: demoRawApiKey,
+            message: text,
+            blocks,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'AI yanıtı üretilemedi.');
+        }
+
+        const operations = (data.operations ?? []) as ScheduleOperation[];
+        const mutation = applyScheduleOperations(blocks, operations);
+        const hasChanges =
+          mutation.modifiedBlockIds.length > 0 ||
+          mutation.deletedBlockIds.length > 0 ||
+          mutation.createdDrafts.length > 0;
+
+        if (hasChanges) {
+          const createdBlocks: StudyBlock[] = mutation.createdDrafts.map((d, idx) => ({
+            blockId: Date.now() + idx + 10,
+            userId: profile?.id ?? 1,
+            ...d,
+          }));
+          setBlocks([...mutation.updatedBlocks, ...createdBlocks]);
+          setStatusNotice('AI Koç takvimini güncelledi.');
+        }
+
+        setGuideMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            role: 'assistant',
+            text: data.reply,
+            appliedSummary: hasChanges ? mutation.summary : undefined,
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'AI yanıt üretemedi.';
+        setErrorMessage(msg);
+        setGuideMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            role: 'assistant',
+            text: `İşlem tamamlanamadı: ${msg}`,
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [activeAiConnection, authFetch, authMode, blocks, demoRawApiKey, profile?.id]
+  );
+
+  // C1: Odak Modu içinde canlı soru sorma (Metin / Kamera Fotoğrafı / PDF)
+  const askFocusCoachQuestion = useCallback(
+    async (params: {
+      question: string;
+      subject: string;
+      mediaMimeType?: string;
+      mediaBase64?: string;
+    }): Promise<string> => {
+      if (!activeAiConnection) {
+        throw new Error('AI koçluk için ayarlardan bir sağlayıcı bağlaman gerekiyor.');
+      }
+
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/coach/ask', {
+          method: 'POST',
+          body: JSON.stringify(params),
+        });
+        return res.answer as string;
+      }
+
+      const res = await fetch('/api/coach/ask-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: activeAiConnection.saglayici,
+          model: activeAiConnection.seciliModel,
+          apiKey: demoRawApiKey,
+          ...params,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Soru yanıtlanamadı.');
+      }
+      return data.answer as string;
+    },
+    [activeAiConnection, authFetch, authMode, demoRawApiKey]
+  );
+
+  // Veli-Öğrenci Bağlantı Kodu İşlemleri
+  const generateParentCode = useCallback(async () => {
+    setErrorMessage(null);
+    if (authMode === 'supabase') {
+      const res = await authFetch('/api/student/parent-code', { method: 'POST' });
+      setParentInvite(res.invite);
+      setStatusNotice('15 dakika geçerli 6 haneli veli bağlantı kodu üretildi.');
+      return;
+    }
+    const demoCode = String(Math.floor(100000 + Math.random() * 900000));
+    setParentInvite({
+      baglantiId: Date.now(),
+      davetKodu: demoCode,
+      kodSonGecerlilik: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      onayDurumu: 'bekliyor',
+    });
+    setStatusNotice('Demo modunda 15 dakika geçerli veli bağlantı kodu üretildi.');
+  }, [authFetch, authMode]);
+
+  const revokeParentLink = useCallback(
+    async (baglantiId: number) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/student/parent-links/${baglantiId}`, {
+          method: 'DELETE',
+        });
+        setParentInvite(res.activeInvite ?? null);
+        setApprovedParents(res.approvedParents ?? []);
+        setHasLinkedParent((res.approvedParents ?? []).length > 0);
+        return;
+      }
+      setParentInvite(null);
+      setApprovedParents((prev) => {
+        const next = prev.filter((p) => p.baglantiId !== baglantiId);
+        setHasLinkedParent(next.length > 0);
+        return next;
+      });
+    },
+    [authFetch, authMode]
+  );
+
+  const redeemParentCode = useCallback(
+    async (code: string) => {
+      setErrorMessage(null);
+      setIsBusy(true);
+      try {
+        if (authMode === 'supabase') {
+          const res = await authFetch('/api/parent/link', {
+            method: 'POST',
+            body: JSON.stringify({ code: code.trim() }),
+          });
+          setLinkedStudents(res.students ?? []);
+          setStatusNotice('Öğrenci hesabı başarıyla bağlandı.');
+          return;
+        }
+        if (!/^\d{6}$/.test(code.trim())) {
+          throw new Error('Lütfen 6 haneli sayısal bağlantı kodunu girin.');
+        }
+        const demoStudent = createDemoState(new Date(), 'veli').linkedStudents[0];
+        setLinkedStudents((prev) => [
+          {
+            ...demoStudent,
+            baglantiId: Date.now(),
+            adSoyad: `Bağlanan Öğrenci (Kod: ${code.trim()})`,
+          },
+          ...prev.filter((s) => s.baglantiId !== demoStudent.baglantiId),
+        ]);
+        setStatusNotice('Demo veli bağlantısı kuruldu.');
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Kod doğrulanamadı.');
+        throw err;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [authFetch, authMode]
+  );
+
+  // D1: Sosyal Odak Odaları
+  const createRoom = useCallback(
+    async (odaAdi: string): Promise<FocusRoomDetail | null> => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/rooms', {
+          method: 'POST',
+          body: JSON.stringify({ odaAdi }),
+        });
+        setFocusRooms((prev) => [res.room, ...prev]);
+        setStatusNotice(`"${odaAdi}" odak odası kuruldu.`);
+        return res.room as FocusRoomDetail;
+      }
+      const newRoomId = Date.now();
+      const code = `ODA-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      const newRoom: FocusRoomDetail = {
+        odaId: newRoomId,
+        kurucuUserId: profile?.id ?? 1,
+        odaAdi: odaAdi.trim(),
+        davetKodu: code,
+        durum: 'aktif',
+        createdAt: new Date().toISOString(),
+        myRole: 'kurucu',
+        myStatus: 'onaylandi',
+        members: [
+          {
+            id: newRoomId,
+            odaId: newRoomId,
+            userId: profile?.id ?? 1,
+            adSoyad: profile?.adSoyad ?? 'Öğrenci',
+            rol: 'kurucu',
+            onayDurumu: 'onaylandi',
+            susturulduMu: false,
+          },
+        ],
+        messages: [
+          {
+            mesajId: newRoomId,
+            odaId: newRoomId,
+            userId: null,
+            gonderenTipi: 'sistem',
+            gonderenAd: 'TimeCoach AI Katılımcı',
+            icerik: `"${odaAdi}" odak odası açıldı. @ai yazarak soru sorabilirsiniz.`,
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      };
+      setFocusRooms((prev) => [newRoom, ...prev]);
+      setStatusNotice(`"${odaAdi}" odak odası kuruldu.`);
+      return newRoom;
+    },
+    [authFetch, authMode, profile?.adSoyad, profile?.id]
+  );
+
+  const joinRoomByCode = useCallback(
+    async (davetKodu: string): Promise<FocusRoomDetail | null> => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/rooms/join', {
+          method: 'POST',
+          body: JSON.stringify({ davetKodu }),
+        });
+        setFocusRooms((prev) => [
+          res.room,
+          ...prev.filter((r) => r.odaId !== res.room.odaId),
+        ]);
+        setStatusNotice('Odaya katılım isteği gönderildi (kurucu onayı bekleniyor).');
+        return res.room as FocusRoomDetail;
+      }
+      const matched = focusRooms.find(
+        (r) => r.davetKodu.toUpperCase() === davetKodu.trim().toUpperCase()
+      );
+      setStatusNotice('Demo modunda mevcut odak odaları listede gösterilir.');
+      return matched ?? null;
+    },
+    [authFetch, authMode, focusRooms]
+  );
+
+  const moderateRoom = useCallback(
+    async (
+      odaId: number,
+      targetUserId: number,
+      action: 'approve' | 'reject' | 'mute' | 'unmute' | 'kick'
+    ) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/rooms/${odaId}/moderate`, {
+          method: 'POST',
+          body: JSON.stringify({ targetUserId, action }),
+        });
+        if (res.room) {
+          setFocusRooms((prev) =>
+            prev.map((r) => (r.odaId === odaId ? res.room : r))
+          );
+        }
+        return;
+      }
+      setFocusRooms((prev) =>
+        prev.map((r) => {
+          if (r.odaId !== odaId) return r;
+          const updatedMembers = r.members
+            .map((m) => {
+              if (m.userId !== targetUserId) return m;
+              if (action === 'approve') return { ...m, onayDurumu: 'onaylandi' as const };
+              if (action === 'mute') return { ...m, susturulduMu: true };
+              if (action === 'unmute') return { ...m, susturulduMu: false };
+              return { ...m, onayDurumu: 'engellendi' as const };
+            })
+            .filter((m) => m.onayDurumu !== 'engellendi');
+          return { ...r, members: updatedMembers };
+        })
+      );
+      setStatusNotice('Oda moderasyon işlemi uygulandı.');
+    },
+    [authFetch, authMode]
+  );
+
+  const sendRoomMessage = useCallback(
+    async (odaId: number, icerik: string, askAi: boolean) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/rooms/${odaId}/messages`, {
+          method: 'POST',
+          body: JSON.stringify({ icerik, askAi }),
+        });
+        if (res.room) {
+          setFocusRooms((prev) =>
+            prev.map((r) => (r.odaId === odaId ? res.room : r))
+          );
+        }
+        return;
+      }
+      const userMsg = {
+        mesajId: Date.now(),
+        odaId,
+        userId: profile?.id ?? 1,
+        gonderenTipi: 'kullanici' as const,
+        gonderenAd: profile?.adSoyad ?? 'Öğrenci',
+        icerik: icerik.trim(),
+        createdAt: new Date().toISOString(),
+      };
+      setFocusRooms((prev) =>
+        prev.map((r) =>
+          r.odaId === odaId ? { ...r, messages: [...r.messages, userMsg] } : r
+        )
+      );
+      if (askAi || icerik.trim().toLowerCase().startsWith('@ai')) {
+        let aiText =
+          'AI katılımcının canlı yanıt verebilmesi için Profilim ayarlarından bir AI sağlayıcısı bağlayabilirsin.';
+        if (activeAiConnection && demoRawApiKey) {
+          try {
+            aiText = await askFocusCoachQuestion({
+              question: icerik.replace(/^@ai\s*/i, '').trim() || icerik,
+              subject: 'Ortak Çalışma Odası',
+            });
+          } catch (err) {
+            aiText = err instanceof Error ? err.message : aiText;
+          }
+        }
+        setFocusRooms((prev) =>
+          prev.map((r) =>
+            r.odaId === odaId
+              ? {
+                  ...r,
+                  messages: [
+                    ...r.messages,
+                    {
+                      mesajId: Date.now() + 1,
+                      odaId,
+                      userId: null,
+                      gonderenTipi: 'ai',
+                      gonderenAd: 'AI Katılımcı',
+                      icerik: aiText,
+                      createdAt: new Date().toISOString(),
+                    },
+                  ],
+                }
+              : r
+          )
+        );
+      }
+    },
+    [activeAiConnection, askFocusCoachQuestion, authFetch, authMode, demoRawApiKey, profile?.adSoyad, profile?.id]
+  );
+
+  const reportRoomMember = useCallback(
+    async (odaId: number, hedefUserId: number, neden: string) => {
+      if (authMode === 'supabase') {
+        await authFetch(`/api/rooms/${odaId}/report`, {
+          method: 'POST',
+          body: JSON.stringify({ hedefUserId, neden }),
+        });
+      }
+      setStatusNotice('Şikayet kaydı güvenli şekilde iletildi.');
+    },
+    [authFetch, authMode]
+  );
+
+  // D4: Sınıf / Dershane Grupları
+  const createGroup = useCallback(
+    async (grupAdi: string) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/groups', {
+          method: 'POST',
+          body: JSON.stringify({ grupAdi }),
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice(`"${grupAdi}" sınıf grubu oluşturuldu.`);
+        return;
+      }
+      const newGrp: ClassGroupSummary = {
+        grupId: Date.now(),
+        ogretmenUserId: profile?.id ?? 1,
+        ogretmenAdSoyad: profile?.adSoyad ?? 'Öğretmen',
+        grupAdi: grupAdi.trim(),
+        davetKodu: `SNF-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
+        uyeSayisi: 1,
+        createdAt: new Date().toISOString(),
+        assignments: [],
+      };
+      setClassGroups((prev) => [newGrp, ...prev]);
+      setStatusNotice(`"${grupAdi}" sınıf grubu oluşturuldu.`);
+    },
+    [authFetch, authMode, profile?.adSoyad, profile?.id]
+  );
+
+  const joinGroupByCode = useCallback(
+    async (davetKodu: string) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/groups/join', {
+          method: 'POST',
+          body: JSON.stringify({ davetKodu }),
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice('Sınıf grubuna katıldın.');
+        return;
+      }
+      setStatusNotice(`Demo sınıf grubuna (${davetKodu.toUpperCase()}) katıldın.`);
+    },
+    [authFetch, authMode]
+  );
+
+  const createAssignment = useCallback(
+    async (params: {
+      grupId: number;
+      baslik: string;
+      aciklama?: string;
+      dosyaUrl?: string | null;
+      dosyaAdi?: string | null;
+      sonTarih?: string | null;
+    }) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/groups/${params.grupId}/assignments`, {
+          method: 'POST',
+          body: JSON.stringify(params),
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice('Ödev / test sınıfa atandı.');
+        return;
+      }
+      setClassGroups((prev) =>
+        prev.map((g) =>
+          g.grupId === params.grupId
+            ? {
+                ...g,
+                assignments: [
+                  {
+                    odevId: Date.now(),
+                    grupId: params.grupId,
+                    baslik: params.baslik,
+                    aciklama: params.aciklama ?? null,
+                    dosyaUrl: params.dosyaUrl ?? null,
+                    dosyaAdi: params.dosyaAdi ?? null,
+                    sonTarih: params.sonTarih ?? null,
+                    createdAt: new Date().toISOString(),
+                    submissions: [],
+                  },
+                  ...g.assignments,
+                ],
+              }
+            : g
+        )
+      );
+      setStatusNotice('Ödev / test sınıfa atandı.');
+    },
+    [authFetch, authMode]
+  );
+
+  const submitAssignment = useCallback(
+    async (params: {
+      odevId: number;
+      cevapMetni?: string;
+      cevapDosyaUrl?: string | null;
+      cevapDosyaAdi?: string | null;
+    }) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/assignments/${params.odevId}/submit`, {
+          method: 'POST',
+          body: JSON.stringify(params),
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice('Ödev yanıtın öğretmenine iletildi.');
+        return;
+      }
+      const submission = {
+        cevapId: Date.now(),
+        odevId: params.odevId,
+        ogrenciUserId: profile?.id ?? 1,
+        ogrenciAdSoyad: profile?.adSoyad ?? 'Öğrenci',
+        cevapMetni: params.cevapMetni ?? null,
+        cevapDosyaUrl: params.cevapDosyaUrl ?? null,
+        cevapDosyaAdi: params.cevapDosyaAdi ?? null,
+        notPuan: null,
+        ogretmenGeriBildirimi: null,
+        createdAt: new Date().toISOString(),
+      };
+      setClassGroups((prev) =>
+        prev.map((g) => ({
+          ...g,
+          assignments: g.assignments.map((a) =>
+            a.odevId === params.odevId ? { ...a, mySubmission: submission } : a
+          ),
+        }))
+      );
+      setStatusNotice('Ödev yanıtın öğretmenine iletildi.');
+    },
+    [authFetch, authMode, profile?.adSoyad, profile?.id]
+  );
+
+  const gradeSubmission = useCallback(
+    async (cevapId: number, notPuan: string, ogretmenGeriBildirimi: string) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/submissions/${cevapId}/grade`, {
+          method: 'POST',
+          body: JSON.stringify({ notPuan, ogretmenGeriBildirimi }),
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice('Not ve geri bildirim kaydedildi.');
+        return;
+      }
+      setClassGroups((prev) =>
+        prev.map((g) => ({
+          ...g,
+          assignments: g.assignments.map((a) => ({
+            ...a,
+            submissions: a.submissions?.map((s) =>
+              s.cevapId === cevapId
+                ? { ...s, notPuan, ogretmenGeriBildirimi }
+                : s
+            ),
+          })),
+        }))
+      );
+      setStatusNotice('Not ve geri bildirim kaydedildi.');
+    },
+    [authFetch, authMode]
+  );
+
+  const applyLiveCoachSync = useCallback(
+    (payload: {
+      profile?: UserProfile;
+      blocks?: StudyBlock[];
+      summary?: string;
+    }) => {
+      if (payload.profile) {
+        setProfile(payload.profile);
+      }
+      if (payload.blocks) {
+        setBlocks(payload.blocks);
+      }
+      if (payload.summary) {
+        setStatusNotice(payload.summary);
+      }
+    },
+    []
+  );
+
+  return {
+    authMode,
+    profile,
+    blocks,
+    sessions,
+    coachLogs,
+    apiConnections,
+    activeAiConnection,
+    nvidiaModels,
+    hasLinkedParent,
+    pendingFocusApprovals,
+    parentInvite,
+    approvedParents,
+    linkedStudents,
+    teacherStats,
+    guideMessages,
+    presetMessages,
+    focusRooms,
+    classGroups,
+    showOnboardingWizard,
+    setShowOnboardingWizard,
+    analysis,
+    isBusy,
+    errorMessage,
+    statusNotice,
+    clearNotice: () => setStatusNotice(null),
+    clearError: () => setErrorMessage(null),
+    enterDemoMode,
+    signInWithGoogle,
+
+    signInWithEmail,
+    signUpWithEmail,
+    sendPasswordReset,
+    logout,
+    resetDemoData,
+    saveProfileInfo,
+    saveProfileAndGeneratePlan,
+    updateFocusSound,
+    addStudyBlock,
+    removeStudyBlock,
+    completeFocusSession,
+    resolveParentFocusApproval,
+    testAiConnection,
+    loadNvidiaModels,
+    saveAiConnection,
+    updateAiConnectionModel,
+    activateAiConnection,
+    removeAiConnection,
+    requestAiCoachMessage,
+    respondToCoachLog,
+    sendGuideCommand,
+    askFocusCoachQuestion,
+    applyLiveCoachSync,
+    accessToken: supabaseSession?.access_token ?? null,
+    demoGeminiApiKey:
+      activeAiConnection?.saglayici === 'gemini' ? demoRawApiKey : null,
+    generateParentCode,
+    revokeParentLink,
+    redeemParentCode,
+    createRoom,
+    joinRoomByCode,
+    moderateRoom,
+    sendRoomMessage,
+    reportRoomMember,
+    createGroup,
+    joinGroupByCode,
+    createAssignment,
+    submitAssignment,
+    gradeSubmission,
+    defaultAvailability: DEFAULT_AVAILABILITY,
+  };
+}

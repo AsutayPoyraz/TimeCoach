@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "TimeCoach AI Odak Kalkanı",
+  "version": "1.0.0",
+  "description": "TimeCoach AI web uygulamasında odak oturumu aktifken seçili dikkat dağıtıcı siteleri geçici olarak engeller.",
+  "permissions": ["declarativeNetRequest", "storage", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://timecoach-ai.ai.studio/*",
+        "http://localhost:3000/*"
+      ],
+      "js": ["bridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
