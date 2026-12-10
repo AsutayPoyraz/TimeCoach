@@ -102,7 +102,7 @@ export function LandingInteractiveShowcase({
 
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-600';
   const headingText = isDark ? 'text-white' : 'text-slate-900';
-  const kickerText = isDark ? 'text-sky-400' : 'text-sky-700';
+  const kickerText = isDark ? 'text-sky-400' : 'text-sky-800';
 
   return (
     <div className="space-y-16">
@@ -140,12 +140,12 @@ export function LandingInteractiveShowcase({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveModule(tab.id)}
-                  className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+                  className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
                     active
-                      ? 'bg-sky-600 text-white'
+                      ? 'bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
                       : isDark
                       ? 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
-                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                      : 'text-slate-700 hover:bg-white hover:text-slate-900'
                   }`}
                 >
                   {tab.label}
@@ -250,10 +250,10 @@ export function LandingInteractiveShowcase({
                         className={`rounded-md border px-2.5 py-1 text-xs font-semibold font-mono-tabular shrink-0 ${
                           isDark
                             ? 'border-sky-500/30 bg-sky-950/50 text-sky-300'
-                            : 'border-sky-200 bg-sky-50 text-sky-700'
+                            : 'border-sky-200 bg-sky-50 text-sky-800'
                         }`}
                       >
-                        {item.time}
+                        {item.timeRange}
                       </span>
                       <div className="min-w-0">
                         <p className={`text-sm font-semibold ${headingText}`}>{item.title}</p>
@@ -301,9 +301,9 @@ export function LandingInteractiveShowcase({
                 <button
                   type="button"
                   onClick={() => setShieldEnabled((prev) => !prev)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
                     shieldEnabled
-                      ? 'bg-sky-600 text-white'
+                      ? 'bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
                       : isDark
                       ? 'border border-slate-700 text-slate-300'
                       : 'border border-slate-300 text-slate-700'
@@ -343,9 +343,9 @@ export function LandingInteractiveShowcase({
                       key={mins}
                       type="button"
                       onClick={() => selectPresetMinutes(mins)}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold font-mono-tabular transition-colors whitespace-nowrap min-h-[36px] ${
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold font-mono-tabular transition-colors whitespace-nowrap min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
                         focusPresetMin === mins
-                          ? 'border-sky-500 bg-sky-600 text-white'
+                          ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
                           : isDark
                           ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
                           : 'border-slate-300 text-slate-700 hover:bg-slate-50'
@@ -360,7 +360,7 @@ export function LandingInteractiveShowcase({
                   <button
                     type="button"
                     onClick={() => setIsTimerRunning((prev) => !prev)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-700 transition-colors whitespace-nowrap min-h-[40px]"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 transition-colors whitespace-nowrap min-h-[40px]"
                   >
                     {isTimerRunning ? (
                       <>
@@ -416,9 +416,9 @@ export function LandingInteractiveShowcase({
                       key={sc.id}
                       type="button"
                       onClick={() => setScenarioId(sc.id)}
-                      className={`w-full rounded-lg border px-4 py-2.5 text-left text-xs font-semibold transition-colors min-h-[40px] ${
+                      className={`w-full rounded-lg border px-4 py-2.5 text-left text-xs font-semibold transition-colors min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
                         active
-                          ? 'border-sky-500 bg-sky-600 text-white'
+                          ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
                           : isDark
                           ? 'border-[#1f2633] bg-[#11161f] text-slate-300 hover:border-slate-600'
                           : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300'
@@ -498,12 +498,12 @@ export function LandingInteractiveShowcase({
                   key={role.id}
                   type="button"
                   onClick={() => setShowcaseRole(role.id)}
-                  className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+                  className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
                     active
-                      ? 'bg-sky-600 text-white'
+                      ? 'bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
                       : isDark
                       ? 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
-                      : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                      : 'text-slate-700 hover:bg-white hover:text-slate-900'
                   }`}
                 >
                   {role.label}

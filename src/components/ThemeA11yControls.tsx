@@ -76,9 +76,9 @@ export function ThemeA11yControls() {
         onClick={() => setShowA11yMenu((prev) => !prev)}
         aria-expanded={showA11yMenu}
         aria-label="Erişilebilirlik Ayarları"
-        className={`hidden sm:inline-flex items-center justify-center rounded-lg border px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
+        className={`hidden sm:inline-flex items-center justify-center rounded-lg border px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[38px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
           showA11yMenu
-            ? 'border-sky-500 bg-sky-600 text-white'
+            ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
             : isDark
             ? 'border-[#252d3d] bg-[#11161f] text-slate-200 hover:border-slate-600'
             : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
@@ -99,7 +99,7 @@ export function ThemeA11yControls() {
         >
           <div className="flex items-center justify-between border-b pb-2.5 border-slate-200 dark:border-slate-800">
             <p className={`text-xs font-semibold ${headingText}`}>Görsel Erişilebilirlik</p>
-            <span className="text-[11px] font-semibold text-sky-500">WCAG AAA</span>
+            <span className="text-[11px] font-semibold text-sky-800 dark:text-sky-300">WCAG AAA</span>
           </div>
 
           <div
@@ -116,7 +116,7 @@ export function ThemeA11yControls() {
               <span
                 data-testid="grid-opacity-value"
                 className={`font-mono-tabular rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
-                  isDark ? 'bg-sky-950/70 text-sky-300' : 'bg-sky-50 text-sky-700'
+                  isDark ? 'bg-sky-950/70 text-sky-200' : 'bg-sky-50 text-sky-900'
                 }`}
               >
                 %{gridOpacity}
@@ -183,10 +183,12 @@ export function ThemeA11yControls() {
               <button
                 type="button"
                 onClick={() => setLargeText(false)}
-                className={`rounded border px-2 py-1 text-xs font-semibold ${
+                className={`rounded border px-2 py-1 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
                   !largeText
-                    ? 'border-sky-500 bg-sky-600 text-white'
-                    : 'border-slate-600 text-slate-400'
+                    ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900'
+                    : isDark
+                    ? 'border-slate-600 text-slate-300'
+                    : 'border-slate-400 text-slate-800'
                 }`}
               >
                 A
@@ -194,10 +196,12 @@ export function ThemeA11yControls() {
               <button
                 type="button"
                 onClick={() => setLargeText(true)}
-                className={`rounded border px-2 py-1 text-xs font-semibold ${
+                className={`rounded border px-2 py-1 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
                   largeText
-                    ? 'border-sky-500 bg-sky-600 text-white'
-                    : 'border-slate-600 text-slate-400'
+                    ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900'
+                    : isDark
+                    ? 'border-slate-600 text-slate-300'
+                    : 'border-slate-400 text-slate-800'
                 }`}
               >
                 A+

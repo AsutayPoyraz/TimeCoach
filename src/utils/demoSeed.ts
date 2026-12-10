@@ -13,6 +13,10 @@ import type {
   WeeklyAvailability,
 } from '../types/timecoach';
 import { computeParentSummaryFromData } from './guide.ts';
+import {
+  computeTeacherStatsFromSessions,
+  createDeterministicPilotCompletedSessions,
+} from './metrics.ts';
 
 export const DEFAULT_AVAILABILITY: WeeklyAvailability = {
   musaitGunler: [0, 1, 2, 3, 4, 5],
@@ -243,19 +247,18 @@ export function createDemoState(
         ]
       : [];
 
-  const teacherStats: TeacherPilotStats = {
-    toplamOgrenci: 28,
-    toplamTamamlananOturum: 164,
-    ortalamaTamamlanmaOrani: 74,
-    ortalamaHaftalikOdakDk: 410,
-    ortalamaDikkatUyarisi: 2.3,
-    dersDagilimi: [
-      { dersAdi: 'Matematik', blokSayisi: 92, tamamlananSayisi: 71 },
-      { dersAdi: 'Fizik', blokSayisi: 64, tamamlananSayisi: 46 },
-      { dersAdi: 'Türkçe', blokSayisi: 58, tamamlananSayisi: 47 },
-      { dersAdi: 'Kimya', blokSayisi: 42, tamamlananSayisi: 29 },
-    ],
-  };
+  const pilotCompletedSessions = createDeterministicPilotCompletedSessions(referenceDate);
+  const teacherStats: TeacherPilotStats = computeTeacherStatsFromSessions({
+    completedSessions: pilotCompletedSessions,
+    plannedBlocksBySubject: {
+      Matematik: 80,
+      Fizik: 55,
+      Türkçe: 50,
+      Kimya: 36,
+    },
+    totalStudents: 28,
+    averageDistractionWarnings: 2.3,
+  });
 
   return { profile, blocks, sessions, coachLogs, linkedStudents, teacherStats };
 }

@@ -1,5 +1,5 @@
 // src/utils/liveCoachTools.ts
-// Gemini 4 Live sesli koç için saf araç (tool) yürütme mantığı, bağlam oluşturucu ve ses seçenekleri.
+// Gemini Live sesli koç için saf araç (tool) yürütme mantığı, bağlam oluşturucu ve ses seçenekleri.
 
 import type {
   FocusSession,

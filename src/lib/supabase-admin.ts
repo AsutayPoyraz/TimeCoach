@@ -60,6 +60,7 @@ export interface VerifiedSupabaseUser {
   uid: string;
   email: string;
   name?: string;
+  kvkkAcceptedAt?: string | null;
 }
 
 export async function verifySupabaseAccessToken(
@@ -72,7 +73,7 @@ export async function verifySupabaseAccessToken(
 
   const { data, error } = await admin.auth.getUser(token);
   if (error || !data.user) {
-    throw new Error(error?.message || 'Geçersiz veya süresi dolmuş Supabase oturumu.');
+    throw new Error('INVALID_SUPABASE_SESSION');
   }
 
   const meta = (data.user.user_metadata ?? {}) as Record<string, unknown>;
@@ -81,10 +82,15 @@ export async function verifySupabaseAccessToken(
     (typeof meta.ad_soyad === 'string' && meta.ad_soyad) ||
     (typeof meta.name === 'string' && meta.name) ||
     undefined;
+  const kvkkAcceptedAt =
+    typeof meta.kvkk_accepted_at === 'string' && meta.kvkk_accepted_at.trim()
+      ? meta.kvkk_accepted_at
+      : null;
 
   return {
     uid: data.user.id,
     email: data.user.email ?? 'ogrenci@timecoach.app',
     name: nameCandidate,
+    kvkkAcceptedAt,
   };
 }

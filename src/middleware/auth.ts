@@ -6,9 +6,24 @@ import {
   verifySupabaseAccessToken,
   type VerifiedSupabaseUser,
 } from '../lib/supabase-admin.ts';
+import { assertRoleAccess } from '../utils/security.ts';
+import type { UserRole } from '../types/timecoach.ts';
 
 export interface AuthRequest extends Request {
   user?: VerifiedSupabaseUser;
+}
+
+export function enforceRole(
+  role: string | null | undefined,
+  allowedRoles: readonly UserRole[],
+  res: Response
+): boolean {
+  const verdict = assertRoleAccess(role, allowedRoles);
+  if (!verdict.ok) {
+    res.status(403).json({ error: verdict.message });
+    return false;
+  }
+  return true;
 }
 
 export const requireAuth = async (
@@ -22,24 +37,26 @@ export const requireAuth = async (
     return;
   }
 
-  const token = authHeader.split('Bearer ')[1];
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    res.status(401).json({ error: 'Yetkisiz erişim: Oturum jetonu eksik.' });
+    return;
+  }
+
   try {
     const verifiedUser = await verifySupabaseAccessToken(token);
     req.user = verifiedUser;
     next();
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error ?? '');
-    console.error('Supabase token verification failed:', detail);
     if (detail === 'SUPABASE_CONFIG_MISSING') {
       res.status(500).json({
-        error: 'Sunucu Supabase bağlantı ayarları (SUPABASE_URL / ANON_KEY) eksik.',
+        error: 'Sunucu kimlik doğrulama yapılandırması eksik.',
       });
       return;
     }
     res.status(401).json({
-      error: detail
-        ? `Yetkisiz erişim: Geçersiz veya süresi dolmuş oturum (${detail}).`
-        : 'Yetkisiz erişim: Geçersiz veya süresi dolmuş oturum.',
+      error: 'Yetkisiz erişim: Geçersiz veya süresi dolmuş oturum.',
     });
   }
 };

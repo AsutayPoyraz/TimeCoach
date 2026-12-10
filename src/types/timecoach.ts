@@ -38,6 +38,7 @@ export interface UserProfile {
   molaSuresiDk: number;
   odakSesiTercihi: FocusSoundType;
   abonelikTipi: string;
+  kvkkOnayTarihi?: string | null;
   haftalikMusaitlik: WeeklyAvailability | null;
 }
 
@@ -252,6 +253,19 @@ export interface FocusRoomMessage {
   createdAt: string;
 }
 
+export interface RoomTimerState {
+  odaId: number;
+  status: 'idle' | 'running' | 'paused';
+  phase: 'odak' | 'mola';
+  focusMinutes: number;
+  breakMinutes: number;
+  remainingSecondsOnPause: number;
+  phaseEndsAt: string | null;
+  startedByName: string | null;
+  activeParticipantCount: number;
+  updatedAt: string;
+}
+
 export interface FocusRoomDetail {
   odaId: number;
   kurucuUserId: number;
@@ -263,6 +277,18 @@ export interface FocusRoomDetail {
   myStatus: 'bekliyor' | 'onaylandi' | 'engellendi' | null;
   members: FocusRoomMember[];
   messages: FocusRoomMessage[];
+  timer?: RoomTimerState | null;
+}
+
+export interface ClassAnnouncement {
+  duyuruId: number;
+  grupId: number;
+  yazarAdSoyad: string;
+  baslik: string;
+  icerik: string;
+  oncelik: 'normal' | 'sinav_hatirlatma';
+  pinned: boolean;
+  createdAt: string;
 }
 
 export interface ClassAssignmentSubmission {
@@ -300,4 +326,66 @@ export interface ClassGroupSummary {
   uyeSayisi: number;
   createdAt: string;
   assignments: ClassAssignment[];
+  announcements?: ClassAnnouncement[];
+}
+
+export type TrialExamType = 'TYT' | 'AYT' | 'LGS' | 'Okul Denemesi';
+
+export interface TrialExamSubjectScore {
+  dersAdi: string;
+  dogru: number;
+  yanlis: number;
+  bos: number;
+  net: number;
+}
+
+export interface TrialExamRecord {
+  id: string;
+  sinavAdi: string;
+  sinavTipi: TrialExamType;
+  tarih: string; // YYYY-MM-DD
+  dersSonuclari: TrialExamSubjectScore[];
+  toplamNet: number;
+  createdAt: string;
+}
+
+export type MistakeReason =
+  | 'bilgi_eksigi'
+  | 'dikkat_hatasi'
+  | 'zaman_yonetimi'
+  | 'yorum_hatasi';
+
+export interface MistakeCard {
+  id: string;
+  dersAdi: string;
+  konu: string;
+  hataNedeni: MistakeReason;
+  notMetni: string;
+  gorselUrl?: string | null;
+  stage: 0 | 1 | 2 | 3; // 0: 3 gün, 1: 7 gün, 2: 21 gün, 3: Pekiştirildi
+  nextReviewDate: string; // YYYY-MM-DD
+  createdAt: string;
+  lastReviewedAt?: string | null;
+}
+
+export type CurriculumTopicStatus =
+  | 'baslanmadi'
+  | 'calisiliyor'
+  | 'tekrar_gerekli'
+  | 'tamamlandi';
+
+export interface ExamCalendarEvent {
+  id: string;
+  baslik: string;
+  dersAdi: string;
+  tarih: string; // YYYY-MM-DD
+  tur: 'resmi_sinav' | 'okul_yazilisi' | 'deneme';
+  not?: string;
+}
+
+export interface AcademicToolkitState {
+  trialExams: TrialExamRecord[];
+  mistakeCards: MistakeCard[];
+  curriculumStatus: Record<string, CurriculumTopicStatus>;
+  examEvents: ExamCalendarEvent[];
 }

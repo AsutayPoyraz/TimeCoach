@@ -77,7 +77,7 @@ export function SmartBreakOverlay({
         <div className="p-6 sm:p-8 space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4 dark:border-[#1f2633]">
           <div>
-            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 dark:text-sky-400">
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-800 dark:text-sky-400">
               <PauseCircle className="h-4 w-4" aria-hidden="true" />
               Akıllı Mola Kilidi Aktif
             </p>
@@ -93,7 +93,7 @@ export function SmartBreakOverlay({
           </div>
 
           <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-center dark:border-sky-500/40 dark:bg-[#0a1929]">
-            <p className="text-[11px] font-medium text-sky-700 dark:text-sky-400">Kalan Mola</p>
+            <p className="text-[11px] font-medium text-sky-800 dark:text-sky-400">Kalan Mola</p>
             <p className="font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
               {formatTimerClock(remainingSeconds)}
             </p>
@@ -105,9 +105,9 @@ export function SmartBreakOverlay({
           <button
             type="button"
             onClick={() => setExerciseTab('goz')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
               exerciseTab === 'goz'
-                ? 'bg-sky-600 text-white'
+                ? 'bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
                 : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300 dark:hover:bg-[#161c28]'
             }`}
           >
@@ -117,9 +117,9 @@ export function SmartBreakOverlay({
           <button
             type="button"
             onClick={() => setExerciseTab('boyun')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
               exerciseTab === 'boyun'
-                ? 'bg-sky-600 text-white'
+                ? 'bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
                 : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300 dark:hover:bg-[#161c28]'
             }`}
           >

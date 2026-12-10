@@ -1,6 +1,8 @@
 // src/utils/visionPreview.ts
 // 2030 Eğitim Vizyonu etkileşimli önizleme modülleri için saf hesaplama ve içerik yardımcıları.
 
+import { addMinutes } from './metrics';
+
 export type VisionModuleId = 'planner' | 'focus' | 'coach';
 export type ShowcaseRoleId = 'ogrenci' | 'veli' | 'ogretmen';
 
@@ -27,6 +29,8 @@ export function computeGridAlpha(opacityPct: number): {
 
 export interface TimelinePreviewItem {
   time: string;
+  endTime: string;
+  timeRange: string;
   title: string;
   subtitle: string;
   durationLabel: string;
@@ -58,17 +62,12 @@ export function calculateRuleSchedulePreview(
 
   const breakDk = load >= 75 || energy <= 40 ? 15 : 10;
 
-  const start1Minutes = 16 * 60 + 30; // 16:30
-  const breakStartMinutes = start1Minutes + block1Dk - (breakDk === 10 ? 10 : 5);
-  const block2StartMinutes = start1Minutes + block1Dk + breakDk;
-
-  const formatHm = (totalMins: number) => {
-    const h = Math.floor(totalMins / 60)
-      .toString()
-      .padStart(2, '0');
-    const m = (totalMins % 60).toString().padStart(2, '0');
-    return `${h}:${m}`;
-  };
+  const block1Start = '16:30';
+  const block1End = addMinutes(block1Start, block1Dk);
+  const breakStart = block1End;
+  const breakEnd = addMinutes(breakStart, breakDk);
+  const block2Start = breakEnd;
+  const block2End = addMinutes(block2Start, block2Dk);
 
   let badgeLabel = 'Gerçekçi Hedef';
   if (energy <= 40) {
@@ -85,21 +84,27 @@ export function calculateRuleSchedulePreview(
     badgeLabel,
     items: [
       {
-        time: formatHm(start1Minutes),
+        time: block1Start,
+        endTime: block1End,
+        timeRange: `${block1Start} – ${block1End}`,
         title: 'AYT Matematik — Türev Uygulamaları',
         subtitle:
           energy >= 65 ? 'Yüksek bilişsel odak bloğu' : 'Yumuşatılmış temel soru tekrar bloğu',
         durationLabel: `${block1Dk} dk Odak`,
       },
       {
-        time: formatHm(breakStartMinutes),
+        time: breakStart,
+        endTime: breakEnd,
+        timeRange: `${breakStart} – ${breakEnd}`,
         title: 'Zorunlu Zihinsel Dinlenme & Ekran Molası',
         subtitle: 'Göz ve dikkat yenileme tamponu',
         durationLabel: `${breakDk} dk Mola`,
         isBreak: true,
       },
       {
-        time: formatHm(block2StartMinutes),
+        time: block2Start,
+        endTime: block2End,
+        timeRange: `${block2Start} – ${block2End}`,
         title: 'Paragraf & Günlük Tekrar Özeti',
         subtitle: `Yoğunluk (%${load}) seviyesine göre dengelendi`,
         durationLabel: `${block2Dk} dk Odak`,

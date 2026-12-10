@@ -15,8 +15,8 @@ const usageCounters = new Map<string, { dateKey: string; count: number }>();
 export type ProviderErrorKind = 'AUTH_ERROR' | 'RATE_LIMIT' | 'OVERLOADED' | 'METHOD_NOT_ALLOWED' | 'BAD_REQUEST' | 'NETWORK' | 'UNKNOWN';
 
 export function supportsGeminiThinkingLevel(model?: string | null): boolean {
-  if (!model) return true;
-  return /^gemini-[34]/i.test(model.trim());
+  const target = (model || AI_PROVIDER_CATALOG.gemini.defaultModel).trim();
+  return /^gemini-3/i.test(target);
 }
 
 export class ProviderApiError extends Error {

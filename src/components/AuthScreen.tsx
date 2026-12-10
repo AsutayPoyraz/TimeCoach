@@ -4,10 +4,11 @@
 // 2B etkileşimli Pedagojik Mimari + Rol Paneli önizlemeleri.
 
 import { useState, type FormEvent } from 'react';
-import { Eye, EyeOff, KeyRound, Lock, SlidersHorizontal, Users } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Lock, ShieldCheck, SlidersHorizontal, Users, X } from 'lucide-react';
 import type { UserRole } from '../types/timecoach';
 import { useThemeA11y } from '../hooks/useThemeA11y';
 import { GRADE_OPTIONS } from '../utils/aiCatalog';
+import { KVKK_DISCLOSURE_ITEMS } from '../utils/security';
 import { type VisionModuleId } from '../utils/visionPreview';
 import { LandingInteractiveShowcase } from './LandingInteractiveShowcase';
 import { ThemeA11yControls } from './ThemeA11yControls';
@@ -32,6 +33,7 @@ interface AuthScreenProps {
     rol: UserRole;
     sinifDuzeyi?: string;
     telefon?: string;
+    kvkkAccepted: boolean;
   }) => void;
   onPasswordReset?: (email: string) => Promise<boolean>;
   isBusy: boolean;
@@ -76,6 +78,8 @@ export function AuthScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [showResetBox, setShowResetBox] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
+  const [kvkkAccepted, setKvkkAccepted] = useState(false);
+  const [showKvkkModal, setShowKvkkModal] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
 
@@ -111,6 +115,10 @@ export function AuthScreen({
       setLocalError('Şifre en az 6 karakter olmalıdır.');
       return;
     }
+    if (!kvkkAccepted) {
+      setLocalError('Kayıt işlemini tamamlamak için KVKK Aydınlatma Metni onayını işaretlemelisiniz.');
+      return;
+    }
 
     onEmailSignUp({
       email,
@@ -119,6 +127,7 @@ export function AuthScreen({
       rol: selectedRole,
       sinifDuzeyi: selectedRole === 'ogrenci' ? sinifDuzeyi : undefined,
       telefon: telefon.trim() || undefined,
+      kvkkAccepted,
     });
   };
 
@@ -171,13 +180,13 @@ export function AuthScreen({
             : 'border-slate-200/90 bg-white/95'
         }`}
       >
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-3.5">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 sm:gap-8 px-4 sm:px-6 py-3.5">
           <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             <span
               className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
                 isDark
                   ? 'border-sky-500/40 bg-sky-950/60 text-sky-400'
-                  : 'border-sky-200 bg-sky-50 text-sky-700'
+                  : 'border-sky-200 bg-sky-50 text-sky-800'
               }`}
               aria-hidden="true"
             >
@@ -210,8 +219,8 @@ export function AuthScreen({
                   className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[34px] ${
                     active
                       ? isDark
-                        ? 'bg-[#102538] text-sky-400'
-                        : 'bg-white text-sky-700 shadow-xs'
+                        ? 'bg-[#102538] text-sky-300'
+                        : 'bg-white text-sky-900 shadow-xs'
                       : isDark
                       ? 'text-slate-300 hover:text-white'
                       : 'text-slate-600 hover:text-slate-900'
@@ -227,17 +236,17 @@ export function AuthScreen({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-10 space-y-20">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 py-8 sm:py-10 space-y-20 overflow-x-hidden">
         {/* BÖLÜM 1: HERO + GİRİŞ/KAYIT KARTI */}
         <section aria-label="Giriş ve değer önerisi" className="grid w-full gap-12 lg:grid-cols-12 lg:items-start">
           {/* Sol: Değer önerisi */}
           <div className="flex flex-col justify-center lg:col-span-6 lg:pt-4">
             <p
               className={`text-xs font-semibold tracking-wide ${
-                isDark ? 'text-sky-400' : 'text-sky-700'
+                isDark ? 'text-sky-400' : 'text-sky-800'
               }`}
             >
-              Lise Öğrencileri, Veliler ve Öğretmenler İçin
+              Lise Öğrencileri, Veliler ve Öğretmenler İçin · Tamamen Ücretsiz
             </p>
             <h1
               className={`mt-3 max-w-2xl text-balance font-display text-4xl font-bold tracking-tight sm:text-5xl leading-[1.12] ${headingText}`}
@@ -252,7 +261,7 @@ export function AuthScreen({
             </p>
 
             <div
-              className={`mt-8 grid gap-5 border-t pt-8 sm:grid-cols-3 ${
+              className={`mt-8 grid grid-cols-1 gap-5 border-t pt-8 md:grid-cols-3 ${
                 isDark ? 'border-[#1f2633]' : 'border-slate-200'
               }`}
             >
@@ -262,7 +271,7 @@ export function AuthScreen({
                 }`}
               >
                 <Users
-                  className={`h-4 w-4 ${isDark ? 'text-sky-400' : 'text-sky-700'}`}
+                  className={`h-4 w-4 ${isDark ? 'text-sky-400' : 'text-sky-800'}`}
                   aria-hidden="true"
                 />
                 <h2 className={`font-display text-sm font-semibold ${headingText}`}>
@@ -279,7 +288,7 @@ export function AuthScreen({
                 }`}
               >
                 <KeyRound
-                  className={`h-4 w-4 ${isDark ? 'text-sky-400' : 'text-sky-700'}`}
+                  className={`h-4 w-4 ${isDark ? 'text-sky-400' : 'text-sky-800'}`}
                   aria-hidden="true"
                 />
                 <h2 className={`font-display text-sm font-semibold ${headingText}`}>
@@ -296,7 +305,7 @@ export function AuthScreen({
                 }`}
               >
                 <Lock
-                  className={`h-4 w-4 ${isDark ? 'text-sky-400' : 'text-sky-700'}`}
+                  className={`h-4 w-4 ${isDark ? 'text-sky-400' : 'text-sky-800'}`}
                   aria-hidden="true"
                 />
                 <h2 className={`font-display text-sm font-semibold ${headingText}`}>
@@ -318,7 +327,7 @@ export function AuthScreen({
                 <div
                   role="tablist"
                   aria-label="Hesap rolü seçimi"
-                  className={`grid grid-cols-3 gap-1 rounded-lg border p-1 ${
+                  className={`grid grid-cols-1 gap-1 rounded-lg border p-1 md:grid-cols-3 ${
                     isDark ? 'border-[#1f2633] bg-[#07090d]' : 'border-slate-200 bg-slate-100'
                   }`}
                 >
@@ -370,7 +379,7 @@ export function AuthScreen({
                       }}
                       className={`font-semibold ${
                         authTab === 'login'
-                          ? 'text-sky-500 underline underline-offset-4'
+                          ? `${isDark ? 'text-sky-400' : 'text-sky-800'} underline underline-offset-4`
                           : mutedText
                       }`}
                     >
@@ -389,7 +398,7 @@ export function AuthScreen({
                       }}
                       className={`font-semibold ${
                         authTab === 'register'
-                          ? 'text-sky-500 underline underline-offset-4'
+                          ? `${isDark ? 'text-sky-400' : 'text-sky-800'} underline underline-offset-4`
                           : mutedText
                       }`}
                     >
@@ -444,7 +453,7 @@ export function AuthScreen({
                       <button
                         type="submit"
                         disabled={isBusy}
-                        className="flex-1 rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-60 transition-colors min-h-[44px]"
+                        className="flex-1 rounded-lg bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 transition-colors min-h-[44px]"
                       >
                         {isBusy ? 'Gönderiliyor...' : 'Sıfırlama Bağlantısı Gönder'}
                       </button>
@@ -528,7 +537,9 @@ export function AuthScreen({
                               setShowResetBox(true);
                               setLocalError(null);
                             }}
-                            className="text-[11px] font-medium text-sky-500 hover:underline"
+                            className={`text-[11px] font-medium hover:underline ${
+                              isDark ? 'text-sky-400' : 'text-sky-800'
+                            }`}
                           >
                             Şifremi Unuttum
                           </button>
@@ -559,25 +570,62 @@ export function AuthScreen({
                     </div>
 
                     {authTab === 'register' && (
-                      <div>
-                        <label htmlFor="auth-phone" className={`block text-xs font-medium ${bodyText}`}>
-                          Telefon Numarası (Opsiyonel)
-                        </label>
-                        <input
-                          id="auth-phone"
-                          type="tel"
-                          value={telefon}
-                          onChange={(e) => setTelefon(e.target.value)}
-                          placeholder="05XX XXX XX XX (isteğe bağlı)"
-                          className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
-                        />
-                      </div>
+                      <>
+                        <div>
+                          <label htmlFor="auth-phone" className={`block text-xs font-medium ${bodyText}`}>
+                            Telefon Numarası (Opsiyonel)
+                          </label>
+                          <input
+                            id="auth-phone"
+                            type="tel"
+                            value={telefon}
+                            onChange={(e) => setTelefon(e.target.value)}
+                            placeholder="05XX XXX XX XX (isteğe bağlı)"
+                            className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
+                          />
+                        </div>
+
+                        <div
+                          className={`rounded-lg border p-3 ${
+                            isDark
+                              ? 'border-[#252d3d] bg-[#07090d]'
+                              : 'border-slate-200 bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <input
+                              id="auth-kvkk-consent"
+                              type="checkbox"
+                              checked={kvkkAccepted}
+                              onChange={(e) => setKvkkAccepted(e.target.checked)}
+                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-800 focus:ring-sky-700"
+                            />
+                            <label
+                              htmlFor="auth-kvkk-consent"
+                              className={`text-xs leading-relaxed ${bodyText}`}
+                            >
+                              6698 sayılı KVKK kapsamında kişisel verilerimin çalışma planlama,
+                              odak takibi ve rol bazlı paylaşım sınırları dahilinde işlenmesini
+                              onaylıyorum.{' '}
+                              <button
+                                type="button"
+                                onClick={() => setShowKvkkModal(true)}
+                                className={`font-semibold underline underline-offset-2 ${
+                                  isDark ? 'text-sky-300' : 'text-sky-800'
+                                }`}
+                              >
+                                Aydınlatma Metnini Oku
+                              </button>
+                            </label>
+                          </div>
+                        </div>
+                      </>
                     )}
 
                     <button
                       type="submit"
                       disabled={isBusy}
-                      className="w-full rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-60 transition-colors min-h-[44px]"
+                      className="w-full rounded-lg bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 transition-colors min-h-[44px]"
                     >
                       {isBusy
                         ? 'İşlem yapılıyor...'
@@ -612,9 +660,20 @@ export function AuthScreen({
                   Google ile Giriş Yap
                 </button>
 
-                <p className={`mt-3 text-[11px] leading-relaxed ${mutedText}`}>
-                  Not: E-posta ve Google ile giriş Supabase Authentication üzerinden güvenli şekilde işlenir; öğrenci AI anahtarları sunucu tarafında şifrelenerek saklanır.
-                </p>
+                <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-relaxed ${mutedText}`}>
+                  <p>
+                    E-posta ve Google ile giriş güvenli oturum doğrulamasıyla işlenir; AI anahtarları sunucuda şifrelenir.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowKvkkModal(true)}
+                    className={`font-semibold underline underline-offset-2 shrink-0 ${
+                      isDark ? 'text-sky-300' : 'text-sky-800'
+                    }`}
+                  >
+                    KVKK ve Gizlilik İlkeleri
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -627,6 +686,89 @@ export function AuthScreen({
           onChangeModule={setActiveModule}
         />
       </main>
+
+      {showKvkkModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="kvkk-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
+        >
+          <div
+            className={`max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-2xl border p-6 space-y-4 shadow-xl ${
+              isDark
+                ? 'border-[#1f2633] bg-[#0d1017] text-slate-100'
+                : 'border-slate-200 bg-white text-slate-900'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck
+                  className={`h-5 w-5 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}
+                  aria-hidden="true"
+                />
+                <h2 id="kvkk-modal-title" className="font-display text-lg font-bold">
+                  TimeCoach AI · KVKK Aydınlatma Metni
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowKvkkModal(false)}
+                aria-label="KVKK Aydınlatma Metnini Kapat"
+                className={`rounded-lg border p-2 min-h-[36px] min-w-[36px] flex items-center justify-center ${
+                  isDark
+                    ? 'border-[#252d3d] text-slate-200 hover:bg-[#161c28]'
+                    : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {KVKK_DISCLOSURE_ITEMS.map((item) => (
+                <div
+                  key={item.title}
+                  className={`rounded-xl border p-3.5 space-y-1 ${
+                    isDark
+                      ? 'border-[#1f2633] bg-[#07090d]'
+                      : 'border-slate-200 bg-slate-50'
+                  }`}
+                >
+                  <h3 className="text-xs font-semibold">{item.title}</h3>
+                  <p className={`text-xs leading-relaxed ${bodyText}`}>{item.detail}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              {authTab === 'register' && !kvkkAccepted && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKvkkAccepted(true);
+                    setShowKvkkModal(false);
+                  }}
+                  className="rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 min-h-[40px]"
+                >
+                  Okudum ve Onaylıyorum
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowKvkkModal(false)}
+                className={`rounded-lg border px-4 py-2 text-xs font-semibold min-h-[40px] ${
+                  isDark
+                    ? 'border-[#252d3d] bg-[#11161f] text-slate-100 hover:border-slate-500'
+                    : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                Kapat
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

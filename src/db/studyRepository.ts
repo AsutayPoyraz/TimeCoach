@@ -9,6 +9,8 @@ import {
   apiBaglantilari,
   coachLogs,
   focusSessions,
+  grupUyeleri,
+  sinifGruplari,
   studyBlocks,
   users,
   veliOgrenciBaglantilari,
@@ -16,6 +18,7 @@ import {
 import type { GeneratedBlockDraft } from '../utils/planner.ts';
 import { decryptApiKey, encryptApiKey, maskApiKey } from '../lib/crypto.ts';
 import { computeParentSummaryFromData } from '../utils/guide.ts';
+import { maskEmailAddress } from '../utils/security.ts';
 import type {
   AiProviderName,
   ApiConnectionInfo,
@@ -645,7 +648,7 @@ export async function getStudentParentLinks(studentUserId: number) {
       .map((l) => ({
         baglantiId: l.baglantiId,
         veliAdSoyad: parentMap.get(l.veliUserId!)?.adSoyad ?? 'Veli',
-        veliEmail: parentMap.get(l.veliUserId!)?.email ?? '',
+        veliEmail: maskEmailAddress(parentMap.get(l.veliUserId!)?.email ?? ''),
         olusturulmaTarihi: (l.olusturulmaTarihi ?? new Date()).toISOString(),
       }));
 
@@ -822,7 +825,8 @@ export async function getLinkedStudentsForParent(
         bitisZamani: (s.bitisZamani ?? new Date()).toISOString(),
       }));
 
-      const stats = computeParentSummaryFromData({ blocks, sessions });
+      const visibleBlocks = blocks.slice(-12);
+      const stats = computeParentSummaryFromData({ blocks: visibleBlocks, sessions });
 
       summaries.push({
         baglantiId: link.baglantiId,
@@ -832,7 +836,7 @@ export async function getLinkedStudentsForParent(
         hedefSinav: student.hedefSinav,
         gunlukHedefDk: student.gunlukHedefDk,
         ...stats,
-        haftalikBloklar: blocks.slice(-12).map((b) => ({
+        haftalikBloklar: visibleBlocks.map((b) => ({
           blockId: b.blockId,
           dersAdi: b.dersAdi,
           baslangicZamani: b.baslangicZamani,
@@ -853,12 +857,48 @@ export async function getLinkedStudentsForParent(
 // ÖĞRETMEN PİLOT İSTATİSTİKLERİ (Anonimleştirilmiş)
 // ==========================================
 
-export async function getTeacherPilotStats(): Promise<TeacherPilotStats> {
+export async function getTeacherPilotStats(
+  teacherUserId: number
+): Promise<TeacherPilotStats> {
   try {
+    const ownedGroups = await db
+      .select({ grupId: sinifGruplari.grupId })
+      .from(sinifGruplari)
+      .where(eq(sinifGruplari.ogretmenUserId, teacherUserId));
+
+    if (ownedGroups.length === 0) {
+      return {
+        toplamOgrenci: 0,
+        toplamTamamlananOturum: 0,
+        ortalamaTamamlanmaOrani: 0,
+        ortalamaHaftalikOdakDk: 0,
+        ortalamaDikkatUyarisi: 0,
+        dersDagilimi: [],
+      };
+    }
+
+    const groupIds = ownedGroups.map((g) => g.grupId);
+    const memberships = await db
+      .select({ ogrenciUserId: grupUyeleri.ogrenciUserId })
+      .from(grupUyeleri)
+      .where(inArray(grupUyeleri.grupId, groupIds));
+
+    const uniqueStudentIds = Array.from(new Set(memberships.map((m) => m.ogrenciUserId)));
+    if (uniqueStudentIds.length === 0) {
+      return {
+        toplamOgrenci: 0,
+        toplamTamamlananOturum: 0,
+        ortalamaTamamlanmaOrani: 0,
+        ortalamaHaftalikOdakDk: 0,
+        ortalamaDikkatUyarisi: 0,
+        dersDagilimi: [],
+      };
+    }
+
     const studentUsers = await db
       .select({ id: users.id })
       .from(users)
-      .where(eq(users.rol, 'ogrenci'));
+      .where(and(eq(users.rol, 'ogrenci'), inArray(users.id, uniqueStudentIds)));
 
     if (studentUsers.length === 0) {
       return {
@@ -877,9 +917,22 @@ export async function getTeacherPilotStats(): Promise<TeacherPilotStats> {
       db.select().from(focusSessions).where(inArray(focusSessions.userId, studentIds)),
     ]);
 
-    const completedBlocks = allBlocks.filter((b) => b.durum === 'tamamlandi').length;
-    const avgCompletion =
-      allBlocks.length > 0 ? Math.round((completedBlocks / allBlocks.length) * 100) : 0;
+    const blockSubjectById = new Map<number, string>();
+    const subjectStats = new Map<string, { blokSayisi: number; tamamlananSayisi: number }>();
+    for (const b of allBlocks) {
+      blockSubjectById.set(b.blockId, b.dersAdi);
+      const prev = subjectStats.get(b.dersAdi) ?? { blokSayisi: 0, tamamlananSayisi: 0 };
+      prev.blokSayisi += 1;
+      subjectStats.set(b.dersAdi, prev);
+    }
+
+    for (const sess of allSessions) {
+      const subject = blockSubjectById.get(sess.blockId) ?? 'Diğer';
+      const prev = subjectStats.get(subject) ?? { blokSayisi: 0, tamamlananSayisi: 0 };
+      prev.tamamlananSayisi += 1;
+      prev.blokSayisi = Math.max(prev.blokSayisi, prev.tamamlananSayisi);
+      subjectStats.set(subject, prev);
+    }
 
     const totalFocusMins = allSessions.reduce((acc, s) => acc + s.gerceklesenSure, 0);
     const totalWarnings = allSessions.reduce(
@@ -887,26 +940,19 @@ export async function getTeacherPilotStats(): Promise<TeacherPilotStats> {
       0
     );
 
-    const subjectStats = new Map<string, { blokSayisi: number; tamamlananSayisi: number }>();
-    for (const b of allBlocks) {
-      const prev = subjectStats.get(b.dersAdi) ?? { blokSayisi: 0, tamamlananSayisi: 0 };
-      prev.blokSayisi += 1;
-      if (b.durum === 'tamamlandi') {
-        prev.tamamlananSayisi += 1;
-      }
-      subjectStats.set(b.dersAdi, prev);
-    }
+    const totalSessionsCount = allSessions.length;
+    const avgCompletion =
+      allBlocks.length > 0 ? Math.round((totalSessionsCount / allBlocks.length) * 100) : 0;
 
     return {
       toplamOgrenci: studentUsers.length,
-      toplamTamamlananOturum: allSessions.length,
-      ortalamaTamamlanmaOrani: avgCompletion,
+      toplamTamamlananOturum: totalSessionsCount,
+      ortalamaTamamlanmaOrani: Math.min(100, avgCompletion),
       ortalamaHaftalikOdakDk: Math.round(totalFocusMins / studentUsers.length),
       ortalamaDikkatUyarisi: Number((totalWarnings / studentUsers.length).toFixed(1)),
       dersDagilimi: Array.from(subjectStats.entries())
         .map(([dersAdi, counts]) => ({ dersAdi, ...counts }))
-        .sort((a, b) => b.blokSayisi - a.blokSayisi)
-        .slice(0, 6),
+        .sort((a, b) => b.tamamlananSayisi - a.tamamlananSayisi || b.blokSayisi - a.blokSayisi),
     };
   } catch (error) {
     console.error('Database error in getTeacherPilotStats:', error);

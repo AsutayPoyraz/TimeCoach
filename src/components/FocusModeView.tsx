@@ -27,6 +27,7 @@ import {
   matchesDistractionSite,
 } from '../utils/focus';
 import { focusSoundEngine } from '../utils/focusAudio';
+import { formatTimeWithSeconds24h } from '../utils/timeFormat';
 import { SmartBreakOverlay } from './SmartBreakOverlay';
 
 interface FocusModeViewProps {
@@ -178,11 +179,7 @@ export function FocusModeView({
       if (now - lastBlurTimestampRef.current < 1500) return;
       lastBlurTimestampRef.current = now;
 
-      const timeStr = new Date().toLocaleTimeString('tr-TR', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      });
+      const timeStr = formatTimeWithSeconds24h(now);
 
       setDistractionCount((c) => c + 1);
       setWarnings((prev) => [{ id: now, time: timeStr, reason }, ...prev.slice(0, 4)]);
@@ -226,11 +223,7 @@ export function FocusModeView({
     if (!simulatedUrl.trim()) return;
     const matched = matchesDistractionSite(simulatedUrl, blockedSites);
     const now = Date.now();
-    const timeStr = new Date().toLocaleTimeString('tr-TR', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
+    const timeStr = formatTimeWithSeconds24h(now);
 
     if (matched) {
       setDistractionCount((c) => c + 1);
@@ -306,7 +299,7 @@ export function FocusModeView({
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+          <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
             Web Odak Asistanı
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
@@ -316,7 +309,7 @@ export function FocusModeView({
         <button
           type="button"
           onClick={() => setShowSmartBreak(true)}
-          className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
+          className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
         >
           Akıllı Mola Egzersizini Aç ({profile.molaSuresiDk} dk)
         </button>
@@ -441,7 +434,7 @@ export function FocusModeView({
                         : 'Oturum başlayınca çalar'}
                     </span>
                   </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-4">
                     {SOUND_OPTIONS.map((opt) => {
                       const active = selectedSound === opt.id;
                       return (
@@ -449,10 +442,10 @@ export function FocusModeView({
                           key={opt.id}
                           type="button"
                           onClick={() => handleSoundSelect(opt.id)}
-                          className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                          className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                             active
-                              ? 'border-sky-500 bg-sky-600 text-white'
-                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300 dark:hover:border-slate-600'
+                              ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
+                              : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-500'
                           }`}
                         >
                           {opt.label}
@@ -467,7 +460,7 @@ export function FocusModeView({
                   <button
                     type="button"
                     onClick={() => setIsRunning((r) => !r)}
-                    className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-500 min-h-[44px]"
+                    className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[44px]"
                   >
                     {isRunning ? (
                       <>
@@ -486,7 +479,7 @@ export function FocusModeView({
                     type="button"
                     disabled={isSaving}
                     onClick={handleCompleteNow}
-                    className="inline-flex items-center gap-2 rounded-lg border border-emerald-700 bg-emerald-700 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 min-h-[44px]"
+                    className="inline-flex items-center gap-2 rounded-lg border border-emerald-800 bg-emerald-800 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-60 min-h-[44px]"
                   >
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                     {hasLinkedParent ? 'Veli Onaylı Tamamla' : 'Oturumu Tamamla'}
@@ -496,7 +489,7 @@ export function FocusModeView({
                     type="button"
                     disabled={isSaving}
                     onClick={() => setShowEarlyStopModal(true)}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#161c28] min-h-[44px]"
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[44px]"
                   >
                     <Square className="h-4 w-4" aria-hidden="true" />
                     {hasLinkedParent ? 'Oturumu Kapat (Veli Onayı)' : 'Erken Bitir'}
@@ -540,7 +533,7 @@ export function FocusModeView({
                       <button
                         type="button"
                         onClick={handleConfirmEarlyStop}
-                        className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                        className="rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
                       >
                         {hasLinkedParent ? 'Veliden Onay İste' : 'Kesintiyi Kaydet'}
                       </button>
@@ -564,7 +557,7 @@ export function FocusModeView({
 
         {/* Sağ: Dikkat dağıtıcı site uyarısı ve canlı uyarı günlüğü */}
         <section className="space-y-6 lg:col-span-5">
-          <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Dikkat Dağıtıcı Site Kontrolü
             </h2>
@@ -572,7 +565,7 @@ export function FocusModeView({
               İzlenen liste: {blockedSites.join(' · ')}
             </p>
 
-            <form onSubmit={handleCheckDistractionSite} className="mt-4 flex gap-2">
+            <form onSubmit={handleCheckDistractionSite} className="mt-4 flex flex-col sm:flex-row gap-2">
               <label htmlFor="distraction-url-input" className="sr-only">
                 Site adresi test et
               </label>
@@ -582,11 +575,11 @@ export function FocusModeView({
                 value={simulatedUrl}
                 onChange={(e) => setSimulatedUrl(e.target.value)}
                 placeholder="Örn: instagram.com veya youtube.com"
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+                className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
               />
               <button
                 type="submit"
-                className="rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 whitespace-nowrap shrink-0"
+                className="rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[38px]"
               >
                 Kontrol Et
               </button>

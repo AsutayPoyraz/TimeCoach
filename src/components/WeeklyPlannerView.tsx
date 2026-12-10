@@ -3,23 +3,54 @@
 // haftalık müsaitlik penceresi ve ders saat hedefleri görünümü.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Calendar, CheckCircle2, Play, Plus, Trash2 } from 'lucide-react';
+import {
+  Calendar,
+  CalendarClock,
+  CheckCircle2,
+  Download,
+  Play,
+  Plus,
+  Printer,
+  Trash2,
+} from 'lucide-react';
 import type {
+  AcademicToolkitState,
   CoachFeedback,
   CoachLog,
+  CurriculumTopicStatus,
+  ExamCalendarEvent,
+  MistakeReason,
   StudyBlock,
   SubjectPreference,
+  TrialExamType,
   UserProfile,
   WeeklyAnalysis,
   WeeklyAvailability,
 } from '../types/timecoach';
+import {
+  CURRICULUM_CATALOG,
+  buildPrintableScheduleHtml,
+  getUpcomingExamsWithCountdown,
+  isMistakeReviewDue,
+  toYmdLocal,
+} from '../utils/academicFeatures';
 import { DEFAULT_AVAILABILITY } from '../utils/demoSeed';
+import { formatTime24h } from '../utils/timeFormat';
+import {
+  CurriculumProgressSection,
+  MistakeBoxSection,
+  TrialExamsSection,
+} from './AcademicToolkitViews';
+import { TimePicker24h } from './TimePicker24h';
+
+type PlannerSectionTab = 'schedule' | 'exams' | 'mistakes' | 'curriculum';
 
 interface WeeklyPlannerViewProps {
   profile: UserProfile;
   blocks: StudyBlock[];
   analysis: WeeklyAnalysis;
   latestCoachLog: CoachLog | null;
+  academicState: AcademicToolkitState;
   isBusy: boolean;
   scrollToConfigTrigger?: number;
   onStartFocus: (block: StudyBlock) => void;
@@ -34,6 +65,26 @@ interface WeeklyPlannerViewProps {
   onRespondCoach: (logId: number, feedback: CoachFeedback) => Promise<StudyBlock | null>;
   onSaveAvailabilityAndGenerate: (haftalikMusaitlik: WeeklyAvailability) => Promise<void>;
   onOpenCoachTab: () => void;
+  onAddTrialExam: (input: {
+    sinavAdi: string;
+    sinavTipi: TrialExamType;
+    tarih: string;
+    rows: Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>;
+  }) => void;
+  onDeleteTrialExam: (examId: string) => void;
+  onAddMistakeCard: (input: {
+    dersAdi: string;
+    konu: string;
+    hataNedeni: MistakeReason;
+    notMetni: string;
+    gorselUrl?: string | null;
+  }) => void;
+  onAdvanceMistakeCard: (cardId: string) => void;
+  onDeleteMistakeCard: (cardId: string) => void;
+  onScheduleMistakeReview: (cardId: string) => Promise<void>;
+  onUpdateCurriculumStatus: (topicId: string, status: CurriculumTopicStatus) => void;
+  onAddExamEvent: (input: Omit<ExamCalendarEvent, 'id'>) => void;
+  onDeleteExamEvent: (eventId: string) => void;
 }
 
 type FilterMode = 'today' | 'week' | 'completed';
@@ -44,11 +95,6 @@ const WEEKDAY_FORMATTER = new Intl.DateTimeFormat('tr-TR', {
   weekday: 'long',
   day: 'numeric',
   month: 'long',
-});
-
-const TIME_FORMATTER = new Intl.DateTimeFormat('tr-TR', {
-  hour: '2-digit',
-  minute: '2-digit',
 });
 
 function toDayKey(iso: string): string {
@@ -63,6 +109,7 @@ export function WeeklyPlannerView({
   blocks,
   analysis,
   latestCoachLog,
+  academicState,
   isBusy,
   scrollToConfigTrigger = 0,
   onStartFocus,
@@ -71,14 +118,30 @@ export function WeeklyPlannerView({
   onRespondCoach,
   onSaveAvailabilityAndGenerate,
   onOpenCoachTab,
+  onAddTrialExam,
+  onDeleteTrialExam,
+  onAddMistakeCard,
+  onAdvanceMistakeCard,
+  onDeleteMistakeCard,
+  onScheduleMistakeReview,
+  onUpdateCurriculumStatus,
+  onAddExamEvent,
+  onDeleteExamEvent,
 }: WeeklyPlannerViewProps) {
   const initialAvail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
   const configSectionRef = useRef<HTMLFormElement>(null);
 
+  const [sectionTab, setSectionTab] = useState<PlannerSectionTab>('schedule');
   const [filter, setFilter] = useState<FilterMode>('week');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showExamForm, setShowExamForm] = useState(false);
+  const [newExamTitle, setNewExamTitle] = useState('');
+  const [newExamSubject, setNewExamSubject] = useState('Matematik');
+  const [newExamDate, setNewExamDate] = useState(() => toYmdLocal(new Date()));
+  const [newExamType, setNewExamType] = useState<'okul_yazilisi' | 'deneme'>('okul_yazilisi');
   const [dersAdi, setDersAdi] = useState('Matematik');
   const [konuNotu, setKonuNotu] = useState('');
+  const [selectedCurriculumId, setSelectedCurriculumId] = useState('');
   const [sureDk, setSureDk] = useState(profile.oturumSuresiDk || 50);
   const [saat, setSaat] = useState('17:00');
   const [formError, setFormError] = useState<string | null>(null);
@@ -226,37 +289,332 @@ export function WeeklyPlannerView({
     }
   };
 
+  const examCountdown = useMemo(
+    () => getUpcomingExamsWithCountdown(academicState.examEvents, profile.hedefSinav),
+    [academicState.examEvents, profile.hedefSinav]
+  );
+  const dueMistakesCount = useMemo(
+    () => academicState.mistakeCards.filter((c) => isMistakeReviewDue(c)).length,
+    [academicState.mistakeCards]
+  );
+
+  const handleDownloadPrintableSchedule = () => {
+    const html = buildPrintableScheduleHtml({
+      studentName: profile.adSoyad,
+      sinifDuzeyi: profile.sinifDuzeyi,
+      hedefSinav: profile.hedefSinav,
+      blocks,
+    });
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `timecoach-haftalik-program-${toYmdLocal(new Date())}.html`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleAddSchoolExam = (e: FormEvent) => {
+    e.preventDefault();
+    if (!newExamTitle.trim()) return;
+    onAddExamEvent({
+      baslik: newExamTitle.trim(),
+      dersAdi: newExamSubject.trim() || 'Genel',
+      tarih: newExamDate,
+      tur: newExamType,
+    });
+    setNewExamTitle('');
+    setShowExamForm(false);
+  };
+
+  const handleQuickSubjectBlock = async (subject: string, topicNote?: string) => {
+    const target = new Date();
+    target.setHours(Math.min(22, Math.max(17, target.getHours() + 1)), 0, 0, 0);
+    await onAddBlock({
+      dersAdi: subject,
+      konuNotu: topicNote ?? `${subject} konu ve soru tekrarı`,
+      baslangicZamani: target.toISOString(),
+      sureDk: profile.oturumSuresiDk || 50,
+      molaDk: profile.molaSuresiDk || 10,
+    });
+    setSectionTab('schedule');
+  };
+
   return (
     <div className="space-y-8">
       {/* Başlık ve aksiyon özeti */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+          <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
             {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav}
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             Haftalık Çalışma Programı
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 print:hidden">
           <button
             type="button"
-            onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 whitespace-nowrap shrink-0 min-h-[40px]"
+            onClick={handleDownloadPrintableSchedule}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {showAddForm ? 'Formu Kapat' : 'Tek Blok Ekle'}
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Programı İndir
           </button>
           <button
             type="button"
-            onClick={scrollToPlanConfig}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
           >
-            <Calendar className="h-4 w-4" aria-hidden="true" />
-            Müsaitlik &amp; Program Oluştur
+            <Printer className="h-4 w-4" aria-hidden="true" />
+            Yazdır
           </button>
+          {sectionTab === 'schedule' && (
+            <>
+              <button
+                type="button"
+                aria-expanded={showAddForm}
+                onClick={() => setShowAddForm((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+                  showAddForm
+                    ? 'border-slate-900 bg-slate-900 text-white hover:bg-slate-800 active:bg-slate-950 dark:border-sky-400 dark:bg-sky-400 dark:text-slate-950 dark:hover:bg-sky-300 dark:active:bg-sky-200'
+                    : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 dark:hover:bg-[#171e2b]'
+                }`}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                {showAddForm ? 'Formu Kapat' : 'Tek Blok Ekle'}
+              </button>
+              <button
+                type="button"
+                onClick={scrollToPlanConfig}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
+              >
+                <Calendar className="h-4 w-4" aria-hidden="true" />
+                Müsaitlik &amp; Program Oluştur
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {/* Programım Alt Bölümleri (Tek tıkla geçiş) */}
+      <div
+        role="tablist"
+        aria-label="Program ve Akademik Araçlar"
+        className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-100 p-1.5 dark:border-[#1f2633] dark:bg-[#0d1017] print:hidden"
+      >
+        {(
+          [
+            { id: 'schedule', label: `Haftalık Program (${blocks.length})` },
+            { id: 'exams', label: `Deneme & Net (${academicState.trialExams.length})` },
+            {
+              id: 'mistakes',
+              label:
+                dueMistakesCount > 0
+                  ? `Yanlış Kutusu (${dueMistakesCount} Tekrar)`
+                  : `Yanlış Kutusu (${academicState.mistakeCards.length})`,
+            },
+            { id: 'curriculum', label: 'Müfredat Haritası' },
+          ] as Array<{ id: PlannerSectionTab; label: string }>
+        ).map((tab) => {
+          const active = sectionTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSectionTab(tab.id)}
+              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors min-h-[38px] ${
+                active
+                  ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
+                  : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Sınav Geri Sayım ve Yazılı Haftası Şeridi */}
+      <section
+        aria-label="Sınav takvimi ve geri sayım"
+        className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 dark:border-[#1f2633] dark:bg-[#11161f] print:hidden"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <CalendarClock className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+            <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+              Sınav Takvimi &amp; Geri Sayım
+            </h2>
+            {examCountdown.isExamWeekActive && (
+              <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-950/70 dark:text-amber-200">
+                Sınav Haftası Modu Aktif
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowExamForm((v) => !v)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+          >
+            {showExamForm ? 'Vazgeç' : '+ Yazılı / Deneme Tarihi Ekle'}
+          </button>
+        </div>
+
+        {showExamForm && (
+          <form
+            onSubmit={handleAddSchoolExam}
+            className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-12 md:items-end dark:border-[#1f2633] dark:bg-[#07090d]"
+          >
+            <div className="md:col-span-4">
+              <label htmlFor="cal-title" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                Sınav / Yazılı Başlığı
+              </label>
+              <input
+                id="cal-title"
+                type="text"
+                value={newExamTitle}
+                onChange={(e) => setNewExamTitle(e.target.value)}
+                placeholder="Örn: Fizik 2. Yazılı"
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <label htmlFor="cal-subject" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                Ders
+              </label>
+              <input
+                id="cal-subject"
+                type="text"
+                value={newExamSubject}
+                onChange={(e) => setNewExamSubject(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+              />
+            </div>
+            <div className="md:col-span-3">
+              <label htmlFor="cal-date" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                Tarih
+              </label>
+              <input
+                id="cal-date"
+                type="date"
+                value={newExamDate}
+                onChange={(e) => setNewExamDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+              />
+            </div>
+            <div className="md:col-span-2 flex gap-2">
+              <select
+                aria-label="Sınav türü"
+                value={newExamType}
+                onChange={(e) => setNewExamType(e.target.value as 'okul_yazilisi' | 'deneme')}
+                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+              >
+                <option value="okul_yazilisi">Yazılı</option>
+                <option value="deneme">Deneme</option>
+              </select>
+              <button
+                type="submit"
+                className="rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-900 shrink-0"
+              >
+                Ekle
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {examCountdown.items.slice(0, 3).map((ev) => (
+            <div
+              key={ev.id}
+              className="flex flex-col justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-[#1f2633] dark:bg-[#07090d]"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-semibold text-sky-800 dark:text-sky-400">
+                    {ev.dersAdi} · {ev.tarih}
+                  </p>
+                  <p className="mt-0.5 text-xs font-bold text-slate-900 dark:text-white">
+                    {ev.baslik}
+                  </p>
+                </div>
+                <span className="font-mono-tabular text-sm font-bold text-amber-700 dark:text-amber-400 shrink-0">
+                  {ev.daysLeft === 0 ? 'Bugün' : `${ev.daysLeft} gün`}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                {ev.tur !== 'resmi_sinav' ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleQuickSubjectBlock(
+                          ev.dersAdi,
+                          `Sınav Haftası Hazırlığı: ${ev.baslik}`
+                        )
+                      }
+                      className="text-[11px] font-semibold text-sky-800 hover:underline dark:text-sky-300"
+                    >
+                      + Tekrar Bloğu Ekle
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteExamEvent(ev.id)}
+                      aria-label={`${ev.baslik} tarihini sil`}
+                      className="text-[11px] text-slate-500 hover:text-red-700 dark:text-slate-400"
+                    >
+                      Kaldır
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Resmî hedef takvimi
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {sectionTab === 'exams' && (
+        <TrialExamsSection
+          exams={academicState.trialExams}
+          onAddExam={onAddTrialExam}
+          onDeleteExam={onDeleteTrialExam}
+          onBoostSubjectBlock={(sub) =>
+            handleQuickSubjectBlock(sub, `Deneme Analizi Güçlendirme: ${sub}`)
+          }
+        />
+      )}
+
+      {sectionTab === 'mistakes' && (
+        <MistakeBoxSection
+          cards={academicState.mistakeCards}
+          onAddCard={onAddMistakeCard}
+          onAdvanceStage={onAdvanceMistakeCard}
+          onDeleteCard={onDeleteMistakeCard}
+          onScheduleReview={async (cardId) => {
+            await onScheduleMistakeReview(cardId);
+            setSectionTab('schedule');
+          }}
+        />
+      )}
+
+      {sectionTab === 'curriculum' && (
+        <CurriculumProgressSection
+          statusMap={academicState.curriculumStatus}
+          onUpdateStatus={onUpdateCurriculumStatus}
+          onAddTopicBlock={(sub, topic) => handleQuickSubjectBlock(sub, topic)}
+        />
+      )}
+
+      {sectionTab === 'schedule' && (
+        <>
 
       {/* Pasif gün tespit edildiğinde empatik AI Koç bildirimi */}
       {showCoachBanner && latestCoachLog && (
@@ -266,7 +624,7 @@ export function WeeklyPlannerView({
         >
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="max-w-2xl">
-              <p className="text-xs font-semibold text-sky-800 dark:text-sky-400">
+              <p className="text-xs font-semibold text-sky-900 dark:text-sky-300">
                 AI Koç · Nazik Hatırlatma
               </p>
               <p className="mt-1.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
@@ -277,21 +635,21 @@ export function WeeklyPlannerView({
               <button
                 type="button"
                 onClick={handleAcceptCoachAndStart}
-                className="rounded-lg bg-sky-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
+                className="rounded-lg bg-sky-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
               >
                 {latestCoachLog.onerilenSureDk ?? 25} dk Hafif Tekrara Başla
               </button>
               <button
                 type="button"
                 onClick={() => onRespondCoach(latestCoachLog.logId, 'ertele')}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 whitespace-nowrap shrink-0 min-h-[40px]"
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
               >
                 Daha Sonra
               </button>
               <button
                 type="button"
                 onClick={onOpenCoachTab}
-                className="text-xs font-medium text-sky-700 dark:text-sky-400 underline-offset-4 hover:underline whitespace-nowrap shrink-0"
+                className="text-xs font-semibold text-sky-900 dark:text-sky-300 underline-offset-4 hover:underline whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
               >
                 Analizi Gör
               </button>
@@ -303,7 +661,7 @@ export function WeeklyPlannerView({
       {/* 4 sütunlu yalın KPI şeridi */}
       <section
         aria-label="Haftalık özet metrikleri"
-        className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 dark:border-[#1f2633] dark:bg-[#1f2633] sm:grid-cols-4"
+        className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 dark:border-[#1f2633] dark:bg-[#1f2633] md:grid-cols-4"
       >
         <div className="bg-white p-5 dark:bg-[#0d1017]">
           <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Tamamlanan Blok</p>
@@ -345,7 +703,7 @@ export function WeeklyPlannerView({
               {formError}
             </p>
           )}
-          <div className="grid gap-4 sm:grid-cols-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
             <div>
               <label
                 htmlFor="manual-ders"
@@ -368,15 +726,13 @@ export function WeeklyPlannerView({
                 htmlFor="manual-saat"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300"
               >
-                Başlangıç Saati
+                Başlangıç Saati (24 Saat)
               </label>
-              <input
+              <TimePicker24h
                 id="manual-saat"
-                type="time"
                 value={saat}
-                onChange={(e) => setSaat(e.target.value)}
+                onChange={setSaat}
                 required
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500"
               />
             </div>
             <div>
@@ -399,6 +755,35 @@ export function WeeklyPlannerView({
             </div>
             <div>
               <label
+                htmlFor="manual-curriculum"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
+                Müfredat Konusu (Opsiyonel)
+              </label>
+              <select
+                id="manual-curriculum"
+                value={selectedCurriculumId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSelectedCurriculumId(id);
+                  const found = CURRICULUM_CATALOG.find((c) => c.id === id);
+                  if (found) {
+                    setDersAdi(found.dersAdi);
+                    setKonuNotu(found.konu);
+                  }
+                }}
+                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+              >
+                <option value="">Serbest konu yaz</option>
+                {CURRICULUM_CATALOG.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.dersAdi} · {item.konu}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-4">
+              <label
                 htmlFor="manual-not"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300"
               >
@@ -418,13 +803,13 @@ export function WeeklyPlannerView({
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#161c28]"
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               İptal
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500"
+              className="rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               Bloğu Kaydet
             </button>
@@ -437,7 +822,7 @@ export function WeeklyPlannerView({
         <div
           role="group"
           aria-label="Blok görünüm filtresi"
-          className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 p-1 dark:border-[#1f2633] dark:bg-[#0d1017]"
+          className="inline-flex flex-wrap items-center gap-1 rounded-full border border-slate-200 bg-slate-100 p-1 dark:border-[#1f2633] dark:bg-[#0d1017]"
         >
           {(
             [
@@ -450,10 +835,10 @@ export function WeeklyPlannerView({
               key={tab.id}
               type="button"
               onClick={() => setFilter(tab.id)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                 filter === tab.id
-                  ? 'bg-white text-sky-700 shadow-xs dark:bg-[#102538] dark:text-sky-400'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
+                  : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
               }`}
             >
               {tab.label}
@@ -478,7 +863,7 @@ export function WeeklyPlannerView({
           <button
             type="button"
             onClick={scrollToPlanConfig}
-            className="mt-5 rounded-lg bg-sky-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-sky-500"
+            className="mt-5 rounded-lg bg-sky-800 px-5 py-2.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
           >
             Program Oluştur
           </button>
@@ -538,7 +923,7 @@ export function WeeklyPlannerView({
                         </p>
 
                         <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                          <span>{TIME_FORMATTER.format(new Date(block.baslangicZamani))}</span>
+                          <span>{formatTime24h(block.baslangicZamani)}</span>
                           <span aria-hidden="true">·</span>
                           <span>{block.sureDk} dk çalışma</span>
                           <span aria-hidden="true">·</span>
@@ -553,7 +938,7 @@ export function WeeklyPlannerView({
                           <button
                             type="button"
                             onClick={() => onStartFocus(block)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
                           >
                             <Play className="h-3.5 w-3.5" aria-hidden="true" />
                             Odaklan
@@ -563,7 +948,7 @@ export function WeeklyPlannerView({
                           type="button"
                           onClick={() => onDeleteBlock(block.blockId)}
                           aria-label={`${block.dersAdi} bloğunu sil`}
-                          className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-50 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-400 dark:hover:bg-[#161c28] dark:hover:text-red-400 min-h-[40px] min-w-[40px]"
+                          className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-red-800 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-[#161c28] dark:hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 min-h-[40px] min-w-[40px]"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
@@ -594,7 +979,7 @@ export function WeeklyPlannerView({
         )}
 
         {/* Müsait gün ve saatler */}
-        <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 dark:border-[#1f2633] dark:bg-[#0d1017]">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5 dark:border-[#1f2633] dark:bg-[#0d1017]">
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
             Haftalık Müsaitlik Penceresi
           </h2>
@@ -612,10 +997,10 @@ export function WeeklyPlannerView({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => toggleDay(idx)}
-                    className={`rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors min-h-[40px] ${
+                    className={`rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                       selected
-                        ? 'border-sky-600 bg-sky-600 text-white dark:border-sky-500 dark:bg-[#102538] dark:text-sky-300'
-                        : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300 dark:hover:border-slate-600'
+                        ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950 dark:border-sky-400 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#14304a]'
+                        : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:border-slate-500'
                     }`}
                   >
                     {name}
@@ -625,20 +1010,18 @@ export function WeeklyPlannerView({
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
               <label
                 htmlFor="planner-avail-start"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300"
               >
-                Başlangıç Saati
+                Başlangıç Saati (24 Saat)
               </label>
-              <input
+              <TimePicker24h
                 id="planner-avail-start"
-                type="time"
                 value={baslangicSaati}
-                onChange={(e) => setBaslangicSaati(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500"
+                onChange={setBaslangicSaati}
               />
             </div>
             <div>
@@ -646,29 +1029,27 @@ export function WeeklyPlannerView({
                 htmlFor="planner-avail-end"
                 className="block text-xs font-medium text-slate-700 dark:text-slate-300"
               >
-                Bitiş Saati
+                Bitiş Saati (24 Saat)
               </label>
-              <input
+              <TimePicker24h
                 id="planner-avail-end"
-                type="time"
                 value={bitisSaati}
-                onChange={(e) => setBitisSaati(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500"
+                onChange={setBitisSaati}
               />
             </div>
           </div>
         </section>
 
         {/* Dersler ve dikkat dağıtıcı siteler */}
-        <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 dark:border-[#1f2633] dark:bg-[#0d1017]">
-          <div className="flex items-center justify-between">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5 dark:border-[#1f2633] dark:bg-[#0d1017]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Dersler ve Haftalık Saat Hedefleri
             </h2>
             <button
               type="button"
               onClick={addSubject}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Ders Ekle
@@ -677,8 +1058,8 @@ export function WeeklyPlannerView({
 
           <div className="space-y-3">
             {dersler.map((subj, idx) => (
-              <div key={idx} className="grid gap-3 sm:grid-cols-12 sm:items-end">
-                <div className="sm:col-span-5">
+              <div key={idx} className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
+                <div className="md:col-span-5">
                   <label
                     htmlFor={`planner-subj-name-${idx}`}
                     className="block text-xs font-medium text-slate-600 dark:text-slate-400"
@@ -699,7 +1080,7 @@ export function WeeklyPlannerView({
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500"
                   />
                 </div>
-                <div className="sm:col-span-3">
+                <div className="md:col-span-3">
                   <label
                     htmlFor={`planner-subj-hours-${idx}`}
                     className="block text-xs font-medium text-slate-600 dark:text-slate-400"
@@ -724,7 +1105,7 @@ export function WeeklyPlannerView({
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500"
                   />
                 </div>
-                <div className="sm:col-span-3">
+                <div className="md:col-span-3">
                   <label
                     htmlFor={`planner-subj-prio-${idx}`}
                     className="block text-xs font-medium text-slate-600 dark:text-slate-400"
@@ -753,13 +1134,13 @@ export function WeeklyPlannerView({
                     <option value="normal">Normal</option>
                   </select>
                 </div>
-                <div className="sm:col-span-1 flex justify-end">
+                <div className="md:col-span-1 flex justify-end">
                   <button
                     type="button"
                     aria-label={`${subj.dersAdi} dersini kaldır`}
                     onClick={() => removeSubject(idx)}
                     disabled={dersler.length <= 1}
-                    className="rounded-lg border border-slate-200 p-2.5 text-slate-500 hover:bg-slate-50 hover:text-red-700 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:text-red-400 disabled:opacity-40"
+                    className="rounded-lg border border-slate-200 p-2.5 text-slate-600 hover:bg-slate-50 hover:text-red-800 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300 dark:hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 disabled:opacity-40"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -789,7 +1170,7 @@ export function WeeklyPlannerView({
           <button
             type="submit"
             disabled={isBusy}
-            className="rounded-lg bg-sky-600 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-60 min-h-[44px]"
+            className="w-full sm:w-auto rounded-lg bg-sky-800 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 min-h-[44px]"
           >
             {isBusy
               ? 'Program Oluşturuluyor...'
@@ -797,6 +1178,8 @@ export function WeeklyPlannerView({
           </button>
         </div>
       </form>
+        </>
+      )}
     </div>
   );
 }

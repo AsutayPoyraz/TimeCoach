@@ -1,5 +1,5 @@
 // src/components/AiCoachPanel.tsx
-// Gemini 4 Live (Sesli AI Koç) + Birleşik Metin Sohbeti + 100 Hazır Soru + Son 7 Gün Analizi.
+// Gemini Live (Sesli AI Koç) + Birleşik Metin Sohbeti + 100 Hazır Soru + Son 7 Gün Analizi.
 
 import { useState, type FormEvent } from 'react';
 import {
@@ -29,6 +29,8 @@ import type {
 } from '../types/timecoach';
 import { AI_PROVIDER_CATALOG } from '../utils/aiCatalog';
 import { LIVE_VOICE_OPTIONS } from '../utils/liveCoachTools';
+import { formatDateTime24h } from '../utils/timeFormat';
+import { build30DayHeatmap } from '../utils/academicFeatures';
 import { useGeminiLiveCoach } from '../hooks/useGeminiLiveCoach';
 
 interface AiCoachPanelProps {
@@ -133,6 +135,7 @@ export function AiCoachPanel({
     60,
     ...analysis.dailyBreakdown.map((d) => d.focusedMinutes)
   );
+  const heatmap = build30DayHeatmap(sessions, blocks);
 
   const normalizedQuery = presetSearch.trim().toLocaleLowerCase('tr-TR');
   const filteredPresets = presetMessages.filter((p) => {
@@ -174,11 +177,11 @@ export function AiCoachPanel({
 
   const liveStatusLabel =
     liveCoach.connectionState === 'connecting'
-      ? 'Gemini 4 Live bağlanıyor...'
+      ? 'Gemini Live bağlanıyor...'
       : liveCoach.connectionState === 'thinking'
       ? 'Düşünüyor ve program aracını çalıştırıyor...'
       : liveCoach.connectionState === 'speaking'
-      ? 'Gemini 4 Live konuşuyor...'
+      ? 'Gemini Live konuşuyor...'
       : liveCoach.connectionState === 'listening'
       ? liveCoach.isMuted
         ? 'Bağlı · Mikrofon sessize alındı'
@@ -194,8 +197,8 @@ export function AiCoachPanel({
     <div className="space-y-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
-            Son 7 Günlük Performans, Gemini 4 Live Sesli Koç ve Hazır Rehberlik
+          <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
+            Son 7 Günlük Performans, Gemini Live Sesli Koç ve Hazır Rehberlik
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             AI Koç
@@ -203,31 +206,31 @@ export function AiCoachPanel({
         </div>
       </div>
 
-      {/* Gemini 4 Live: Gerçek Zamanlı Sesli Koç & Program Oluşturucu */}
+      {/* Gemini Live: Gerçek Zamanlı Sesli Koç & Program Oluşturucu */}
       <section
-        aria-label="Gemini 4 Live Sesli AI Koç"
+        aria-label="Gemini Live Sesli AI Koç"
         className="rounded-2xl border border-slate-200 bg-white overflow-hidden dark:border-[#1f2633] dark:bg-[#11161f]"
       >
         <div className="h-[2px] w-full bg-sky-500" />
-        <div className="flex flex-col gap-4 border-b border-slate-200 px-6 py-5 dark:border-[#1f2633] lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-4 border-b border-slate-200 px-4 sm:px-6 py-5 dark:border-[#1f2633] lg:flex-row lg:items-center lg:justify-between">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                Gemini 4 Live · Sesli AI Koç
+                Gemini Live · Sesli AI Koç
               </h2>
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-sky-800 dark:border-sky-500/35 dark:bg-[#102538] dark:text-sky-300">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-[#102538] dark:text-sky-300">
                 <Radio className="h-3 w-3" aria-hidden="true" />
-                gemini-4-live
+                gemini-2.5-flash-native-audio-preview-12-2025
               </span>
             </div>
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
               Sesli konuşarak sıfırdan haftalık ders programı oluştur, günleri hafiflet, blok ekle/sil, profil hedeflerini güncelle, odak modunu başlat veya sohbet et.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <div className="flex items-center gap-2">
-              <label htmlFor="gemini-live-voice" className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              <label htmlFor="gemini-live-voice" className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 Ses:
               </label>
               <select
@@ -235,7 +238,7 @@ export function AiCoachPanel({
                 value={liveCoach.voiceName}
                 disabled={liveCoach.isConnected}
                 onChange={(e) => liveCoach.setVoiceName(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800 focus:border-sky-600 focus:outline-none disabled:opacity-60 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-900 focus:border-sky-600 focus:outline-none disabled:opacity-60 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
               >
                 {LIVE_VOICE_OPTIONS.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -250,10 +253,10 @@ export function AiCoachPanel({
                 <button
                   type="button"
                   onClick={liveCoach.toggleMute}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                     liveCoach.isMuted
-                      ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-300'
-                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-200 dark:hover:border-slate-600'
+                      ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100 active:bg-amber-200 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200'
+                      : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-100 dark:hover:border-slate-500'
                   }`}
                 >
                   {liveCoach.isMuted ? (
@@ -272,7 +275,7 @@ export function AiCoachPanel({
                 <button
                   type="button"
                   onClick={liveCoach.stopLiveSession}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 min-h-[40px]"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-800 px-4 py-2 text-xs font-semibold text-white hover:bg-red-900 active:bg-red-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 min-h-[40px]"
                 >
                   <PhoneOff className="h-4 w-4" aria-hidden="true" />
                   Görüşmeyi Bitir
@@ -282,7 +285,7 @@ export function AiCoachPanel({
               <button
                 type="button"
                 onClick={() => void liveCoach.startLiveSession()}
-                className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-sky-500 min-h-[40px]"
+                className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
               >
                 <Mic className="h-4 w-4" aria-hidden="true" />
                 Sesli Görüşmeyi Başlat
@@ -368,14 +371,14 @@ export function AiCoachPanel({
         )}
 
         {liveCoach.serverGeminiConfigured === false && !hasAnyGeminiKey && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-6 py-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 sm:px-6 py-3 text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">
             <span>
               Sesli oturumu başlatabilmek için Profilim bölümünden geçerli bir Google Gemini API anahtarı bağlayabilirsin.
             </span>
             <button
               type="button"
               onClick={onOpenSettings}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 active:bg-slate-950 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               <Settings className="h-3.5 w-3.5" aria-hidden="true" />
               Gemini Anahtarı Bağla
@@ -384,10 +387,10 @@ export function AiCoachPanel({
         )}
 
         {/* Canlı Konuşma Dökümü ve Sesli Komut Örnekleri */}
-        <div className="max-h-72 overflow-y-auto bg-slate-50/70 p-5 space-y-3 dark:bg-[#07090d]">
+        <div className="max-h-72 overflow-y-auto bg-slate-50/70 p-4 sm:p-5 space-y-3 dark:bg-[#07090d]">
           {liveCoach.transcripts.length === 0 ? (
             <div className="space-y-3">
-              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
                 Sesli görüşmeyi başlatıp şunları doğrudan söyleyebilir veya bir komuta tıklayıp canlı oturumu başlatabilirsin:
               </p>
               <div className="flex flex-wrap gap-2">
@@ -396,7 +399,7 @@ export function AiCoachPanel({
                     key={prompt}
                     type="button"
                     onClick={() => liveCoach.sendLiveTextPrompt(prompt)}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-sky-500/60"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
                   >
                     {prompt}
                   </button>
@@ -409,7 +412,7 @@ export function AiCoachPanel({
                 return (
                   <div
                     key={item.id}
-                    className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/30 dark:text-emerald-300"
+                    className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-950 dark:border-emerald-500/35 dark:bg-emerald-950/30 dark:text-emerald-200"
                   >
                     <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>{item.text}</span>
@@ -421,12 +424,12 @@ export function AiCoachPanel({
                   key={item.id}
                   className={`rounded-xl px-4 py-2.5 text-sm ${
                     item.role === 'user'
-                      ? 'ml-8 bg-sky-600 text-white'
-                      : 'mr-8 border border-slate-200 bg-white text-slate-800 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-200'
+                      ? 'ml-4 sm:ml-8 bg-sky-800 text-white'
+                      : 'mr-4 sm:mr-8 border border-slate-200 bg-white text-slate-900 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-100'
                   }`}
                 >
-                  <p className="text-[10px] font-semibold uppercase tracking-wide opacity-75 mb-0.5">
-                    {item.role === 'user' ? 'Sen' : 'Gemini 4 Live'}
+                  <p className="text-[10px] font-semibold uppercase tracking-wide opacity-80 mb-0.5">
+                    {item.role === 'user' ? 'Sen' : 'Gemini Live'}
                   </p>
                   <p className="leading-relaxed whitespace-pre-wrap">{item.text}</p>
                 </div>
@@ -438,10 +441,10 @@ export function AiCoachPanel({
         {/* Canlı Oturuma Yazılı İstek Gönderme (Ses ile birleşik) */}
         <form
           onSubmit={handleLiveTextSubmit}
-          className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-4 py-3 dark:border-[#1f2633] dark:bg-[#11161f]"
+          className="flex flex-col sm:flex-row sm:items-center gap-2 border-t border-slate-200 bg-white px-4 py-3 dark:border-[#1f2633] dark:bg-[#11161f]"
         >
           <label htmlFor="gemini-live-text-input" className="sr-only">
-            Gemini 4 Live oturumuna yazılı komut veya mesaj gönder
+            Gemini Live oturumuna yazılı komut veya mesaj gönder
           </label>
           <input
             id="gemini-live-text-input"
@@ -449,12 +452,12 @@ export function AiCoachPanel({
             value={liveTextInput}
             onChange={(e) => setLiveTextInput(e.target.value)}
             placeholder="Sesli oturumdayken veya başlatmak için buraya da yazabilirsin (örn: Perşembeye 45 dk Fizik ekle)..."
-            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+            className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
           />
           <button
             type="submit"
             disabled={!liveTextInput.trim()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 min-h-[40px]"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px] shrink-0"
           >
             <Send className="h-3.5 w-3.5" aria-hidden="true" />
             {liveCoach.isConnected ? 'Canlı Gönder' : 'Başlat & Gönder'}
@@ -484,7 +487,7 @@ export function AiCoachPanel({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 active:bg-slate-950 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 shrink-0"
             >
               <Settings className="h-3.5 w-3.5" aria-hidden="true" />
               Sağlayıcı Bağla
@@ -492,10 +495,10 @@ export function AiCoachPanel({
           )}
         </div>
 
-        <div className="max-h-80 overflow-y-auto bg-slate-50/70 p-5 space-y-3 dark:bg-[#07090d]">
+        <div className="max-h-80 overflow-y-auto bg-slate-50/70 p-4 sm:p-5 space-y-3 dark:bg-[#07090d]">
           {guideMessages.length === 0 ? (
             <div className="space-y-3">
-              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
                 AI Koç hem haftalık takvimini doğrudan düzenler hem ders/sınav stratejisi ve motivasyon sorularını yanıtlar. Bir örnek seç veya mesajını yaz:
               </p>
               <div className="flex flex-wrap gap-2">
@@ -505,7 +508,7 @@ export function AiCoachPanel({
                     type="button"
                     disabled={isBusy || !hasActiveAiProvider}
                     onClick={() => onSendChatMessage(prompt)}
-                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-sky-500/60 disabled:opacity-50"
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-sky-400 disabled:opacity-50"
                   >
                     {prompt}
                   </button>
@@ -518,13 +521,13 @@ export function AiCoachPanel({
                 key={msg.id}
                 className={`rounded-xl px-4 py-3 text-sm ${
                   msg.role === 'user'
-                    ? 'ml-8 bg-sky-600 text-white'
-                    : 'mr-8 border border-slate-200 bg-white text-slate-800 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-200'
+                    ? 'ml-4 sm:ml-8 bg-sky-800 text-white'
+                    : 'mr-4 sm:mr-8 border border-slate-200 bg-white text-slate-900 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-100'
                 }`}
               >
                 <p className="leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                 {msg.appliedSummary && (
-                  <p className="mt-2 border-t border-slate-100 pt-2 text-xs font-medium text-emerald-700 dark:border-[#1f2633] dark:text-emerald-400">
+                  <p className="mt-2 border-t border-slate-100 pt-2 text-xs font-medium text-emerald-800 dark:border-[#1f2633] dark:text-emerald-300">
                     Takvim güncellendi: {msg.appliedSummary}
                   </p>
                 )}
@@ -535,7 +538,7 @@ export function AiCoachPanel({
 
         <form
           onSubmit={handleChatSubmit}
-          className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-white px-4 py-3 dark:border-[#1f2633] dark:bg-[#11161f]"
+          className="flex flex-col sm:flex-row sm:items-center gap-2 border-t border-slate-200 bg-white px-4 py-3 dark:border-[#1f2633] dark:bg-[#11161f]"
         >
           <label htmlFor="ai-coach-chat-input" className="sr-only">
             AI Koça mesaj yaz
@@ -551,12 +554,12 @@ export function AiCoachPanel({
                 ? 'Örn: Çarşambayı hafiflet veya fizik çalışırken nasıl odaklanırım?'
                 : 'Yazılı sohbet için ayarlardan AI sağlayıcı bağla'
             }
-            className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none disabled:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 dark:disabled:bg-[#0a0d12] dark:disabled:text-slate-500"
+            className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none disabled:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 dark:disabled:bg-[#0a0d12] dark:disabled:text-slate-500"
           />
           <button
             type="submit"
             disabled={isBusy || !hasActiveAiProvider || !chatInput.trim()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 min-h-[40px]"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px] shrink-0"
           >
             <Send className="h-3.5 w-3.5" aria-hidden="true" />
             {isBusy ? 'Gönderiliyor...' : 'Gönder'}
@@ -567,7 +570,7 @@ export function AiCoachPanel({
       {/* C2: API Gerektirmeyen 100 Hazır Soru / Cevap */}
       <section
         aria-label="API Gerektirmeyen 100 Hazır Soru ve Cevap"
-        className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 dark:border-[#1f2633] dark:bg-[#0d1017]"
+        className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-5 dark:border-[#1f2633] dark:bg-[#0d1017]"
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -597,10 +600,10 @@ export function AiCoachPanel({
                         : presetMessages.find((p) => p.kategori === cat.id);
                     if (first) setSelectedPresetId(first.mesajId);
                   }}
-                  className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                     active
-                      ? 'bg-sky-600 text-white dark:bg-[#102538] dark:text-sky-400 dark:ring-1 dark:ring-sky-500/40'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-300 dark:hover:border-[#2e384d]'
+                      ? 'bg-sky-800 text-white hover:bg-sky-900 dark:bg-[#102538] dark:text-sky-300 dark:ring-1 dark:ring-sky-400/60'
+                      : 'border border-slate-200 bg-white text-slate-800 hover:bg-slate-100 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-[#2e384d]'
                   }`}
                 >
                   {cat.label} ({count})
@@ -628,8 +631,8 @@ export function AiCoachPanel({
           />
         </div>
 
-        <div className="grid gap-5 lg:grid-cols-12">
-          <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633] lg:col-span-6">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
+          <div className="max-h-[420px] overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633] md:col-span-6">
             {filteredPresets.length === 0 ? (
               <p className="p-4 text-xs text-slate-500 dark:text-slate-400">
                 Aramana uygun soru bulunamadı. Farklı bir anahtar kelime deneyebilirsin.
@@ -658,14 +661,14 @@ export function AiCoachPanel({
             )}
           </div>
 
-          <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-5 dark:border-sky-500/30 dark:bg-sky-950/20 lg:col-span-6 flex flex-col justify-between">
+          <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-5 dark:border-sky-500/30 dark:bg-sky-950/20 md:col-span-6 flex flex-col justify-between">
             {activePreset ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-400">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-sky-800 dark:text-sky-300">
                     Hazır Koç Yanıtı · #{activePreset.mesajId}
                   </p>
-                  <span className="text-[11px] font-medium text-sky-800 dark:text-sky-300">
+                  <span className="text-[11px] font-medium text-sky-900 dark:text-sky-300">
                     {PRESET_CATEGORIES.find((c) => c.id === activePreset.kategori)?.label}
                   </span>
                 </div>
@@ -679,7 +682,7 @@ export function AiCoachPanel({
             ) : (
               <p className="text-xs text-slate-500 dark:text-slate-400">Soldan bir soru seç.</p>
             )}
-            <p className="mt-4 border-t border-sky-200/70 pt-3 text-[11px] text-slate-500 dark:border-sky-500/25 dark:text-slate-400">
+            <p className="mt-4 border-t border-sky-200/70 pt-3 text-[11px] text-slate-600 dark:border-sky-500/25 dark:text-slate-400">
               Sıfır API maliyeti · Anında çevrimdışı kullanılabilir · {filteredPresets.length} soru listeleniyor
             </p>
           </div>
@@ -687,8 +690,8 @@ export function AiCoachPanel({
       </section>
 
       {/* 7 günlük çalışma grafiği + Kural Motoru Teşhisi */}
-      <div className="grid gap-8 lg:grid-cols-12">
-        <section className="rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2633] dark:bg-[#0d1017] lg:col-span-7">
+      <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-[#1f2633] dark:bg-[#0d1017] md:col-span-7">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Son 7 Gün Odak Süresi
@@ -725,7 +728,7 @@ export function AiCoachPanel({
           </div>
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2633] dark:bg-[#0d1017] lg:col-span-5 flex flex-col justify-between">
+        <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-[#1f2633] dark:bg-[#0d1017] md:col-span-5 flex flex-col justify-between">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Kural Motoru Durum Tespiti
@@ -739,7 +742,7 @@ export function AiCoachPanel({
               </div>
               <div className="flex items-center justify-between border-b border-slate-100 pb-2 dark:border-[#1f2633]">
                 <dt className="text-slate-600 dark:text-slate-400">Tetiklenen Koç Modu</dt>
-                <dd className="font-semibold text-sky-700 dark:text-sky-400">
+                <dd className="font-semibold text-sky-800 dark:text-sky-300">
                   {TRIGGER_LABELS[analysis.trigger]}
                 </dd>
               </div>
@@ -762,13 +765,85 @@ export function AiCoachPanel({
             <button
               type="button"
               onClick={onResetDemo}
-              className="mt-5 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300 dark:hover:border-slate-600"
+              className="mt-5 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               Demo Verisini Sıfırla (Dün Pasif Gün Senaryosu)
             </button>
           )}
         </section>
       </div>
+
+      {/* 30 Günlük Çalışma Ritmi Isı Haritası */}
+      <section
+        aria-label="30 Günlük Çalışma Ritmi Isı Haritası"
+        className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+      >
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              30 Günlük Çalışma Ritmi Isı Haritası
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              Son 30 gündeki günlük odaklanma yoğunluğun ve kesintisiz çalışma serin.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 font-mono-tabular text-xs">
+            <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200">
+              Aktif Gün: {heatmap.activeDaysCount}/30
+            </span>
+            <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/30 dark:text-emerald-200">
+              Seri: {heatmap.currentStreakDays} gün
+            </span>
+            <span className="rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1 font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-[#102538] dark:text-sky-200">
+              Toplam: {heatmap.totalMinutes30d} dk
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-6 gap-2 sm:grid-cols-10 lg:grid-cols-15">
+          {heatmap.days.map((cell) => {
+            const toneClass =
+              cell.intensity === 4
+                ? 'border-sky-900 bg-sky-800 text-white dark:border-sky-400 dark:bg-sky-500 dark:text-slate-950'
+                : cell.intensity === 3
+                ? 'border-sky-700 bg-sky-600 text-white dark:border-sky-500 dark:bg-sky-600/80 dark:text-white'
+                : cell.intensity === 2
+                ? 'border-sky-400 bg-sky-300 text-slate-950 dark:border-sky-700 dark:bg-sky-800/80 dark:text-sky-100'
+                : cell.intensity === 1
+                ? 'border-sky-200 bg-sky-100 text-slate-900 dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-200'
+                : 'border-slate-200 bg-slate-50 text-slate-500 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-400';
+
+            return (
+              <div
+                key={cell.dateKey}
+                title={`${cell.label}: ${cell.minutes} dk`}
+                aria-label={`${cell.label}: ${cell.minutes} dakika odak`}
+                className={`flex flex-col items-center justify-center rounded-lg border px-1 py-2 text-center ${toneClass}`}
+              >
+                <span className="font-mono-tabular text-[10px] font-semibold leading-tight">
+                  {cell.dateKey.slice(8, 10)}
+                </span>
+                <span className="font-mono-tabular text-[10px] leading-tight opacity-90">
+                  {cell.minutes > 0 ? `${cell.minutes}d` : '—'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+          <span>Her kare 1 günü ve tamamlanan toplam odak dakikasını gösterir.</span>
+          <div className="flex items-center gap-1.5">
+            <span>Az</span>
+            <span className="h-3 w-3 rounded border border-slate-200 bg-slate-50 dark:border-[#1f2633] dark:bg-[#11161f]" aria-hidden="true" />
+            <span className="h-3 w-3 rounded border border-sky-200 bg-sky-100 dark:border-sky-900 dark:bg-sky-950/60" aria-hidden="true" />
+            <span className="h-3 w-3 rounded border border-sky-400 bg-sky-300 dark:border-sky-700 dark:bg-sky-800/80" aria-hidden="true" />
+            <span className="h-3 w-3 rounded border border-sky-700 bg-sky-600 dark:border-sky-500 dark:bg-sky-600/80" aria-hidden="true" />
+            <span className="h-3 w-3 rounded border border-sky-900 bg-sky-800 dark:border-sky-400 dark:bg-sky-500" aria-hidden="true" />
+            <span>Yoğun (120+ dk)</span>
+          </div>
+        </div>
+      </section>
 
       {/* AI Koç Mesaj Geçmişi (Coach_Logs) */}
       <section className="space-y-4">
@@ -779,7 +854,7 @@ export function AiCoachPanel({
         {coachLogs.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-8 text-center dark:border-[#1f2633] dark:bg-[#0d1017]">
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Henüz kayıtlı koçluk önerisi bulunmuyor. Yukarıdaki Gemini 4 Live sesli koç veya yazılı sohbet ile hemen program ve çalışma desteği alabilirsin.
+              Henüz kayıtlı koçluk önerisi bulunmuyor. Yukarıdaki Gemini Live sesli koç veya yazılı sohbet ile hemen program ve çalışma desteği alabilirsin.
             </p>
           </div>
         ) : (
@@ -787,19 +862,14 @@ export function AiCoachPanel({
             {coachLogs.map((log) => (
               <article
                 key={log.logId}
-                className="rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2633] dark:bg-[#0d1017]"
+                className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-[#1f2633] dark:bg-[#0d1017]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span className="font-semibold text-sky-700 dark:text-sky-400">
+                  <span className="font-semibold text-sky-800 dark:text-sky-300">
                     {TRIGGER_LABELS[log.tetikleyiciDurum]}
                   </span>
                   <span className="font-mono-tabular">
-                    {new Date(log.olusturulmaZamani).toLocaleString('tr-TR', {
-                      day: 'numeric',
-                      month: 'short',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                    {formatDateTime24h(log.olusturulmaZamani)}
                   </span>
                 </div>
 
@@ -808,7 +878,7 @@ export function AiCoachPanel({
                 </p>
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-[#1f2633]">
-                  <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-mono-tabular text-xs text-slate-600 dark:text-slate-400">
                     Önerilen hedef: {log.onerilenDers || analysis.recommendedSubject} ·{' '}
                     {log.onerilenSureDk ?? 25} dk
                   </span>
@@ -818,7 +888,7 @@ export function AiCoachPanel({
                       <button
                         type="button"
                         onClick={() => handleAccept(log.logId)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
                       >
                         <Check className="h-3.5 w-3.5" aria-hidden="true" />
                         {log.onerilenSureDk ?? 25} dk Bloğu Başlat
@@ -826,14 +896,14 @@ export function AiCoachPanel({
                       <button
                         type="button"
                         onClick={() => onRespondCoach(log.logId, 'ertele')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
                       >
                         <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                         Ertele
                       </button>
                     </div>
                   ) : (
-                    <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                    <span className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
                       {log.kullaniciTepkisi === 'kabul_etti'
                         ? 'Kabul edildi · Programına eklendi'
                         : 'Daha sonraya ertelendi'}

@@ -23,6 +23,9 @@ import type {
   UserProfile,
 } from '../types/timecoach';
 import { AI_PROVIDER_CATALOG, GRADE_OPTIONS } from '../utils/aiCatalog';
+import { maskEmailAddress } from '../utils/security';
+import { formatTime24h } from '../utils/timeFormat';
+import { KvkkRightsPanel } from './KvkkRightsPanel';
 
 interface ProfileSetupViewProps {
   profile: UserProfile;
@@ -62,6 +65,8 @@ interface ProfileSetupViewProps {
   onOpenWizard: () => void;
   onGenerateParentCode: () => Promise<void>;
   onRevokeParentLink: (baglantiId: number) => Promise<void>;
+  onExportData: () => Promise<void>;
+  onDeleteAccount: () => Promise<void>;
   onLogout: () => void;
 }
 
@@ -85,6 +90,8 @@ export function ProfileSetupView({
   onOpenWizard,
   onGenerateParentCode,
   onRevokeParentLink,
+  onExportData,
+  onDeleteAccount,
   onLogout,
 }: ProfileSetupViewProps) {
   const [adSoyad, setAdSoyad] = useState(profile.adSoyad);
@@ -194,9 +201,8 @@ export function ProfileSetupView({
     <div className="space-y-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
-            {authMode === 'demo' ? 'Demo Öğrenci Oturumu' : profile.email} ·{' '}
-            {profile.abonelikTipi === 'ucretsiz' ? 'Ücretsiz Plan' : 'Pro Plan'}
+          <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-400">
+            {authMode === 'demo' ? 'Demo Öğrenci Oturumu' : profile.email} · Tamamen Ücretsiz · Tüm Özellikler Açık
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             Profil, AI Bağlantısı ve Günlük Hedefler
@@ -240,7 +246,7 @@ export function ProfileSetupView({
               <button
                 type="button"
                 onClick={onOpenWizard}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-500 min-h-[40px]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 min-h-[40px]"
               >
                 <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Kurulum Sihirbazını Aç
@@ -259,7 +265,7 @@ export function ProfileSetupView({
                   href={providerGuide.portalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold text-sky-700 hover:underline dark:text-sky-400"
+                  className="inline-flex items-center gap-1 font-semibold text-sky-800 hover:underline dark:text-sky-300"
                 >
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   Resmi Portala Git
@@ -284,8 +290,8 @@ export function ProfileSetupView({
           )}
 
           <form onSubmit={handleSaveAiKey} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-12 sm:items-end">
-              <div className="sm:col-span-3">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end">
+              <div className="md:col-span-3">
                 <label htmlFor="ai-provider-select" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                   Sağlayıcı Seçimi
                 </label>
@@ -303,7 +309,7 @@ export function ProfileSetupView({
                 </select>
               </div>
 
-              <div className="sm:col-span-4">
+              <div className="md:col-span-4">
                 <div className="flex items-center justify-between gap-2">
                   <label htmlFor="ai-model-select" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                     Model Seçimi
@@ -317,7 +323,7 @@ export function ProfileSetupView({
                         await onLoadNvidiaModels(apiKeyInput.trim() || null);
                         setLoadingNvidia(false);
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 hover:underline dark:text-sky-400"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline dark:text-sky-300"
                     >
                       <RefreshCw className="h-3 w-3" aria-hidden="true" />
                       {loadingNvidia ? 'Yükleniyor...' : 'Modelleri Yenile'}
@@ -339,7 +345,7 @@ export function ProfileSetupView({
                 </select>
               </div>
 
-              <div className="sm:col-span-5">
+              <div className="md:col-span-5">
                 <label htmlFor="ai-provider-key" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                   API Anahtarı
                 </label>
@@ -378,7 +384,7 @@ export function ProfileSetupView({
               <button
                 type="submit"
                 disabled={isBusy || isTestingConnection}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-60 min-h-[40px]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400 disabled:opacity-60 min-h-[40px]"
               >
                 <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                 Bağla ve Etkinleştir
@@ -500,7 +506,7 @@ export function ProfileSetupView({
             <button
               type="button"
               onClick={onGenerateParentCode}
-              className="rounded-lg border border-sky-600 bg-sky-50 px-4 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-500/50 dark:bg-[#102538] dark:text-sky-300 dark:hover:bg-[#14304a] whitespace-nowrap shrink-0 min-h-[40px]"
+              className="rounded-lg border border-sky-800 bg-sky-50 px-4 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 active:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-800 focus-visible:ring-offset-2 dark:border-sky-400/60 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#14304a] dark:focus-visible:ring-sky-400 whitespace-nowrap shrink-0 min-h-[40px]"
             >
               6 Haneli Veli Kodu Üret (15 dk)
             </button>
@@ -510,16 +516,13 @@ export function ProfileSetupView({
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-sky-200 bg-sky-50/70 px-4 py-3 dark:border-sky-500/30 dark:bg-sky-950/25">
               <div>
                 <p className="text-xs font-medium text-sky-900 dark:text-sky-300">Aktif Davet Kodu</p>
-                <p className="mt-0.5 font-mono-tabular text-2xl font-bold tracking-widest text-sky-700 dark:text-sky-400">
+                <p className="mt-0.5 font-mono-tabular text-2xl font-bold tracking-widest text-sky-800 dark:text-sky-300">
                   {parentInvite.davetKodu}
                 </p>
               </div>
-              <p className="font-mono-tabular text-xs text-sky-800 dark:text-sky-300">
+              <p className="font-mono-tabular text-xs text-sky-900 dark:text-sky-200">
                 Son geçerlilik:{' '}
-                {new Date(parentInvite.kodSonGecerlilik).toLocaleTimeString('tr-TR', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+                {formatTime24h(parentInvite.kodSonGecerlilik)}
               </p>
             </div>
           )}
@@ -543,7 +546,9 @@ export function ProfileSetupView({
                     <div className="flex items-center gap-2">
                       <UserCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
                       <span className="font-semibold text-slate-900 dark:text-white">{p.veliAdSoyad}</span>
-                      <span className="text-slate-500 dark:text-slate-400">({p.veliEmail})</span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        ({maskEmailAddress(p.veliEmail)})
+                      </span>
                     </div>
                     <button
                       type="button"
@@ -576,7 +581,7 @@ export function ProfileSetupView({
             Öğrenci Bilgileri, Sınıf Seviyesi ve Günlük Hedef
           </h2>
 
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
               <label htmlFor="profile-name" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 Ad Soyad
@@ -629,7 +634,7 @@ export function ProfileSetupView({
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div>
               <label htmlFor="profile-daily-goal" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 Günlük Hedef (dakika)
@@ -682,12 +687,21 @@ export function ProfileSetupView({
           <button
             type="submit"
             disabled={isBusy}
-            className="rounded-lg bg-sky-600 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-60 min-h-[44px]"
+            className="rounded-lg bg-sky-800 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[44px]"
           >
             {isBusy ? 'Kaydediliyor...' : 'Bilgileri Kaydet'}
           </button>
         </div>
       </form>
+
+      {/* Bölüm 4: KVKK Aydınlatma, Veri Dışa Aktarımı ve Hesap Silme */}
+      <KvkkRightsPanel
+        profile={profile}
+        authMode={authMode}
+        isBusy={isBusy}
+        onExportData={onExportData}
+        onDeleteAccount={onDeleteAccount}
+      />
     </div>
   );
 }

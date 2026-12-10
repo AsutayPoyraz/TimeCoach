@@ -43,12 +43,21 @@ import {
   float32ToInt16Base64,
 } from './pcmAudio';
 
-test('supportsGeminiThinkingLevel detects Gemini 3/4 thinking support correctly', () => {
-  assert.equal(supportsGeminiThinkingLevel('gemini-4-hydrogen'), true);
+test('supportsGeminiThinkingLevel detects Gemini 3 thinking support and excludes Gemini 2.5 / null', () => {
   assert.equal(supportsGeminiThinkingLevel('gemini-3.5-pro'), true);
+  assert.equal(supportsGeminiThinkingLevel('gemini-3-flash'), true);
   assert.equal(supportsGeminiThinkingLevel('gemini-2.5-flash'), false);
   assert.equal(supportsGeminiThinkingLevel('gemini-2.5-pro'), false);
-  assert.equal(supportsGeminiThinkingLevel(null), true);
+  assert.equal(supportsGeminiThinkingLevel('gemini-2.5-flash-lite'), false);
+  assert.equal(supportsGeminiThinkingLevel(null), false);
+});
+
+test('AI_PROVIDER_CATALOG contains only valid real Gemini models and no fictional gemini-4/hydrogen entries', () => {
+  const geminiIds = AI_PROVIDER_CATALOG.gemini.models.map((m) => m.id);
+  assert.deepEqual(geminiIds, ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite']);
+  const serialized = JSON.stringify(AI_PROVIDER_CATALOG).toLowerCase();
+  assert.equal(serialized.includes('gemini-4'), false);
+  assert.equal(serialized.includes('hydrogen'), false);
 });
 
 test('parseTimeToMinutes converts HH:mm strings accurately', () => {

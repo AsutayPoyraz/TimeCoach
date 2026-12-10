@@ -17,13 +17,17 @@ import { FocusRoomsView } from './components/FocusRoomsView';
 import { ClassGroupsView } from './components/ClassGroupsView';
 import { useTimeCoach } from './hooks/useTimeCoach';
 import { ThemeA11yProvider, useThemeA11y } from './hooks/useThemeA11y';
+import { NotificationProvider } from './hooks/useNotifications';
 import { focusSoundEngine } from './utils/focusAudio';
+import { canAccessCapability } from './utils/security';
 import type { StudyBlock } from './types/timecoach';
 
 export default function App() {
   return (
     <ThemeA11yProvider>
-      <AppContent />
+      <NotificationProvider>
+        <AppContent />
+      </NotificationProvider>
     </ThemeA11yProvider>
   );
 }
@@ -49,6 +53,7 @@ function AppContent() {
     presetMessages,
     focusRooms,
     classGroups,
+    academicState,
     showOnboardingWizard,
     setShowOnboardingWizard,
     analysis,
@@ -64,6 +69,8 @@ function AppContent() {
     sendPasswordReset,
     logout,
     resetDemoData,
+    exportMyData,
+    deleteMyAccount,
     saveProfileInfo,
     saveProfileAndGeneratePlan,
     updateFocusSound,
@@ -90,11 +97,23 @@ function AppContent() {
     moderateRoom,
     sendRoomMessage,
     reportRoomMember,
+    controlRoomTimer,
     createGroup,
     joinGroupByCode,
     createAssignment,
     submitAssignment,
     gradeSubmission,
+    createClassAnnouncement,
+    deleteClassAnnouncement,
+    addTrialExam,
+    deleteTrialExam,
+    addMistakeCard,
+    advanceMistakeCard,
+    deleteMistakeCard,
+    scheduleMistakeReviewBlock,
+    updateCurriculumTopicStatus,
+    addExamEvent,
+    deleteExamEvent,
     defaultAvailability,
   } = useTimeCoach();
 
@@ -104,12 +123,19 @@ function AppContent() {
   const [isFocusRunning, setIsFocusRunning] = useState(false);
   const [plannerScrollTrigger, setPlannerScrollTrigger] = useState(0);
 
-  // Rol değiştiğinde veya giriş yapıldığında kullanıcıyı kendi ana sekmesine yönlendir
+  // Rol değiştiğinde, çıkış yapıldığında veya giriş yapıldığında kullanıcıyı temiz duruma getir
   useEffect(() => {
-    if (profile?.rol) {
+    if (authMode === 'unauthenticated' || !profile) {
+      focusSoundEngine.stop();
+      setActiveFocusBlock(null);
+      setIsFocusRunning(false);
+      setActiveTab('planner');
+      return;
+    }
+    if (profile.rol) {
       setActiveTab('planner');
     }
-  }, [profile?.id, profile?.rol]);
+  }, [authMode, profile, profile?.id, profile?.rol]);
 
   // Sekme Focus'tan çıkarsa ses motorunu güvenle durdur
   useEffect(() => {
@@ -193,7 +219,7 @@ function AppContent() {
         focusRunning={isFocusRunning}
       />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 md:py-8 sm:px-6 overflow-x-hidden">
         {errorMessage && (
           <div
             role="alert"
@@ -226,7 +252,7 @@ function AppContent() {
           </div>
         )}
 
-        {profile.rol === 'veli' ? (
+        {profile.rol === 'veli' && canAccessCapability(profile.rol, 'parent:students_read') ? (
           <ParentDashboardView
             profile={profile}
             authMode={authMode}
@@ -236,11 +262,15 @@ function AppContent() {
             onRedeemCode={redeemParentCode}
             onResolveFocusApproval={resolveParentFocusApproval}
             onResetDemo={resetDemoData}
+            onExportData={exportMyData}
+            onDeleteAccount={deleteMyAccount}
           />
-        ) : profile.rol === 'ogretmen' ? (
+        ) : profile.rol === 'ogretmen' &&
+          canAccessCapability(profile.rol, 'teacher:pilot_stats') ? (
           <TeacherDashboardView
             profile={profile}
             authMode={authMode}
+            isBusy={isBusy}
             stats={teacherStats}
             classGroups={classGroups}
             onCreateGroup={createGroup}
@@ -248,15 +278,21 @@ function AppContent() {
             onCreateAssignment={createAssignment}
             onSubmitAssignment={submitAssignment}
             onGradeSubmission={gradeSubmission}
+            onCreateAnnouncement={createClassAnnouncement}
+            onDeleteAnnouncement={deleteClassAnnouncement}
+            onExportData={exportMyData}
+            onDeleteAccount={deleteMyAccount}
           />
         ) : (
           <>
-            {activeTab === 'planner' && (
+            {activeTab === 'planner' &&
+              canAccessCapability(profile.rol, 'planner:read') && (
               <WeeklyPlannerView
                 profile={profile}
                 blocks={blocks}
                 analysis={analysis}
                 latestCoachLog={coachLogs[0] ?? null}
+                academicState={academicState}
                 isBusy={isBusy}
                 scrollToConfigTrigger={plannerScrollTrigger}
                 onStartFocus={handleStartFocus}
@@ -275,6 +311,15 @@ function AppContent() {
                   });
                 }}
                 onOpenCoachTab={() => setActiveTab('coach')}
+                onAddTrialExam={addTrialExam}
+                onDeleteTrialExam={deleteTrialExam}
+                onAddMistakeCard={addMistakeCard}
+                onAdvanceMistakeCard={advanceMistakeCard}
+                onDeleteMistakeCard={deleteMistakeCard}
+                onScheduleMistakeReview={scheduleMistakeReviewBlock}
+                onUpdateCurriculumStatus={updateCurriculumTopicStatus}
+                onAddExamEvent={addExamEvent}
+                onDeleteExamEvent={deleteExamEvent}
               />
             )}
 
@@ -333,7 +378,7 @@ function AppContent() {
               <div className="space-y-6">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                   <div>
-                    <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+                    <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
                       Ortak Odaklanma ve Sınıf Ödev Takibi
                     </p>
                     <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
@@ -343,17 +388,17 @@ function AppContent() {
                   <div
                     role="tablist"
                     aria-label="Topluluk alt bölümleri"
-                    className="inline-flex rounded-full border border-slate-200 bg-slate-100 p-1 self-start dark:border-[#1f2633] dark:bg-[#0d1017]"
+                    className="inline-flex flex-wrap rounded-full border border-slate-200 bg-slate-100 p-1 self-start dark:border-[#1f2633] dark:bg-[#0d1017]"
                   >
                     <button
                       type="button"
                       role="tab"
                       aria-selected={communitySection === 'rooms'}
                       onClick={() => setCommunitySection('rooms')}
-                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                         communitySection === 'rooms'
-                          ? 'bg-white text-sky-700 shadow-xs dark:bg-[#102538] dark:text-sky-400'
-                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                          ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
+                          : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
                       }`}
                     >
                       Sosyal Odak Odaları
@@ -363,10 +408,10 @@ function AppContent() {
                       role="tab"
                       aria-selected={communitySection === 'classes'}
                       onClick={() => setCommunitySection('classes')}
-                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                         communitySection === 'classes'
-                          ? 'bg-white text-sky-700 shadow-xs dark:bg-[#102538] dark:text-sky-400'
-                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                          ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
+                          : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
                       }`}
                     >
                       Sınıf / Dershane Grupları
@@ -383,6 +428,7 @@ function AppContent() {
                     onModerateRoom={moderateRoom}
                     onSendRoomMessage={sendRoomMessage}
                     onReportMember={reportRoomMember}
+                    onControlRoomTimer={controlRoomTimer}
                   />
                 ) : (
                   <ClassGroupsView
@@ -393,6 +439,8 @@ function AppContent() {
                     onCreateAssignment={createAssignment}
                     onSubmitAssignment={submitAssignment}
                     onGradeSubmission={gradeSubmission}
+                    onCreateAnnouncement={createClassAnnouncement}
+                    onDeleteAnnouncement={deleteClassAnnouncement}
                   />
                 )}
               </div>
@@ -417,6 +465,8 @@ function AppContent() {
                 onOpenWizard={() => setShowOnboardingWizard(true)}
                 onGenerateParentCode={generateParentCode}
                 onRevokeParentLink={revokeParentLink}
+                onExportData={exportMyData}
+                onDeleteAccount={deleteMyAccount}
                 onLogout={() => {
                   focusSoundEngine.stop();
                   void logout();

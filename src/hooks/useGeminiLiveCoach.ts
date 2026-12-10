@@ -1,5 +1,5 @@
 // src/hooks/useGeminiLiveCoach.ts
-// Gemini 4 Live tarayıcı sesli bağlantı kancası:
+// Gemini Live tarayıcı sesli bağlantı kancası:
 // 16 kHz mikrofon yakalama, 24 kHz boşluksuz (nextStartTime) ses çalma, barge-in kesintisi,
 // canlı konuşma dökümü ve araç (tool) durum senkronizasyonu.
 
@@ -363,7 +363,7 @@ export function useGeminiLiveCoach({
             }
 
             if (msg.type === 'live:error') {
-              setLiveError(msg.message || 'Gemini 4 Live bağlantısında bir hata oluştu.');
+              setLiveError(msg.message || 'Gemini Live bağlantısında bir hata oluştu.');
               cleanupAudioAndSocket();
               return;
             }
@@ -377,7 +377,7 @@ export function useGeminiLiveCoach({
         };
 
         ws.onerror = () => {
-          setLiveError('Gemini 4 Live WebSocket bağlantısı kurulamadı.');
+          setLiveError('Gemini Live WebSocket bağlantısı kurulamadı.');
           cleanupAudioAndSocket();
         };
 
@@ -447,7 +447,7 @@ export function useGeminiLiveCoach({
     setLiveError(null);
   }, []);
 
-  // Oturum açıkken program/profil UI'dan değişirse Gemini 4 Live bağlamını tazele
+  // Oturum açıkken program/profil UI'dan değişirse Gemini Live bağlamını tazele
   useEffect(() => {
     if (
       wsRef.current?.readyState === WebSocket.OPEN &&

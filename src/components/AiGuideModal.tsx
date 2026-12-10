@@ -93,7 +93,7 @@ export function AiGuideModal({
                   onClose();
                   onOpenSettings();
                 }}
-                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500"
+                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400"
               >
                 <Settings className="h-3.5 w-3.5" aria-hidden="true" />
                 Ayarlara Git
@@ -129,8 +129,8 @@ export function AiGuideModal({
                     key={msg.id}
                     className={`rounded-xl px-4 py-3 text-sm ${
                       msg.role === 'user'
-                        ? 'ml-8 bg-sky-600 text-white'
-                        : 'mr-8 border border-slate-200 bg-white text-slate-800 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-200'
+                        ? 'ml-4 sm:ml-8 bg-sky-800 text-white'
+                        : 'mr-4 sm:mr-8 border border-slate-200 bg-white text-slate-800 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-200'
                     }`}
                   >
                     <p className="leading-relaxed">{msg.text}</p>
@@ -164,7 +164,7 @@ export function AiGuideModal({
               <button
                 type="submit"
                 disabled={isBusy || !input.trim()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50 min-h-[40px]"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-50 min-h-[40px]"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
                 {isBusy ? 'Uygulanıyor...' : 'Uygula'}

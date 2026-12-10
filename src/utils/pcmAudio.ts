@@ -1,5 +1,5 @@
 // src/utils/pcmAudio.ts
-// Gemini 4 Live için saf 16-bit PCM <-> Float32 base64 kodlama ve ses seviyesi yardımcıları.
+// Gemini Live için saf 16-bit PCM <-> Float32 base64 kodlama ve ses seviyesi yardımcıları.
 
 export function float32ToInt16Base64(samples: Float32Array): string {
   const buffer = new ArrayBuffer(samples.length * 2);

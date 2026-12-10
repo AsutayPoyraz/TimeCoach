@@ -69,7 +69,6 @@ export async function updateUserProfile(
   uid: string,
   payload: {
     adSoyad?: string;
-    rol?: UserRole;
     telefon?: string | null;
     sinifDuzeyi?: string;
     hedefSinav?: string;
@@ -85,9 +84,6 @@ export async function updateUserProfile(
       .update(users)
       .set({
         ...(payload.adSoyad !== undefined ? { adSoyad: payload.adSoyad.trim() } : {}),
-        ...(payload.rol !== undefined && VALID_ROLES.includes(payload.rol)
-          ? { rol: payload.rol }
-          : {}),
         ...(payload.telefon !== undefined ? { telefon: payload.telefon } : {}),
         ...(payload.sinifDuzeyi !== undefined ? { sinifDuzeyi: payload.sinifDuzeyi } : {}),
         ...(payload.hedefSinav !== undefined ? { hedefSinav: payload.hedefSinav } : {}),
@@ -108,5 +104,21 @@ export async function updateUserProfile(
   } catch (error) {
     console.error('Database error in updateUserProfile:', error);
     throw new Error('Kullanıcı profili güncellenemedi.', { cause: error });
+  }
+}
+
+export async function deleteUserByUid(uid: string): Promise<{ deleted: boolean; userId: number | null }> {
+  try {
+    const deleted = await db
+      .delete(users)
+      .where(eq(users.uid, uid))
+      .returning({ id: users.id });
+    return {
+      deleted: deleted.length > 0,
+      userId: deleted[0]?.id ?? null,
+    };
+  } catch (error) {
+    console.error('Database error in deleteUserByUid:', error);
+    throw new Error('Kullanıcı hesabı silinemedi.', { cause: error });
   }
 }

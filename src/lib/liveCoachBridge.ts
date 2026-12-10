@@ -1,5 +1,5 @@
 // src/lib/liveCoachBridge.ts
-// Sunucu tarafı Gemini 4 Live (gemini-4-live) WebSocket sesli koç köprüsü.
+// Sunucu tarafı Gemini Live (gemini-2.5-flash-native-audio-preview-12-2025) WebSocket sesli koç köprüsü.
 // @google/genai >= 3.x SDK'sında BidiGenerateContent için apiVersion: "v1beta" kullanan
 // modül düzeyi liveAi istemcisi ile gerçek zamanlı ses akışı ve araç çağrılarını yönetir.
 
@@ -8,7 +8,6 @@ import {
   GoogleGenAI,
   InteractionStatus,
   Modality,
-  ThinkingLevel,
   Type,
   type FunctionDeclaration,
   type LiveServerMessage,
@@ -33,6 +32,7 @@ import {
   sanitizeVoiceName,
   type LiveCoachSnapshot,
 } from '../utils/liveCoachTools.ts';
+import { sanitizePublicErrorMessage } from '../utils/security.ts';
 import type { FocusSession, StudyBlock, UserProfile } from '../types/timecoach.ts';
 
 function getConfiguredServerGeminiKey(): string | null {
@@ -312,6 +312,14 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
       if (token) {
         const verified = await verifySupabaseAccessToken(token);
         const user = await getOrCreateUser(verified.uid, verified.email);
+        if (user.rol !== 'ogrenci') {
+          sendJson(clientWs, {
+            type: 'live:error',
+            message: 'Canlı sesli AI Koç oturumu yalnızca öğrenci hesapları içindir.',
+          });
+          clientWs.close(1008, 'Forbidden');
+          return;
+        }
         authUser = { id: user.id, uid: user.uid, email: user.email };
         const workspace = await getUserWorkspaceData(user.id);
         activeSnapshot = {
@@ -332,10 +340,10 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
         clientWs.close(1008, 'Unauthorized');
         return;
       }
-    } catch (err) {
+    } catch {
       sendJson(clientWs, {
         type: 'live:error',
-        message: err instanceof Error ? err.message : 'Oturum doğrulanamadı.',
+        message: 'Oturum doğrulanamadı.',
       });
       clientWs.close(1008, 'Unauthorized');
       return;
@@ -496,7 +504,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
             type: 'live:error',
             code: 'NO_GEMINI_KEY',
             message:
-              'Gemini 4 Live sesli oturum için sunucuda GEMINI_API_KEY tanımlı olmalı veya Profilim bölümünden geçerli bir Google Gemini API anahtarı bağlamalısın.',
+              'Gemini Live sesli oturum için sunucuda GEMINI_API_KEY tanımlı olmalı veya Profilim bölümünden geçerli bir Google Gemini API anahtarı bağlamalısın.',
           });
           return;
         }
@@ -516,13 +524,11 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
       const systemInstruction = buildLiveCoachSystemInstruction(activeSnapshot);
 
       try {
+        const liveModel = 'gemini-2.5-flash-native-audio-preview-12-2025';
         const session = await clientToUse.live.connect({
-          model: 'gemini-4-live',
+          model: liveModel,
           config: {
             responseModalities: [Modality.AUDIO],
-            thinkingConfig: {
-              thinkingLevel: ThinkingLevel.LOW,
-            },
             inputAudioTranscription: {},
             outputAudioTranscription: {},
             speechConfig: {
@@ -539,7 +545,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
             onopen: () => {
               sendJson(clientWs, {
                 type: 'live:ready',
-                model: 'gemini-4-live',
+                model: liveModel,
                 voiceName: chosenVoice,
               });
             },
@@ -645,10 +651,14 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
               }
             },
             onerror: (errEvent) => {
-              const msg =
-                (errEvent as { message?: string })?.message ||
-                'Gemini 4 Live oturum bağlantısında bir hata oluştu.';
-              sendJson(clientWs, { type: 'live:error', message: msg });
+              const rawMsg = (errEvent as { message?: string })?.message;
+              sendJson(clientWs, {
+                type: 'live:error',
+                message: sanitizePublicErrorMessage(
+                  rawMsg,
+                  'Gemini Live oturum bağlantısında bir hata oluştu.'
+                ),
+              });
             },
             onclose: (closeEvent) => {
               if (!isClosed) {
@@ -669,13 +679,12 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
         }
         liveSession = session;
       } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Gemini 4 Live bağlantısı başlatılamadı.';
         sendJson(clientWs, {
           type: 'live:error',
-          message: msg,
+          message: sanitizePublicErrorMessage(
+            err,
+            'Gemini Live bağlantısı başlatılamadı.'
+          ),
         });
       }
     };

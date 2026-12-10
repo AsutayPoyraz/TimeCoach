@@ -7,6 +7,7 @@ import type {
   StudyBlock,
 } from '../types/timecoach';
 import { getMondayBasedDayIndex } from './planner.ts';
+import { summarizeParentBlocks } from './metrics.ts';
 
 /**
  * Doğal dil komutunun AI tarafından dönüştürüldüğü ScheduleOperation[] listesini
@@ -164,6 +165,7 @@ export function buildGuidePrompt(params: {
       return `- [${dayNames[dayIdx]} (dayIndex=${dayIdx})] ${b.dersAdi} ${d.toLocaleTimeString('tr-TR', {
         hour: '2-digit',
         minute: '2-digit',
+        hour12: false,
       })} (${b.sureDk} dk)`;
     })
     .join('\n');
@@ -204,18 +206,16 @@ export function computeParentSummaryFromData(params: {
   bekleyenBlokSayisi: number;
   toplamOdakDakika: number;
 } {
-  const now = (params.referenceDate ?? new Date()).getTime();
-  const completed = params.blocks.filter((b) => b.durum === 'tamamlandi').length;
-  const missed = params.blocks.filter(
-    (b) => b.durum === 'atlandi' || (b.durum === 'bekliyor' && new Date(b.baslangicZamani).getTime() < now - 3 * 60 * 60 * 1000)
-  ).length;
-  const pending = params.blocks.filter((b) => b.durum === 'bekliyor').length;
-  const totalMinutes = params.sessions.reduce((acc, s) => acc + s.gerceklesenSure, 0);
+  const summary = summarizeParentBlocks({
+    blocks: params.blocks,
+    sessions: params.sessions,
+    referenceDate: params.referenceDate,
+  });
 
   return {
-    tamamlananOturumSayisi: completed,
-    kacirilanOturumSayisi: missed,
-    bekleyenBlokSayisi: pending,
-    toplamOdakDakika: totalMinutes,
+    tamamlananOturumSayisi: summary.completed,
+    kacirilanOturumSayisi: summary.missedOrDelayed,
+    bekleyenBlokSayisi: summary.pending,
+    toplamOdakDakika: summary.totalFocusedMinutes,
   };
 }

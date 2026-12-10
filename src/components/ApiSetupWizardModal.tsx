@@ -121,7 +121,7 @@ export function ApiSetupWizardModal({
         {/* Başlık ve adım göstergesi */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-[#1f2633]">
           <div>
-            <p className="font-mono-tabular text-xs font-semibold text-sky-700 dark:text-sky-400">
+            <p className="font-mono-tabular text-xs font-semibold text-sky-800 dark:text-sky-400">
               Adım {step} / 6 · API Bağlantı Sihirbazı
             </p>
             <h2
@@ -162,7 +162,7 @@ export function ApiSetupWizardModal({
                 </p>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {PROVIDER_ORDER.map((id) => {
                   const item = AI_PROVIDER_CATALOG[id];
                   const active = provider === id;
@@ -220,7 +220,7 @@ export function ApiSetupWizardModal({
                   href={guide.portalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400"
                 >
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   Siteye Git
@@ -247,7 +247,7 @@ export function ApiSetupWizardModal({
                     key={stepText}
                     className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3.5 text-xs leading-relaxed text-slate-700 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300"
                   >
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-600 font-mono-tabular text-xs font-semibold text-white">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-800 font-mono-tabular text-xs font-semibold text-white">
                       {idx + 1}
                     </span>
                     <span className="pt-0.5">{stepText}</span>
@@ -302,7 +302,7 @@ export function ApiSetupWizardModal({
                     type="button"
                     disabled={testing}
                     onClick={handleRunTest}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-60 min-h-[40px]"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400 disabled:opacity-60 min-h-[40px]"
                   >
                     <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                     {testing ? 'Test Ediliyor...' : 'Bağlantıyı Test Et'}
@@ -365,7 +365,7 @@ export function ApiSetupWizardModal({
                         <p className="text-xs font-semibold text-slate-900 dark:text-white">{tierInfo.title}</p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">{tierInfo.description}</p>
                       </div>
-                      <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                         {groupModels.map((model) => {
                           const active = selectedModel === model.id;
                           return (
@@ -413,7 +413,7 @@ export function ApiSetupWizardModal({
             <button
               type="button"
               onClick={() => setStep((s) => (s < 6 ? ((s + 1) as 1 | 2 | 3 | 4 | 5 | 6) : 6))}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 min-h-[40px]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 min-h-[40px]"
             >
               Devam Et
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -423,7 +423,7 @@ export function ApiSetupWizardModal({
               type="button"
               disabled={isBusy}
               onClick={handleFinish}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-60 min-h-[40px]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[40px]"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               {isBusy ? 'Kaydediliyor...' : 'Kaydet ve Tamamla'}

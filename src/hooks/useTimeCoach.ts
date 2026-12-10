@@ -11,38 +11,65 @@ import {
   supabase,
 } from '../lib/supabase';
 import type {
+  AcademicToolkitState,
   AiModelOption,
   AiProviderName,
   ApiConnectionInfo,
   ClassGroupSummary,
   CoachFeedback,
   CoachLog,
+  CurriculumTopicStatus,
+  ExamCalendarEvent,
   FocusApprovalRequest,
   FocusRoomDetail,
   FocusSession,
   FocusSoundType,
   GuideMessage,
+  MistakeReason,
   ParentLinkInvite,
   ParentStudentSummary,
   PresetMessage,
+  RoomTimerState,
   ScheduleOperation,
   StudyBlock,
   TeacherPilotStats,
+  TrialExamType,
   UserProfile,
   UserRole,
   WeeklyAnalysis,
   WeeklyAvailability,
 } from '../types/timecoach';
 import { AI_PROVIDER_CATALOG, PRESET_MESSAGES_100 } from '../utils/aiCatalog';
+import {
+  advanceMistakeReviewStage,
+  buildSpacedReviewBlockDraft,
+  buildTrialExamRecord,
+  createMistakeCard,
+} from '../utils/academicFeatures';
+import {
+  buildDemoAcademicState,
+  buildDemoClassAnnouncements,
+  buildDemoRoomTimer,
+} from '../utils/academicSeed';
 import { createDemoState, DEFAULT_AVAILABILITY } from '../utils/demoSeed';
 import { buildCoachRecoveryBlock, generateWeeklySchedule } from '../utils/planner';
 import { analyzeLast7Days } from '../utils/coach';
 import { applyScheduleOperations } from '../utils/guide';
+import { buildKvkkExportPayload } from '../utils/security';
+import { useNotifications } from './useNotifications';
 
 export type AuthMode = 'loading' | 'unauthenticated' | 'supabase' | 'demo';
 
 const DEMO_STORAGE_KEY = 'timecoach_demo_state_v3';
+const ACADEMIC_STORAGE_PREFIX = 'timecoach_academic_v1_';
 const PENDING_REG_STORAGE_KEY = 'timecoach_pending_reg_v1';
+
+const EMPTY_ACADEMIC_STATE: AcademicToolkitState = {
+  trialExams: [],
+  mistakeCards: [],
+  curriculumStatus: {},
+  examEvents: [],
+};
 
 interface StoredDemoState {
   profile: UserProfile;
@@ -110,11 +137,19 @@ export function useTimeCoach() {
 
   const [focusRooms, setFocusRooms] = useState<FocusRoomDetail[]>([]);
   const [classGroups, setClassGroups] = useState<ClassGroupSummary[]>([]);
+  const [academicState, setAcademicState] = useState<AcademicToolkitState>(EMPTY_ACADEMIC_STATE);
   const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
 
   const [isBusy, setIsBusy] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const {
+    statusNotice,
+    errorMessage,
+    setStatusNotice,
+    setErrorMessage,
+    clearNotice,
+    clearError,
+    clearAllNotifications,
+  } = useNotifications();
 
   const pendingRegRef = useRef<PendingRegistrationContext | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -178,6 +213,53 @@ export function useTimeCoach() {
     }
   }, [authMode, profile, blocks, sessions, coachLogs, linkedStudents]);
 
+  // Öğrenci akademik araç setini kullanıcı bazlı kalıcı depolamada tut (Deneme, Yanlış Kutusu, Müfredat, Sınav Takvimi)
+  useEffect(() => {
+    if (!profile?.uid || profile.rol !== 'ogrenci') return;
+    const key = `${ACADEMIC_STORAGE_PREFIX}${profile.uid}`;
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<AcademicToolkitState>;
+        setAcademicState({
+          trialExams: Array.isArray(parsed.trialExams) ? parsed.trialExams : [],
+          mistakeCards: Array.isArray(parsed.mistakeCards) ? parsed.mistakeCards : [],
+          curriculumStatus:
+            parsed.curriculumStatus && typeof parsed.curriculumStatus === 'object'
+              ? parsed.curriculumStatus
+              : {},
+          examEvents: Array.isArray(parsed.examEvents) ? parsed.examEvents : [],
+        });
+      } else {
+        const seeded = buildDemoAcademicState();
+        setAcademicState(seeded);
+        window.localStorage.setItem(key, JSON.stringify(seeded));
+      }
+    } catch {
+      setAcademicState(buildDemoAcademicState());
+    }
+  }, [profile?.uid, profile?.rol]);
+
+  const persistAcademicState = useCallback(
+    (updater: (prev: AcademicToolkitState) => AcademicToolkitState) => {
+      setAcademicState((prev) => {
+        const next = updater(prev);
+        if (profile?.uid && profile.rol === 'ogrenci') {
+          try {
+            window.localStorage.setItem(
+              `${ACADEMIC_STORAGE_PREFIX}${profile.uid}`,
+              JSON.stringify(next)
+            );
+          } catch {
+            // depolama kapalıysa bellek durumunu koru
+          }
+        }
+        return next;
+      });
+    },
+    [profile?.uid, profile?.rol]
+  );
+
   const enterDemoMode = useCallback(
     (role: UserRole = 'ogrenci', sinifDuzeyi?: string) => {
       let demo = createDemoState(new Date(), role);
@@ -197,6 +279,10 @@ export function useTimeCoach() {
       if (sinifDuzeyi && demo.profile.rol === 'ogrenci') {
         demo.profile = { ...demo.profile, sinifDuzeyi };
       }
+      demo.profile = {
+        ...demo.profile,
+        kvkkOnayTarihi: demo.profile.kvkkOnayTarihi ?? new Date().toISOString(),
+      };
       setProfile(demo.profile);
       setBlocks(demo.blocks);
       setSessions(demo.sessions);
@@ -291,6 +377,7 @@ export function useTimeCoach() {
               createdAt: new Date().toISOString(),
             },
           ],
+          timer: buildDemoRoomTimer(701),
         },
       ]);
       setClassGroups([
@@ -302,6 +389,7 @@ export function useTimeCoach() {
           davetKodu: 'SNF-DEMO11',
           uyeSayisi: 18,
           createdAt: new Date().toISOString(),
+          announcements: buildDemoClassAnnouncements(801),
           assignments: [
             {
               odevId: 901,
@@ -335,9 +423,9 @@ export function useTimeCoach() {
         },
       ]);
       setAuthMode('demo');
-      setErrorMessage(null);
+      clearAllNotifications();
     },
-    []
+    [clearAllNotifications]
   );
 
   // Supabase Auth dinleyicisi ve WebSocket gerçek zamanlı dinleyici
@@ -558,6 +646,15 @@ export function useTimeCoach() {
                 const d = await r.json();
                 setFocusRooms(d.rooms ?? []);
               }
+            } else if (msg.type === 'room:timer_updated') {
+              const payload = msg.payload ?? {};
+              const odaId = Number(payload.odaId);
+              const timer = payload.timer as RoomTimerState | undefined;
+              if (Number.isInteger(odaId) && timer) {
+                setFocusRooms((prev) =>
+                  prev.map((r) => (r.odaId === odaId ? { ...r, timer } : r))
+                );
+              }
             }
           } catch {
             // geçersiz ws mesajı
@@ -596,7 +693,7 @@ export function useTimeCoach() {
   }, [enterDemoMode]);
 
   const signInWithGoogle = useCallback(async (context?: PendingRegistrationContext) => {
-    setErrorMessage(null);
+    clearAllNotifications();
     if (!supabase || !isSupabaseConfigured) {
       setErrorMessage(
         'Supabase yapılandırması (VITE_SUPABASE_URL ve VITE_SUPABASE_ANON_KEY) henüz ortam değişkenlerine eklenmemiş.'
@@ -643,7 +740,7 @@ export function useTimeCoach() {
       password: string,
       context?: PendingRegistrationContext
     ) => {
-      setErrorMessage(null);
+      clearAllNotifications();
       const normalizedEmail = email.trim().toLowerCase();
       if (normalizedEmail === 'test@test.com' && password === '123456') {
         enterDemoMode(context?.rol ?? 'ogrenci', context?.sinifDuzeyi);
@@ -668,7 +765,7 @@ export function useTimeCoach() {
         setIsBusy(false);
       }
     },
-    [enterDemoMode]
+    [clearAllNotifications, enterDemoMode, setErrorMessage]
   );
 
   const signUpWithEmail = useCallback(
@@ -679,8 +776,13 @@ export function useTimeCoach() {
       rol: UserRole;
       sinifDuzeyi?: string;
       telefon?: string;
+      kvkkAccepted?: boolean;
     }) => {
-      setErrorMessage(null);
+      clearAllNotifications();
+      if (!params.kvkkAccepted) {
+        setErrorMessage('Kayıt için KVKK Aydınlatma Metni ve açık rıza onayını işaretlemelisiniz.');
+        return;
+      }
       if (!supabase || !isSupabaseConfigured) {
         setErrorMessage(
           'Supabase yapılandırması (VITE_SUPABASE_URL ve VITE_SUPABASE_ANON_KEY) henüz ortam değişkenlerine eklenmemiş.'
@@ -695,6 +797,7 @@ export function useTimeCoach() {
         telefon: params.telefon,
       };
       pendingRegRef.current = regCtx;
+      const kvkkAcceptedAt = new Date().toISOString();
       try {
         const { data, error } = await supabase.auth.signUp({
           email: params.email.trim(),
@@ -706,6 +809,8 @@ export function useTimeCoach() {
               rol: params.rol,
               sinif_duzeyi: params.sinifDuzeyi,
               telefon: params.telefon,
+              kvkk_accepted: true,
+              kvkk_accepted_at: kvkkAcceptedAt,
             },
           },
         });
@@ -753,7 +858,8 @@ export function useTimeCoach() {
   }, []);
 
   const logout = useCallback(async () => {
-    setErrorMessage(null);
+    clearAllNotifications();
+    setShowOnboardingWizard(false);
     if (authMode === 'supabase' && supabase) {
       await supabase.auth.signOut();
     }
@@ -774,18 +880,134 @@ export function useTimeCoach() {
     setFocusRooms([]);
     setClassGroups([]);
     setAuthMode('unauthenticated');
-  }, [authMode]);
+  }, [authMode, clearAllNotifications]);
 
   const resetDemoData = useCallback(() => {
     const fresh = createDemoState(new Date(), profile?.rol ?? 'ogrenci');
-    setProfile(fresh.profile);
+    setProfile({
+      ...fresh.profile,
+      kvkkOnayTarihi: new Date().toISOString(),
+    });
     setBlocks(fresh.blocks);
     setSessions(fresh.sessions);
     setCoachLogs(fresh.coachLogs);
     setLinkedStudents(fresh.linkedStudents);
     setTeacherStats(fresh.teacherStats);
+    const freshAcademic = buildDemoAcademicState();
+    setAcademicState(freshAcademic);
+    if (fresh.profile.uid && fresh.profile.rol === 'ogrenci') {
+      try {
+        window.localStorage.setItem(
+          `${ACADEMIC_STORAGE_PREFIX}${fresh.profile.uid}`,
+          JSON.stringify(freshAcademic)
+        );
+      } catch {
+        // yoksay
+      }
+    }
     setStatusNotice('Demo verileri başlangıç durumuna sıfırlandı.');
   }, [profile?.rol]);
+
+  const exportMyData = useCallback(async () => {
+    if (!profile) return;
+    setErrorMessage(null);
+    try {
+      let jsonText = '';
+      if (authMode === 'supabase') {
+        const data = await authFetch('/api/me/export', { method: 'GET' });
+        jsonText = JSON.stringify(data, null, 2);
+      } else {
+        const payload = buildKvkkExportPayload({
+          profile,
+          blocks,
+          sessions,
+          coachLogs,
+          apiConnections,
+          approvedParents,
+        });
+        jsonText = JSON.stringify(payload, null, 2);
+      }
+
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `timecoach-kvkk-verilerim-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      setStatusNotice('KVKK Madde 11 kapsamındaki kişisel verilerin JSON dosyası olarak indirildi.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Kişisel veriler dışa aktarılamadı.'
+      );
+    }
+  }, [
+    apiConnections,
+    approvedParents,
+    authFetch,
+    authMode,
+    blocks,
+    coachLogs,
+    profile,
+    sessions,
+    setErrorMessage,
+    setStatusNotice,
+  ]);
+
+  const deleteMyAccount = useCallback(async () => {
+    setErrorMessage(null);
+    setIsBusy(true);
+    try {
+      if (authMode === 'supabase') {
+        await authFetch('/api/me', { method: 'DELETE' });
+        if (supabase) {
+          await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+        }
+      }
+      try {
+        window.localStorage.removeItem(DEMO_STORAGE_KEY);
+        if (profile?.uid) {
+          window.localStorage.removeItem(`${ACADEMIC_STORAGE_PREFIX}${profile.uid}`);
+        }
+        window.sessionStorage.removeItem(PENDING_REG_STORAGE_KEY);
+      } catch {
+        // depolama kapalıysa yoksay
+      }
+      setAcademicState(EMPTY_ACADEMIC_STATE);
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+      clearAllNotifications();
+      setShowOnboardingWizard(false);
+      setProfile(null);
+      setBlocks([]);
+      setSessions([]);
+      setCoachLogs([]);
+      setApiConnections([]);
+      setDemoRawApiKey(null);
+      setLinkedStudents([]);
+      setTeacherStats(null);
+      setGuideMessages([]);
+      setPendingFocusApprovals([]);
+      setFocusRooms([]);
+      setClassGroups([]);
+      setAuthMode('unauthenticated');
+      setStatusNotice(
+        authMode === 'supabase'
+          ? 'Hesabın ve ilişkili tüm verilerin kalıcı olarak silindi.'
+          : 'Demo oturumu ve yerel verilerin tamamen temizlendi.'
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Hesap ve veriler silinirken hata oluştu.'
+      );
+    } finally {
+      setIsBusy(false);
+    }
+  }, [authFetch, authMode, clearAllNotifications, setErrorMessage, setStatusNotice]);
 
   const analysis: WeeklyAnalysis = useMemo(
     () => analyzeLast7Days(blocks, sessions),
@@ -1941,6 +2163,304 @@ export function useTimeCoach() {
     [authFetch, authMode]
   );
 
+  const controlRoomTimer = useCallback(
+    async (
+      odaId: number,
+      action: 'start' | 'pause' | 'reset' | 'switch_phase',
+      focusMinutes = 50,
+      breakMinutes = 10
+    ) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/rooms/${odaId}/timer`, {
+          method: 'POST',
+          body: JSON.stringify({ action, focusMinutes, breakMinutes }),
+        });
+        if (res.timer) {
+          setFocusRooms((prev) =>
+            prev.map((r) => (r.odaId === odaId ? { ...r, timer: res.timer } : r))
+          );
+        }
+        return;
+      }
+
+      const nowMs = Date.now();
+      setFocusRooms((prev) =>
+        prev.map((r) => {
+          if (r.odaId !== odaId) return r;
+          const current = r.timer ?? buildDemoRoomTimer(odaId);
+          const safeFocus = Math.max(15, Math.min(90, Math.round(focusMinutes)));
+          const safeBreak = Math.max(5, Math.min(30, Math.round(breakMinutes)));
+          const approvedCount = r.members.filter((m) => m.onayDurumu === 'onaylandi').length;
+
+          let next: RoomTimerState = current;
+          if (action === 'start') {
+            const rem =
+              current.status === 'paused'
+                ? Math.max(1, current.remainingSecondsOnPause)
+                : (current.phase === 'odak' ? safeFocus : safeBreak) * 60;
+            next = {
+              odaId,
+              status: 'running',
+              phase: current.phase,
+              focusMinutes: safeFocus,
+              breakMinutes: safeBreak,
+              remainingSecondsOnPause: rem,
+              phaseEndsAt: new Date(nowMs + rem * 1000).toISOString(),
+              startedByName: profile?.adSoyad ?? 'Öğrenci',
+              activeParticipantCount: Math.max(1, approvedCount),
+              updatedAt: new Date(nowMs).toISOString(),
+            };
+          } else if (action === 'pause') {
+            const rem =
+              current.status === 'running' && current.phaseEndsAt
+                ? Math.max(0, Math.ceil((new Date(current.phaseEndsAt).getTime() - nowMs) / 1000))
+                : current.remainingSecondsOnPause;
+            next = {
+              ...current,
+              status: 'paused',
+              focusMinutes: safeFocus,
+              breakMinutes: safeBreak,
+              remainingSecondsOnPause: rem,
+              phaseEndsAt: null,
+              activeParticipantCount: Math.max(1, approvedCount),
+              updatedAt: new Date(nowMs).toISOString(),
+            };
+          } else if (action === 'switch_phase') {
+            const nextPhase = current.phase === 'odak' ? 'mola' : 'odak';
+            const rem = (nextPhase === 'odak' ? safeFocus : safeBreak) * 60;
+            next = {
+              odaId,
+              status: 'idle',
+              phase: nextPhase,
+              focusMinutes: safeFocus,
+              breakMinutes: safeBreak,
+              remainingSecondsOnPause: rem,
+              phaseEndsAt: null,
+              startedByName: profile?.adSoyad ?? 'Öğrenci',
+              activeParticipantCount: Math.max(1, approvedCount),
+              updatedAt: new Date(nowMs).toISOString(),
+            };
+          } else {
+            const rem = (current.phase === 'odak' ? safeFocus : safeBreak) * 60;
+            next = {
+              odaId,
+              status: 'idle',
+              phase: current.phase,
+              focusMinutes: safeFocus,
+              breakMinutes: safeBreak,
+              remainingSecondsOnPause: rem,
+              phaseEndsAt: null,
+              startedByName: profile?.adSoyad ?? 'Öğrenci',
+              activeParticipantCount: Math.max(1, approvedCount),
+              updatedAt: new Date(nowMs).toISOString(),
+            };
+          }
+          return { ...r, timer: next };
+        })
+      );
+    },
+    [authFetch, authMode, profile?.adSoyad, setErrorMessage]
+  );
+
+  const createClassAnnouncement = useCallback(
+    async (params: {
+      grupId: number;
+      baslik: string;
+      icerik: string;
+      oncelik: 'normal' | 'sinav_hatirlatma';
+    }) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/groups/${params.grupId}/announcements`, {
+          method: 'POST',
+          body: JSON.stringify(params),
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice('Sınıf duyurusu sabitlendi.');
+        return;
+      }
+      setClassGroups((prev) =>
+        prev.map((g) =>
+          g.grupId === params.grupId
+            ? {
+                ...g,
+                announcements: [
+                  {
+                    duyuruId: Date.now(),
+                    grupId: params.grupId,
+                    yazarAdSoyad: profile?.adSoyad ?? 'Öğretmen',
+                    baslik: params.baslik.trim(),
+                    icerik: params.icerik.trim(),
+                    oncelik: params.oncelik,
+                    pinned: true,
+                    createdAt: new Date().toISOString(),
+                  },
+                  ...(g.announcements ?? []),
+                ],
+              }
+            : g
+        )
+      );
+      setStatusNotice('Sınıf duyurusu sabitlendi.');
+    },
+    [authFetch, authMode, profile?.adSoyad, setErrorMessage, setStatusNotice]
+  );
+
+  const deleteClassAnnouncement = useCallback(
+    async (grupId: number, duyuruId: number) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/groups/${grupId}/announcements/${duyuruId}`, {
+          method: 'DELETE',
+        });
+        setClassGroups(res.groups ?? []);
+        return;
+      }
+      setClassGroups((prev) =>
+        prev.map((g) =>
+          g.grupId === grupId
+            ? {
+                ...g,
+                announcements: (g.announcements ?? []).filter((a) => a.duyuruId !== duyuruId),
+              }
+            : g
+        )
+      );
+    },
+    [authFetch, authMode, setErrorMessage]
+  );
+
+  // Akademik Araç Seti aksiyonları (Deneme Sınavları, Yanlış Kutusu, Müfredat, Sınav Takvimi)
+  const addTrialExam = useCallback(
+    (input: {
+      sinavAdi: string;
+      sinavTipi: TrialExamType;
+      tarih: string;
+      rows: Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>;
+    }) => {
+      const record = buildTrialExamRecord({
+        id: `exam-${Date.now()}`,
+        sinavAdi: input.sinavAdi,
+        sinavTipi: input.sinavTipi,
+        tarih: input.tarih,
+        rows: input.rows,
+      });
+      persistAcademicState((prev) => ({
+        ...prev,
+        trialExams: [...prev.trialExams, record],
+      }));
+      setStatusNotice(`${record.sinavAdi} kaydedildi (Toplam ${record.toplamNet} net).`);
+      return record;
+    },
+    [persistAcademicState, setStatusNotice]
+  );
+
+  const deleteTrialExam = useCallback(
+    (examId: string) => {
+      persistAcademicState((prev) => ({
+        ...prev,
+        trialExams: prev.trialExams.filter((e) => e.id !== examId),
+      }));
+    },
+    [persistAcademicState]
+  );
+
+  const addMistakeCard = useCallback(
+    (input: {
+      dersAdi: string;
+      konu: string;
+      hataNedeni: MistakeReason;
+      notMetni: string;
+      gorselUrl?: string | null;
+    }) => {
+      const card = createMistakeCard({
+        id: `mistake-${Date.now()}`,
+        ...input,
+      });
+      persistAcademicState((prev) => ({
+        ...prev,
+        mistakeCards: [card, ...prev.mistakeCards],
+      }));
+      setStatusNotice(
+        `Yanlış soru kaydedildi; ilk tekrar tarihi ${card.nextReviewDate} olarak ayarlandı.`
+      );
+      return card;
+    },
+    [persistAcademicState, setStatusNotice]
+  );
+
+  const advanceMistakeCard = useCallback(
+    (cardId: string) => {
+      persistAcademicState((prev) => ({
+        ...prev,
+        mistakeCards: prev.mistakeCards.map((c) =>
+          c.id === cardId ? advanceMistakeReviewStage(c) : c
+        ),
+      }));
+      setStatusNotice('Aralıklı tekrar adımı güncellendi.');
+    },
+    [persistAcademicState, setStatusNotice]
+  );
+
+  const deleteMistakeCard = useCallback(
+    (cardId: string) => {
+      persistAcademicState((prev) => ({
+        ...prev,
+        mistakeCards: prev.mistakeCards.filter((c) => c.id !== cardId),
+      }));
+    },
+    [persistAcademicState]
+  );
+
+  const scheduleMistakeReviewBlock = useCallback(
+    async (cardId: string) => {
+      const card = academicState.mistakeCards.find((c) => c.id === cardId);
+      if (!card) return;
+      const draft = buildSpacedReviewBlockDraft(card);
+      await addStudyBlock(draft);
+    },
+    [academicState.mistakeCards, addStudyBlock]
+  );
+
+  const updateCurriculumTopicStatus = useCallback(
+    (topicId: string, status: CurriculumTopicStatus) => {
+      persistAcademicState((prev) => ({
+        ...prev,
+        curriculumStatus: {
+          ...prev.curriculumStatus,
+          [topicId]: status,
+        },
+      }));
+    },
+    [persistAcademicState]
+  );
+
+  const addExamEvent = useCallback(
+    (input: Omit<ExamCalendarEvent, 'id'>) => {
+      const nextEv: ExamCalendarEvent = {
+        ...input,
+        id: `exam-ev-${Date.now()}`,
+      };
+      persistAcademicState((prev) => ({
+        ...prev,
+        examEvents: [...prev.examEvents, nextEv],
+      }));
+      setStatusNotice(`"${nextEv.baslik}" sınav takvimine eklendi.`);
+    },
+    [persistAcademicState, setStatusNotice]
+  );
+
+  const deleteExamEvent = useCallback(
+    (eventId: string) => {
+      persistAcademicState((prev) => ({
+        ...prev,
+        examEvents: prev.examEvents.filter((ev) => ev.id !== eventId),
+      }));
+    },
+    [persistAcademicState]
+  );
+
   const applyLiveCoachSync = useCallback(
     (payload: {
       profile?: UserProfile;
@@ -1979,14 +2499,16 @@ export function useTimeCoach() {
     presetMessages,
     focusRooms,
     classGroups,
+    academicState,
     showOnboardingWizard,
     setShowOnboardingWizard,
     analysis,
     isBusy,
     errorMessage,
     statusNotice,
-    clearNotice: () => setStatusNotice(null),
-    clearError: () => setErrorMessage(null),
+    clearNotice,
+    clearError,
+    clearAllNotifications,
     enterDemoMode,
     signInWithGoogle,
 
@@ -1995,6 +2517,8 @@ export function useTimeCoach() {
     sendPasswordReset,
     logout,
     resetDemoData,
+    exportMyData,
+    deleteMyAccount,
     saveProfileInfo,
     saveProfileAndGeneratePlan,
     updateFocusSound,
@@ -2024,11 +2548,23 @@ export function useTimeCoach() {
     moderateRoom,
     sendRoomMessage,
     reportRoomMember,
+    controlRoomTimer,
     createGroup,
     joinGroupByCode,
     createAssignment,
     submitAssignment,
     gradeSubmission,
+    createClassAnnouncement,
+    deleteClassAnnouncement,
+    addTrialExam,
+    deleteTrialExam,
+    addMistakeCard,
+    advanceMistakeCard,
+    deleteMistakeCard,
+    scheduleMistakeReviewBlock,
+    updateCurriculumTopicStatus,
+    addExamEvent,
+    deleteExamEvent,
     defaultAvailability: DEFAULT_AVAILABILITY,
   };
 }

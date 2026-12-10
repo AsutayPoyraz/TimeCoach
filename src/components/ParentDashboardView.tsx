@@ -2,13 +2,23 @@
 // Veli rolü ana ekranı: A3 Odak oturumu kapatma onay istekleri (canlı WebSocket),
 // 6 haneli davet koduyla öğrenci bağlama ve haftalık ilerleme özeti.
 
-import { useState, type FormEvent } from 'react';
-import { BellRing, Check, Link2, ShieldCheck, X } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { BellRing, Check, Download, Link2, Printer, ShieldCheck, X } from 'lucide-react';
 import type {
   FocusApprovalRequest,
   ParentStudentSummary,
   UserProfile,
 } from '../types/timecoach';
+import {
+  buildWeeklyProgressReportHtml,
+  toYmdLocal,
+} from '../utils/academicFeatures';
+import {
+  classifyParentBlockStatus,
+  summarizeParentBlocks,
+} from '../utils/metrics';
+import { formatTime24h } from '../utils/timeFormat';
+import { KvkkRightsPanel } from './KvkkRightsPanel';
 
 interface ParentDashboardViewProps {
   profile: UserProfile;
@@ -23,12 +33,15 @@ interface ParentDashboardViewProps {
     veliNotu?: string
   ) => Promise<void>;
   onResetDemo: () => void;
+  onExportData: () => Promise<void>;
+  onDeleteAccount: () => Promise<void>;
 }
 
 const TIME_FORMATTER = new Intl.DateTimeFormat('tr-TR', {
   weekday: 'short',
   hour: '2-digit',
   minute: '2-digit',
+  hour12: false,
 });
 
 export function ParentDashboardView({
@@ -40,6 +53,8 @@ export function ParentDashboardView({
   onRedeemCode,
   onResolveFocusApproval,
   onResetDemo,
+  onExportData,
+  onDeleteAccount,
 }: ParentDashboardViewProps) {
   const [code, setCode] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -67,7 +82,7 @@ export function ParentDashboardView({
     <div className="space-y-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+          <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-400">
             {profile.adSoyad} · Veli Hesabı {authMode === 'demo' ? '· Demo Modu' : ''}
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
@@ -130,10 +145,7 @@ export function ParentDashboardView({
                     )}
                   </div>
                   <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                    {new Date(req.createdAt).toLocaleTimeString('tr-TR', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                    {formatTime24h(req.createdAt)}
                   </span>
                 </div>
 
@@ -160,7 +172,7 @@ export function ParentDashboardView({
                           noteByRequestId[req.istekId]
                         )
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-600 min-h-[38px]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 min-h-[38px]"
                     >
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
                       Onayla ve Kaydet
@@ -216,7 +228,7 @@ export function ParentDashboardView({
             <button
               type="submit"
               disabled={isBusy}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-60 min-h-[40px]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[40px]"
             >
               <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
               Öğrenciyi Bağla
@@ -251,98 +263,159 @@ export function ParentDashboardView({
       ) : (
         <div className="space-y-6">
           {linkedStudents.map((student) => (
-            <section
-              key={student.baglantiId}
-              className="rounded-xl border border-slate-200 bg-white p-6 space-y-6 dark:border-[#1f2633] dark:bg-[#0d1017]"
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-100 pb-4 dark:border-[#1f2633]">
-                <div>
-                  <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                    {student.adSoyad}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    {student.sinifDuzeyi} · {student.hedefSinav} · Günlük Hedef: {student.gunlukHedefDk} dk
-                  </p>
-                </div>
-              </div>
-
-              {/* 4 sütunlu özet metrikleri */}
-              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 dark:border-[#1f2633] dark:bg-[#1f2633] sm:grid-cols-4">
-                <div className="bg-white p-4 dark:bg-[#11161f]">
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Tamamlanan</p>
-                  <p className="mt-1 font-mono-tabular text-2xl font-semibold text-emerald-700 dark:text-emerald-400">
-                    {student.tamamlananOturumSayisi}
-                  </p>
-                </div>
-                <div className="bg-white p-4 dark:bg-[#11161f]">
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Kaçırılan / Geciken</p>
-                  <p className="mt-1 font-mono-tabular text-2xl font-semibold text-amber-700 dark:text-amber-400">
-                    {student.kacirilanOturumSayisi}
-                  </p>
-                </div>
-                <div className="bg-white p-4 dark:bg-[#11161f]">
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Bekleyen Blok</p>
-                  <p className="mt-1 font-mono-tabular text-2xl font-semibold text-slate-900 dark:text-white">
-                    {student.bekleyenBlokSayisi}
-                  </p>
-                </div>
-                <div className="bg-white p-4 dark:bg-[#11161f]">
-                  <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Toplam Odak</p>
-                  <p className="mt-1 font-mono-tabular text-2xl font-semibold text-slate-900 dark:text-white">
-                    {student.toplamOdakDakika} dk
-                  </p>
-                </div>
-              </div>
-
-              {/* Haftalık blok özet listesi */}
-              <div>
-                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                  Haftalık Program Durumu
-                </h3>
-                {student.haftalikBloklar.length === 0 ? (
-                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                    Henüz haftalık çalışma bloğu planlanmamış.
-                  </p>
-                ) : (
-                  <div className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
-                    {student.haftalikBloklar.map((blk) => (
-                      <div
-                        key={blk.blockId}
-                        className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm dark:bg-[#07090d]"
-                      >
-                        <div>
-                          <span className="font-semibold text-slate-900 dark:text-white">{blk.dersAdi}</span>
-                          <span className="mx-2 text-slate-300 dark:text-slate-600" aria-hidden="true">
-                            ·
-                          </span>
-                          <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                            {TIME_FORMATTER.format(new Date(blk.baslangicZamani))} · {blk.sureDk} dk
-                          </span>
-                        </div>
-                        <span
-                          className={`text-xs font-medium ${
-                            blk.durum === 'tamamlandi'
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : blk.durum === 'atlandi'
-                              ? 'text-red-700 dark:text-red-400'
-                              : 'text-amber-700 dark:text-amber-400'
-                          }`}
-                        >
-                          {blk.durum === 'tamamlandi'
-                            ? 'Tamamlandı'
-                            : blk.durum === 'atlandi'
-                            ? 'Kaçırıldı'
-                            : 'Planlandı'}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
+            <ParentStudentCard key={student.baglantiId} student={student} />
           ))}
         </div>
       )}
+
+      <KvkkRightsPanel
+        profile={profile}
+        authMode={authMode}
+        isBusy={isBusy}
+        onExportData={onExportData}
+        onDeleteAccount={onDeleteAccount}
+      />
     </div>
+  );
+}
+
+function ParentStudentCard({ student }: { student: ParentStudentSummary }) {
+  const counts = useMemo(
+    () => summarizeParentBlocks({ blocks: student.haftalikBloklar }),
+    [student.haftalikBloklar]
+  );
+
+  const handleDownloadWeeklyReport = () => {
+    const html = buildWeeklyProgressReportHtml({
+      title: `${student.adSoyad} · Haftalık Çalışma Karnesi`,
+      subtitle: `${student.sinifDuzeyi} · ${student.hedefSinav} · Günlük Hedef: ${student.gunlukHedefDk} dk`,
+      studentSummary: student,
+    });
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `timecoach-veli-karne-${toYmdLocal(new Date())}.html`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-[#1f2633]">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+            {student.adSoyad}
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            {student.sinifDuzeyi} · {student.hedefSinav} · Günlük Hedef: {student.gunlukHedefDk} dk
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400 mr-1">
+            Toplam {counts.totalBlocks} blok
+          </span>
+          <button
+            type="button"
+            onClick={handleDownloadWeeklyReport}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            Haftalık Karne İndir
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-800 dark:hover:bg-sky-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+          >
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+            Yazdır
+          </button>
+        </div>
+      </div>
+
+      {/* 4 sütunlu özet metrikleri (tek doğruluk kaynağı: haftalikBloklar) */}
+      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 dark:border-[#1f2633] dark:bg-[#1f2633] md:grid-cols-4">
+        <div className="bg-white p-4 dark:bg-[#11161f]">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Tamamlanan</p>
+          <p className="mt-1 font-mono-tabular text-2xl font-semibold text-emerald-700 dark:text-emerald-400">
+            {counts.completed}
+          </p>
+        </div>
+        <div className="bg-white p-4 dark:bg-[#11161f]">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Kaçırılan / Geciken</p>
+          <p className="mt-1 font-mono-tabular text-2xl font-semibold text-amber-700 dark:text-amber-400">
+            {counts.missedOrDelayed}
+          </p>
+        </div>
+        <div className="bg-white p-4 dark:bg-[#11161f]">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Bekleyen Blok</p>
+          <p className="mt-1 font-mono-tabular text-2xl font-semibold text-slate-900 dark:text-white">
+            {counts.pending}
+          </p>
+        </div>
+        <div className="bg-white p-4 dark:bg-[#11161f]">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Toplam Odak</p>
+          <p className="mt-1 font-mono-tabular text-2xl font-semibold text-slate-900 dark:text-white">
+            {student.toplamOdakDakika} dk
+          </p>
+        </div>
+      </div>
+
+      {/* Haftalık blok özet listesi */}
+      <div>
+        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+          Haftalık Program Durumu ({student.haftalikBloklar.length} Blok)
+        </h3>
+        {student.haftalikBloklar.length === 0 ? (
+          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            Henüz haftalık çalışma bloğu planlanmamış.
+          </p>
+        ) : (
+          <div className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
+            {student.haftalikBloklar.map((blk) => {
+              const bucket = classifyParentBlockStatus(blk);
+              return (
+                <div
+                  key={blk.blockId}
+                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm dark:bg-[#07090d]"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-900 dark:text-white">{blk.dersAdi}</span>
+                    <span className="mx-2 text-slate-300 dark:text-slate-600" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                      {TIME_FORMATTER.format(new Date(blk.baslangicZamani))} · {blk.sureDk} dk
+                    </span>
+                  </div>
+                  <span
+                    className={`text-xs font-medium ${
+                      bucket === 'completed'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : bucket === 'missedOrDelayed'
+                        ? blk.durum === 'atlandi'
+                          ? 'text-red-700 dark:text-red-400'
+                          : 'text-amber-700 dark:text-amber-400'
+                        : 'text-sky-800 dark:text-sky-400'
+                    }`}
+                  >
+                    {bucket === 'completed'
+                      ? 'Tamamlandı'
+                      : bucket === 'missedOrDelayed'
+                      ? blk.durum === 'atlandi'
+                        ? 'Kaçırıldı'
+                        : 'Gecikti'
+                      : 'Planlandı'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

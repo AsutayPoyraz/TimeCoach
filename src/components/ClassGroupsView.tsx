@@ -3,8 +3,9 @@
 // öğrenci kodla katılıp metin/fotoğraf/PDF cevap yükler; öğretmen değerlendirip not ve geri bildirim verir.
 
 import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { BookCheck, Copy, FileUp, Plus, Send, Users } from 'lucide-react';
+import { BookCheck, Copy, FileUp, Megaphone, Plus, Send, Trash2, Users } from 'lucide-react';
 import type { ClassGroupSummary, UserRole } from '../types/timecoach';
+import { formatDateTime24h } from '../utils/timeFormat';
 
 interface ClassGroupsViewProps {
   role: UserRole;
@@ -30,6 +31,13 @@ interface ClassGroupsViewProps {
     notPuan: string,
     ogretmenGeriBildirimi: string
   ) => Promise<void>;
+  onCreateAnnouncement?: (params: {
+    grupId: number;
+    baslik: string;
+    icerik: string;
+    oncelik: 'normal' | 'sinav_hatirlatma';
+  }) => Promise<void>;
+  onDeleteAnnouncement?: (grupId: number, duyuruId: number) => Promise<void>;
 }
 
 export function ClassGroupsView({
@@ -40,6 +48,8 @@ export function ClassGroupsView({
   onCreateAssignment,
   onSubmitAssignment,
   onGradeSubmission,
+  onCreateAnnouncement,
+  onDeleteAnnouncement,
 }: ClassGroupsViewProps) {
   const [newGroupName, setNewGroupName] = useState('');
   const [joinCode, setJoinCode] = useState('');
@@ -51,6 +61,12 @@ export function ClassGroupsView({
   const [assignTitle, setAssignTitle] = useState('');
   const [assignDesc, setAssignDesc] = useState('');
   const [assignFile, setAssignFile] = useState<{ url: string; name: string } | null>(null);
+
+  // Öğretmen yeni sınıf duyurusu formu
+  const [annGroupId, setAnnGroupId] = useState<number>(groups[0]?.grupId ?? 0);
+  const [annTitle, setAnnTitle] = useState('');
+  const [annBody, setAnnBody] = useState('');
+  const [annPriority, setAnnPriority] = useState<'normal' | 'sinav_hatirlatma'>('normal');
 
   // Öğrenci cevap formu
   const [answerTextByOdev, setAnswerTextByOdev] = useState<Record<number, string>>({});
@@ -127,6 +143,26 @@ export function ClassGroupsView({
     setAssignFile(null);
   };
 
+  const handleCreateAnnouncement = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!onCreateAnnouncement) return;
+    setLocalError(null);
+    const targetGroupId = annGroupId || groups[0]?.grupId;
+    if (!targetGroupId || annTitle.trim().length < 2 || annBody.trim().length < 2) {
+      setLocalError('Duyuru başlığı, içeriği ve sınıf grubu seçimi zorunludur.');
+      return;
+    }
+    await onCreateAnnouncement({
+      grupId: targetGroupId,
+      baslik: annTitle.trim(),
+      icerik: annBody.trim(),
+      oncelik: annPriority,
+    });
+    setAnnTitle('');
+    setAnnBody('');
+    setAnnPriority('normal');
+  };
+
   return (
     <div className="space-y-6">
       {/* Üst aksiyon alanı: Öğretmen grup kurar / Öğrenci davet koduyla katılır */}
@@ -142,7 +178,7 @@ export function ClassGroupsView({
             <p className="text-xs text-slate-600 dark:text-slate-300">
               Oluşturduğun sınıf için otomatik davet kodu üretilir; öğrencilerin bu kodla gruba katılır.
             </p>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <label htmlFor="new-class-group" className="sr-only">
                 Sınıf grubu adı
               </label>
@@ -152,11 +188,11 @@ export function ClassGroupsView({
                 value={newGroupName}
                 onChange={(e) => setNewGroupName(e.target.value)}
                 placeholder="Örn: 12-B Sayısal Deneme Grubu"
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+                className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 shrink-0 min-h-[38px]"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 Grup Kur
@@ -171,7 +207,7 @@ export function ClassGroupsView({
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Gruba Test / Ödev Ata
             </h2>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
               <select
                 aria-label="Hedef sınıf grubu"
                 value={assignGroupId || groups[0]?.grupId || 0}
@@ -200,7 +236,7 @@ export function ClassGroupsView({
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500">
                 <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
                 {assignFile ? assignFile.name : 'PDF / Görsel Ekle'}
                 <input
@@ -213,13 +249,81 @@ export function ClassGroupsView({
               <button
                 type="submit"
                 disabled={groups.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 active:bg-slate-950 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[38px]"
               >
                 <BookCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 Ödevi Yayınla
               </button>
             </div>
           </form>
+
+          {onCreateAnnouncement && (
+            <form
+              onSubmit={handleCreateAnnouncement}
+              className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017] lg:col-span-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-900 dark:text-white">
+                  <Megaphone className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                  Sınıf Duyurusu &amp; Sınav Hatırlatması Yayınla
+                </h2>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Sınıfa kayıtlı tüm öğrencilerin ekranında sabit banner olarak görünür
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <select
+                  aria-label="Duyuru gönderilecek sınıf grubu"
+                  value={annGroupId || groups[0]?.grupId || 0}
+                  onChange={(e) => setAnnGroupId(Number(e.target.value))}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                >
+                  {groups.map((g) => (
+                    <option key={g.grupId} value={g.grupId}>
+                      {g.grupAdi}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Duyuru önceliği"
+                  value={annPriority}
+                  onChange={(e) =>
+                    setAnnPriority(
+                      e.target.value === 'sinav_hatirlatma' ? 'sinav_hatirlatma' : 'normal'
+                    )
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                >
+                  <option value="normal">Normal Duyuru</option>
+                  <option value="sinav_hatirlatma">Sınav / Deneme Hatırlatması</option>
+                </select>
+                <input
+                  type="text"
+                  value={annTitle}
+                  onChange={(e) => setAnnTitle(e.target.value)}
+                  placeholder="Duyuru başlığı (ör. Cuma TYT Denemesi)"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500"
+                />
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={annBody}
+                  onChange={(e) => setAnnBody(e.target.value)}
+                  placeholder="Öğrencilere iletilecek açıklama veya hazırlık notu..."
+                  className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500"
+                />
+                <button
+                  type="submit"
+                  disabled={groups.length === 0}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[38px] shrink-0"
+                >
+                  <Megaphone className="h-3.5 w-3.5" aria-hidden="true" />
+                  Duyuru Yayınla
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       ) : (
         <form
@@ -232,7 +336,7 @@ export function ClassGroupsView({
           <p className="text-xs text-slate-600 dark:text-slate-300">
             Öğretmeninin paylaştığı sınıf kodunu girerek ödevleri görebilir, çözümünü gönderebilir ve geri bildirimini takip edebilirsin.
           </p>
-          <div className="flex max-w-md gap-2">
+          <div className="flex flex-col sm:flex-row max-w-md gap-2">
             <label htmlFor="join-class-code" className="sr-only">
               Sınıf davet kodu
             </label>
@@ -242,11 +346,11 @@ export function ClassGroupsView({
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
               placeholder="Örn: SNF-DEMO11"
-              className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs uppercase text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+              className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs uppercase text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 shrink-0 min-h-[38px]"
             >
               <Users className="h-3.5 w-3.5" aria-hidden="true" />
               Sınıfa Katıl
@@ -302,6 +406,56 @@ export function ClassGroupsView({
                 </button>
               </div>
 
+              {/* Sabit Sınıf Duyuruları */}
+              {(grp.announcements?.length ?? 0) > 0 && (
+                <div className="space-y-2" aria-label="Sınıf duyuruları">
+                  {grp.announcements?.map((ann) => {
+                    const isExam = ann.oncelik === 'sinav_hatirlatma';
+                    return (
+                      <div
+                        key={ann.duyuruId}
+                        className={`flex flex-wrap items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+                          isExam
+                            ? 'border-amber-300 bg-amber-50/80 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-100'
+                            : 'border-sky-200 bg-sky-50/70 text-sky-950 dark:border-sky-500/35 dark:bg-[#102538] dark:text-sky-100'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                                isExam
+                                  ? 'bg-amber-800 text-white'
+                                  : 'bg-sky-800 text-white'
+                              }`}
+                            >
+                              <Megaphone className="h-3 w-3" aria-hidden="true" />
+                              {isExam ? 'Sınav Hatırlatması' : 'Sınıf Duyurusu'}
+                            </span>
+                            <strong className="text-xs font-semibold">{ann.baslik}</strong>
+                          </div>
+                          <p className="leading-relaxed">{ann.icerik}</p>
+                          <p className="font-mono-tabular text-[11px] opacity-80">
+                            {ann.yazarAdSoyad} · {formatDateTime24h(ann.createdAt)}
+                          </p>
+                        </div>
+                        {role === 'ogretmen' && onDeleteAnnouncement && (
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteAnnouncement(grp.grupId, ann.duyuruId)}
+                            aria-label={`${ann.baslik} duyurusunu sil`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-200"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            Sil
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {grp.assignments.length === 0 ? (
                 <p className="text-xs text-slate-500 dark:text-slate-400">Bu gruba henüz ödev/test atanmadı.</p>
               ) : (
@@ -321,7 +475,7 @@ export function ClassGroupsView({
                             <a
                               href={odev.dosyaUrl}
                               download={odev.dosyaAdi || 'odev-ek'}
-                              className="mt-1.5 inline-block text-xs font-semibold text-sky-700 hover:underline dark:text-sky-400"
+                              className="mt-1.5 inline-block text-xs font-semibold text-sky-800 hover:underline dark:text-sky-300"
                             >
                               Ek Dosyayı İndir ({odev.dosyaAdi || 'Dosya'})
                             </a>
@@ -400,7 +554,7 @@ export function ClassGroupsView({
                                       cevapDosyaAdi: file?.name ?? null,
                                     });
                                   }}
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2"
                                 >
                                   <Send className="h-3.5 w-3.5" aria-hidden="true" />
                                   Yanıtı Gönder
@@ -443,13 +597,13 @@ export function ClassGroupsView({
                                     <a
                                       href={sub.cevapDosyaUrl}
                                       download={sub.cevapDosyaAdi || 'ogrenci-yaniti'}
-                                      className="inline-block font-semibold text-sky-700 hover:underline dark:text-sky-400"
+                                      className="inline-block font-semibold text-sky-800 hover:underline dark:text-sky-300"
                                     >
                                       Öğrenci Ekini İndir ({sub.cevapDosyaAdi || 'Dosya'})
                                     </a>
                                   )}
 
-                                  <div className="flex flex-wrap gap-2 pt-1">
+                                  <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 pt-1">
                                     <input
                                       type="text"
                                       value={gradeByCevap[sub.cevapId] ?? sub.notPuan ?? ''}
@@ -460,7 +614,7 @@ export function ClassGroupsView({
                                         }))
                                       }
                                       placeholder="Puan (ör. 90/100)"
-                                      className="w-28 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+                                      className="w-full sm:w-28 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
                                     />
                                     <input
                                       type="text"
@@ -489,7 +643,7 @@ export function ClassGroupsView({
                                             'Ellerine sağlık, güzel ilerleme.'
                                         )
                                       }
-                                      className="rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-600 dark:hover:bg-sky-500"
+                                      className="rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400"
                                     >
                                       Kaydet
                                     </button>

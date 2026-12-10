@@ -110,3 +110,16 @@ export function emitToUsers(userIds: number[], event: { type: string; payload?: 
     }
   }
 }
+
+export function disconnectUserSockets(userId: number) {
+  const sockets = userSockets.get(userId);
+  if (!sockets) return;
+  for (const sock of sockets) {
+    try {
+      sock.close(1000, 'Account deleted');
+    } catch {
+      sock.terminate();
+    }
+  }
+  userSockets.delete(userId);
+}

@@ -72,7 +72,7 @@ export async function generateManagedTrialText(params: {
 
   const { result } = await executeWithRetry(async () => {
     try {
-      const targetModel = params.model || 'gemini-4-hydrogen';
+      const targetModel = params.model || 'gemini-2.5-flash';
       const response = await ai.models.generateContent({
         model: targetModel,
         contents: params.userPrompt,
