@@ -71,7 +71,7 @@ export function createDemoState(
     oturumSuresiDk: 50,
     molaSuresiDk: 10,
     odakSesiTercihi: 'yagmur',
-    abonelikTipi: 'ucretsiz',
+    abonelikTipi: 'standart',
     haftalikMusaitlik: DEFAULT_AVAILABILITY,
   };
 

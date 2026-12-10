@@ -424,6 +424,43 @@ export function useGeminiLiveCoach({
     ]
   );
 
+  const recordExternalTranscriptExchange = useCallback(
+    (userText: string, assistantText: string, toolSummary?: string) => {
+      setLiveError(null);
+      const cleanUser = userText.trim();
+      const cleanAssistant = assistantText.trim();
+      setTranscripts((prev) => {
+        const next = [...prev];
+        if (cleanUser) {
+          next.push({
+            id: `${Date.now()}-u-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'user',
+            text: cleanUser,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        if (toolSummary && toolSummary.trim()) {
+          next.push({
+            id: `${Date.now()}-t-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'tool',
+            text: toolSummary.trim(),
+            timestamp: new Date().toISOString(),
+          });
+        }
+        if (cleanAssistant) {
+          next.push({
+            id: `${Date.now()}-a-${Math.random().toString(36).slice(2, 6)}`,
+            role: 'assistant',
+            text: cleanAssistant,
+            timestamp: new Date().toISOString(),
+          });
+        }
+        return next.slice(-40);
+      });
+    },
+    []
+  );
+
   const sendLiveTextPrompt = useCallback(
     (text: string) => {
       const clean = text.trim();
@@ -431,11 +468,9 @@ export function useGeminiLiveCoach({
       if (wsRef.current?.readyState === WebSocket.OPEN && stateRef.current !== 'idle') {
         appendTranscript('user', clean);
         wsRef.current.send(JSON.stringify({ type: 'text', text: clean }));
-      } else {
-        void startLiveSession(voiceName, clean);
       }
     },
-    [appendTranscript, startLiveSession, voiceName]
+    [appendTranscript]
   );
 
   const toggleMute = useCallback(() => {
@@ -479,5 +514,6 @@ export function useGeminiLiveCoach({
     startLiveSession,
     stopLiveSession: cleanupAudioAndSocket,
     sendLiveTextPrompt,
+    recordExternalTranscriptExchange,
   };
 }

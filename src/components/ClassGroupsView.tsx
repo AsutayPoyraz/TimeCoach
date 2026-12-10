@@ -2,8 +2,8 @@
 // D4: Sınıf / Dershane Grupları — Öğretmen grup kurar ve ödev/test atar;
 // öğrenci kodla katılıp metin/fotoğraf/PDF cevap yükler; öğretmen değerlendirip not ve geri bildirim verir.
 
-import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { BookCheck, Copy, FileUp, Megaphone, Plus, Send, Trash2, Users } from 'lucide-react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { BookCheck, Copy, FileUp, Loader2, Megaphone, Plus, Send, Trash2, Users } from 'lucide-react';
 import type { ClassGroupSummary, UserRole } from '../types/timecoach';
 import { formatDateTime24h } from '../utils/timeFormat';
 
@@ -78,6 +78,23 @@ export function ClassGroupsView({
   const [gradeByCevap, setGradeByCevap] = useState<Record<number, string>>({});
   const [feedbackByCevap, setFeedbackByCevap] = useState<Record<number, string>>({});
 
+  // Eşzamanlı gönderim kilitleri
+  const [isCreatingGroup, setIsCreatingGroup] = useState(false);
+  const [isJoiningGroup, setIsJoiningGroup] = useState(false);
+  const [isCreatingAssign, setIsCreatingAssign] = useState(false);
+  const [isCreatingAnn, setIsCreatingAnn] = useState(false);
+  const [submittingOdevId, setSubmittingOdevId] = useState<number | null>(null);
+  const [gradingCevapId, setGradingCevapId] = useState<number | null>(null);
+  const [deletingAnnId, setDeletingAnnId] = useState<number | null>(null);
+
+  const createGroupLockRef = useRef(false);
+  const joinGroupLockRef = useRef(false);
+  const assignLockRef = useRef(false);
+  const annLockRef = useRef(false);
+  const submitOdevLockRef = useRef(false);
+  const gradeLockRef = useRef(false);
+  const deleteAnnLockRef = useRef(false);
+
   const readSafeAttachment = (
     e: ChangeEvent<HTMLInputElement>,
     onLoaded: (file: { url: string; name: string }) => void
@@ -99,68 +116,172 @@ export function ClassGroupsView({
 
   const handleCreateGroup = async (e: FormEvent) => {
     e.preventDefault();
+    if (createGroupLockRef.current) return;
     setLocalError(null);
     if (newGroupName.trim().length < 2) {
       setLocalError('Sınıf grubu adı en az 2 karakter olmalıdır.');
       return;
     }
-    await onCreateGroup(newGroupName.trim());
-    setNewGroupName('');
+    createGroupLockRef.current = true;
+    setIsCreatingGroup(true);
+    try {
+      await onCreateGroup(newGroupName.trim());
+      setNewGroupName('');
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Sınıf grubu oluşturulamadı.');
+    } finally {
+      createGroupLockRef.current = false;
+      setIsCreatingGroup(false);
+    }
   };
 
   const handleJoinGroup = async (e: FormEvent) => {
     e.preventDefault();
+    if (joinGroupLockRef.current) return;
     setLocalError(null);
     if (!joinCode.trim()) {
       setLocalError('Lütfen öğretmeninden aldığın sınıf davet kodunu gir.');
       return;
     }
+    joinGroupLockRef.current = true;
+    setIsJoiningGroup(true);
     try {
       await onJoinGroup(joinCode.trim());
       setJoinCode('');
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Sınıfa katılınamadı.');
+    } finally {
+      joinGroupLockRef.current = false;
+      setIsJoiningGroup(false);
     }
   };
 
   const handleCreateAssignment = async (e: FormEvent) => {
     e.preventDefault();
+    if (assignLockRef.current) return;
     setLocalError(null);
     const targetGroupId = assignGroupId || groups[0]?.grupId;
     if (!targetGroupId || !assignTitle.trim()) {
       setLocalError('Ödev başlığı ve hedef sınıf grubu seçimi zorunludur.');
       return;
     }
-    await onCreateAssignment({
-      grupId: targetGroupId,
-      baslik: assignTitle.trim(),
-      aciklama: assignDesc.trim() || undefined,
-      dosyaUrl: assignFile?.url ?? null,
-      dosyaAdi: assignFile?.name ?? null,
-    });
-    setAssignTitle('');
-    setAssignDesc('');
-    setAssignFile(null);
+    assignLockRef.current = true;
+    setIsCreatingAssign(true);
+    try {
+      await onCreateAssignment({
+        grupId: targetGroupId,
+        baslik: assignTitle.trim(),
+        aciklama: assignDesc.trim() || undefined,
+        dosyaUrl: assignFile?.url ?? null,
+        dosyaAdi: assignFile?.name ?? null,
+      });
+      setAssignTitle('');
+      setAssignDesc('');
+      setAssignFile(null);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Ödev atanamadı.');
+    } finally {
+      assignLockRef.current = false;
+      setIsCreatingAssign(false);
+    }
   };
 
   const handleCreateAnnouncement = async (e: FormEvent) => {
     e.preventDefault();
-    if (!onCreateAnnouncement) return;
+    if (!onCreateAnnouncement || annLockRef.current) return;
     setLocalError(null);
     const targetGroupId = annGroupId || groups[0]?.grupId;
     if (!targetGroupId || annTitle.trim().length < 2 || annBody.trim().length < 2) {
       setLocalError('Duyuru başlığı, içeriği ve sınıf grubu seçimi zorunludur.');
       return;
     }
-    await onCreateAnnouncement({
-      grupId: targetGroupId,
-      baslik: annTitle.trim(),
-      icerik: annBody.trim(),
-      oncelik: annPriority,
-    });
-    setAnnTitle('');
-    setAnnBody('');
-    setAnnPriority('normal');
+    annLockRef.current = true;
+    setIsCreatingAnn(true);
+    try {
+      await onCreateAnnouncement({
+        grupId: targetGroupId,
+        baslik: annTitle.trim(),
+        icerik: annBody.trim(),
+        oncelik: annPriority,
+      });
+      setAnnTitle('');
+      setAnnBody('');
+      setAnnPriority('normal');
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Duyuru yayınlanamadı.');
+    } finally {
+      annLockRef.current = false;
+      setIsCreatingAnn(false);
+    }
+  };
+
+  const handleStudentSubmitAssignment = async (odevId: number) => {
+    if (submitOdevLockRef.current) return;
+    setLocalError(null);
+    const txt = answerTextByOdev[odevId] ?? '';
+    const file = answerFileByOdev[odevId];
+    if (!txt.trim() && !file) {
+      setLocalError('Lütfen çözüm metni yaz veya fotoğraf/PDF yükle.');
+      return;
+    }
+    submitOdevLockRef.current = true;
+    setSubmittingOdevId(odevId);
+    try {
+      await onSubmitAssignment({
+        odevId,
+        cevapMetni: txt.trim(),
+        cevapDosyaUrl: file?.url ?? null,
+        cevapDosyaAdi: file?.name ?? null,
+      });
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Ödev yanıtı gönderilemedi.');
+    } finally {
+      submitOdevLockRef.current = false;
+      setSubmittingOdevId(null);
+    }
+  };
+
+  const handleTeacherGrade = async (
+    cevapId: number,
+    fallbackGrade: string | null | undefined,
+    fallbackFeedback: string | null | undefined
+  ) => {
+    if (gradeLockRef.current) return;
+    setLocalError(null);
+    const gradeVal = (gradeByCevap[cevapId] ?? fallbackGrade ?? '100').trim();
+    if (!gradeVal) {
+      setLocalError('Lütfen geçerli bir puan veya değerlendirme notu gir.');
+      return;
+    }
+    gradeLockRef.current = true;
+    setGradingCevapId(cevapId);
+    try {
+      await onGradeSubmission(
+        cevapId,
+        gradeVal,
+        (feedbackByCevap[cevapId] ?? fallbackFeedback ?? 'Ellerine sağlık, güzel ilerleme.').trim()
+      );
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Puanlama kaydedilemedi.');
+    } finally {
+      gradeLockRef.current = false;
+      setGradingCevapId(null);
+    }
+  };
+
+  const handleDeleteAnnouncement = async (grupId: number, duyuruId: number) => {
+    if (!onDeleteAnnouncement || deleteAnnLockRef.current) return;
+    deleteAnnLockRef.current = true;
+    setDeletingAnnId(duyuruId);
+    setLocalError(null);
+    try {
+      await onDeleteAnnouncement(grupId, duyuruId);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Duyuru silinemedi.');
+    } finally {
+      deleteAnnLockRef.current = false;
+      setDeletingAnnId(null);
+    }
   };
 
   return (
@@ -170,6 +291,7 @@ export function ClassGroupsView({
         <div className="grid gap-4 lg:grid-cols-2">
           <form
             onSubmit={handleCreateGroup}
+            noValidate
             className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
           >
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -186,22 +308,31 @@ export function ClassGroupsView({
                 id="new-class-group"
                 type="text"
                 value={newGroupName}
-                onChange={(e) => setNewGroupName(e.target.value)}
+                onChange={(e) => {
+                  setNewGroupName(e.target.value);
+                  if (localError) setLocalError(null);
+                }}
                 placeholder="Örn: 12-B Sayısal Deneme Grubu"
-                className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+                className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
               />
               <button
                 type="submit"
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 shrink-0 min-h-[38px]"
+                disabled={isCreatingGroup}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
               >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                Grup Kur
+                {isCreatingGroup ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {isCreatingGroup ? 'Kuruluyor...' : 'Grup Kur'}
               </button>
             </div>
           </form>
 
           <form
             onSubmit={handleCreateAssignment}
+            noValidate
             className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
           >
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -212,7 +343,7 @@ export function ClassGroupsView({
                 aria-label="Hedef sınıf grubu"
                 value={assignGroupId || groups[0]?.grupId || 0}
                 onChange={(e) => setAssignGroupId(Number(e.target.value))}
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500 min-h-[40px]"
               >
                 {groups.map((g) => (
                   <option key={g.grupId} value={g.grupId}>
@@ -223,9 +354,12 @@ export function ClassGroupsView({
               <input
                 type="text"
                 value={assignTitle}
-                onChange={(e) => setAssignTitle(e.target.value)}
+                onChange={(e) => {
+                  setAssignTitle(e.target.value);
+                  if (localError) setLocalError(null);
+                }}
                 placeholder="Ödev veya test başlığı"
-                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
               />
             </div>
             <input
@@ -233,10 +367,10 @@ export function ClassGroupsView({
               value={assignDesc}
               onChange={(e) => setAssignDesc(e.target.value)}
               placeholder="Açıklama (isteğe bağlı, ör. ilk 20 soruyu çözüp fotoğraf yükleyin)"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 min-h-[40px]">
                 <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
                 {assignFile ? assignFile.name : 'PDF / Görsel Ekle'}
                 <input
@@ -248,11 +382,15 @@ export function ClassGroupsView({
               </label>
               <button
                 type="submit"
-                disabled={groups.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 active:bg-slate-950 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[38px]"
+                disabled={isCreatingAssign || groups.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 active:bg-slate-950 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px]"
               >
-                <BookCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                Ödevi Yayınla
+                {isCreatingAssign ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <BookCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {isCreatingAssign ? 'Yayınlanıyor...' : 'Ödevi Yayınla'}
               </button>
             </div>
           </form>
@@ -260,6 +398,7 @@ export function ClassGroupsView({
           {onCreateAnnouncement && (
             <form
               onSubmit={handleCreateAnnouncement}
+              noValidate
               className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017] lg:col-span-2"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -276,7 +415,7 @@ export function ClassGroupsView({
                   aria-label="Duyuru gönderilecek sınıf grubu"
                   value={annGroupId || groups[0]?.grupId || 0}
                   onChange={(e) => setAnnGroupId(Number(e.target.value))}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
                 >
                   {groups.map((g) => (
                     <option key={g.grupId} value={g.grupId}>
@@ -292,7 +431,7 @@ export function ClassGroupsView({
                       e.target.value === 'sinav_hatirlatma' ? 'sinav_hatirlatma' : 'normal'
                     )
                   }
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
                 >
                   <option value="normal">Normal Duyuru</option>
                   <option value="sinav_hatirlatma">Sınav / Deneme Hatırlatması</option>
@@ -300,26 +439,36 @@ export function ClassGroupsView({
                 <input
                   type="text"
                   value={annTitle}
-                  onChange={(e) => setAnnTitle(e.target.value)}
+                  onChange={(e) => {
+                    setAnnTitle(e.target.value);
+                    if (localError) setLocalError(null);
+                  }}
                   placeholder="Duyuru başlığı (ör. Cuma TYT Denemesi)"
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500"
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 min-h-[40px]"
                 />
               </div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
                   value={annBody}
-                  onChange={(e) => setAnnBody(e.target.value)}
+                  onChange={(e) => {
+                    setAnnBody(e.target.value);
+                    if (localError) setLocalError(null);
+                  }}
                   placeholder="Öğrencilere iletilecek açıklama veya hazırlık notu..."
-                  className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500"
+                  className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 min-h-[40px]"
                 />
                 <button
                   type="submit"
-                  disabled={groups.length === 0}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[38px] shrink-0"
+                  disabled={isCreatingAnn || groups.length === 0}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px] shrink-0"
                 >
-                  <Megaphone className="h-3.5 w-3.5" aria-hidden="true" />
-                  Duyuru Yayınla
+                  {isCreatingAnn ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Megaphone className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {isCreatingAnn ? 'Yayınlanıyor...' : 'Duyuru Yayınla'}
                 </button>
               </div>
             </form>
@@ -328,6 +477,7 @@ export function ClassGroupsView({
       ) : (
         <form
           onSubmit={handleJoinGroup}
+          noValidate
           className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
         >
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -344,16 +494,24 @@ export function ClassGroupsView({
               id="join-class-code"
               type="text"
               value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+              onChange={(e) => {
+                setJoinCode(e.target.value.toUpperCase());
+                if (localError) setLocalError(null);
+              }}
               placeholder="Örn: SNF-DEMO11"
-              className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs uppercase text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+              className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs uppercase text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
             />
             <button
               type="submit"
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 shrink-0 min-h-[38px]"
+              disabled={isJoiningGroup}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
             >
-              <Users className="h-3.5 w-3.5" aria-hidden="true" />
-              Sınıfa Katıl
+              {isJoiningGroup ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {isJoiningGroup ? 'Katılınıyor...' : 'Sınıfa Katıl'}
             </button>
           </div>
         </form>
@@ -399,7 +557,7 @@ export function ClassGroupsView({
                     setCopiedCode(grp.davetKodu);
                     window.setTimeout(() => setCopiedCode(null), 1800);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 min-h-[40px]"
                 >
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                   {copiedCode === grp.davetKodu ? 'Kopyalandı' : 'Kodu Kopyala'}
@@ -442,11 +600,16 @@ export function ClassGroupsView({
                         {role === 'ogretmen' && onDeleteAnnouncement && (
                           <button
                             type="button"
-                            onClick={() => void onDeleteAnnouncement(grp.grupId, ann.duyuruId)}
+                            disabled={deletingAnnId === ann.duyuruId}
+                            onClick={() => void handleDeleteAnnouncement(grp.grupId, ann.duyuruId)}
                             aria-label={`${ann.baslik} duyurusunu sil`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-200"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-200 disabled:opacity-60 min-h-[40px]"
                           >
-                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            {deletingAnnId === ann.duyuruId ? (
+                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            )}
                             Sil
                           </button>
                         )}
@@ -514,17 +677,18 @@ export function ClassGroupsView({
                               <input
                                 type="text"
                                 value={answerTextByOdev[odev.odevId] ?? ''}
-                                onChange={(e) =>
+                                onChange={(e) => {
                                   setAnswerTextByOdev((prev) => ({
                                     ...prev,
                                     [odev.odevId]: e.target.value,
-                                  }))
-                                }
+                                  }));
+                                  if (localError) setLocalError(null);
+                                }}
                                 placeholder="Çözüm özetini veya notunu yaz..."
-                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
                               />
                               <div className="flex flex-wrap items-center justify-between gap-2">
-                                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600">
+                                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 min-h-[40px]">
                                   <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
                                   {answerFileByOdev[odev.odevId]?.name || 'Fotoğraf / PDF Yükle'}
                                   <input
@@ -543,21 +707,16 @@ export function ClassGroupsView({
                                 </label>
                                 <button
                                   type="button"
-                                  onClick={async () => {
-                                    const txt = answerTextByOdev[odev.odevId] ?? '';
-                                    const file = answerFileByOdev[odev.odevId];
-                                    if (!txt.trim() && !file) return;
-                                    await onSubmitAssignment({
-                                      odevId: odev.odevId,
-                                      cevapMetni: txt.trim(),
-                                      cevapDosyaUrl: file?.url ?? null,
-                                      cevapDosyaAdi: file?.name ?? null,
-                                    });
-                                  }}
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2"
+                                  disabled={submittingOdevId === odev.odevId}
+                                  onClick={() => void handleStudentSubmitAssignment(odev.odevId)}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[40px]"
                                 >
-                                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                                  Yanıtı Gönder
+                                  {submittingOdevId === odev.odevId ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                                  )}
+                                  {submittingOdevId === odev.odevId ? 'Gönderiliyor...' : 'Yanıtı Gönder'}
                                 </button>
                               </div>
                             </div>
@@ -607,14 +766,15 @@ export function ClassGroupsView({
                                     <input
                                       type="text"
                                       value={gradeByCevap[sub.cevapId] ?? sub.notPuan ?? ''}
-                                      onChange={(e) =>
+                                      onChange={(e) => {
                                         setGradeByCevap((prev) => ({
                                           ...prev,
                                           [sub.cevapId]: e.target.value,
-                                        }))
-                                      }
+                                        }));
+                                        if (localError) setLocalError(null);
+                                      }}
                                       placeholder="Puan (ör. 90/100)"
-                                      className="w-full sm:w-28 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+                                      className="w-full sm:w-28 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
                                     />
                                     <input
                                       type="text"
@@ -630,22 +790,24 @@ export function ClassGroupsView({
                                         }))
                                       }
                                       placeholder="Geri bildirim notu..."
-                                      className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+                                      className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
                                     />
                                     <button
                                       type="button"
+                                      disabled={gradingCevapId === sub.cevapId}
                                       onClick={() =>
-                                        onGradeSubmission(
+                                        void handleTeacherGrade(
                                           sub.cevapId,
-                                          gradeByCevap[sub.cevapId] ?? sub.notPuan ?? '100',
-                                          feedbackByCevap[sub.cevapId] ??
-                                            sub.ogretmenGeriBildirimi ??
-                                            'Ellerine sağlık, güzel ilerleme.'
+                                          sub.notPuan,
+                                          sub.ogretmenGeriBildirimi
                                         )
                                       }
-                                      className="rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400"
+                                      className="inline-flex items-center justify-center gap-1.5 rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400 disabled:opacity-60 min-h-[40px]"
                                     >
-                                      Kaydet
+                                      {gradingCevapId === sub.cevapId && (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                      )}
+                                      {gradingCevapId === sub.cevapId ? 'Kaydediliyor...' : 'Kaydet'}
                                     </button>
                                   </div>
                                 </div>

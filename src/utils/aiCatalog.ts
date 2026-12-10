@@ -100,7 +100,7 @@ export const AI_PROVIDER_CATALOG: Record<AiProviderName, AiProviderGuide> = {
     setupSteps: [
       'NVIDIA Build (build.nvidia.com) adresine gidin ve sağ üstten NVIDIA hesabınızla giriş yapın.',
       'Herhangi bir model kartına girip sağ taraftaki "Get API Key" düğmesine basın.',
-      'Üretilen nvapi-... anahtarını kopyalayın; ücretsiz geliştirici kredisi hemen tanımlanır.',
+      'Üretilen nvapi-... anahtarını kopyalayın; geliştirici kredisi hesabınıza tanımlanır.',
     ],
     whereToFindKey: 'build.nvidia.com → Profil / API Keys veya herhangi bir model sayfasındaki "Get API Key" sekmesi.',
     supportsVision: false,

@@ -1,9 +1,9 @@
 // src/App.tsx
-// TimeCoach AI ana uygulama kabuğu: Rol bazlı yönlendirme (Öğrenci, Veli, Öğretmen),
-// AI Koç (25 hazır soru + canlı sohbet), Web Odak Modu (C1-D3 + A3 veli onayı),
-// Sosyal Odak Odaları (D1), Sınıf/Dershane Grupları (D4) ve API Kurulum Sihirbazı (B5).
+// TimeCoach AI ana uygulama kabuğu: URL tabanlı SPA yönlendirme (/giris, /program, /odak, /ai-koc, /odalar, /profil, 404),
+// Rol bazlı yetkilendirme, AI Koç, Web Odak Modu, Sosyal Odak Odaları ve Sınıf Grupları.
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Compass, SlidersHorizontal } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { TopNav, type ActiveTab } from './components/TopNav';
 import { WeeklyPlannerView } from './components/WeeklyPlannerView';
@@ -15,12 +15,52 @@ import { ParentDashboardView } from './components/ParentDashboardView';
 import { TeacherDashboardView } from './components/TeacherDashboardView';
 import { FocusRoomsView } from './components/FocusRoomsView';
 import { ClassGroupsView } from './components/ClassGroupsView';
+import { ThemeA11yControls } from './components/ThemeA11yControls';
 import { useTimeCoach } from './hooks/useTimeCoach';
 import { ThemeA11yProvider, useThemeA11y } from './hooks/useThemeA11y';
 import { NotificationProvider } from './hooks/useNotifications';
 import { focusSoundEngine } from './utils/focusAudio';
 import { canAccessCapability } from './utils/security';
 import type { StudyBlock } from './types/timecoach';
+
+const ROUTE_TO_TAB: Record<string, ActiveTab> = {
+  '/program': 'planner',
+  '/odak': 'focus',
+  '/ai-koc': 'coach',
+  '/odalar': 'community',
+  '/profil': 'profile',
+};
+
+const TAB_TO_ROUTE: Record<ActiveTab, string> = {
+  planner: '/program',
+  focus: '/odak',
+  coach: '/ai-koc',
+  community: '/odalar',
+  profile: '/profil',
+};
+
+type ParsedRoute =
+  | { kind: 'root' }
+  | { kind: 'login' }
+  | { kind: 'tab'; tab: ActiveTab }
+  | { kind: 'not_found'; path: string };
+
+function normalizePathname(raw: string): string {
+  const path = (raw || '/').split('?')[0].split('#')[0];
+  if (path.length > 1 && path.endsWith('/')) {
+    return path.slice(0, -1).toLocaleLowerCase('tr-TR');
+  }
+  return path.toLocaleLowerCase('tr-TR');
+}
+
+function parseRoute(pathname: string): ParsedRoute {
+  const norm = normalizePathname(pathname);
+  if (norm === '/' || norm === '') return { kind: 'root' };
+  if (norm === '/giris') return { kind: 'login' };
+  const matchedTab = ROUTE_TO_TAB[norm];
+  if (matchedTab) return { kind: 'tab', tab: matchedTab };
+  return { kind: 'not_found', path: pathname };
+}
 
 export default function App() {
   return (
@@ -62,8 +102,8 @@ function AppContent() {
     statusNotice,
     clearNotice,
     clearError,
+    clearAllNotifications,
     signInWithGoogle,
-
     signInWithEmail,
     signUpWithEmail,
     sendPasswordReset,
@@ -75,6 +115,7 @@ function AppContent() {
     saveProfileAndGeneratePlan,
     updateFocusSound,
     addStudyBlock,
+    updateStudyBlock,
     removeStudyBlock,
     completeFocusSession,
     resolveParentFocusApproval,
@@ -117,25 +158,116 @@ function AppContent() {
     defaultAvailability,
   } = useTimeCoach();
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('planner');
+  const [routePath, setRoutePath] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const parsedRoute = useMemo(() => parseRoute(routePath), [routePath]);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    if (typeof window !== 'undefined') {
+      const initial = parseRoute(window.location.pathname);
+      if (initial.kind === 'tab') return initial.tab;
+    }
+    return 'planner';
+  });
   const [communitySection, setCommunitySection] = useState<'rooms' | 'classes'>('rooms');
   const [activeFocusBlock, setActiveFocusBlock] = useState<StudyBlock | null>(null);
   const [isFocusRunning, setIsFocusRunning] = useState(false);
   const [plannerScrollTrigger, setPlannerScrollTrigger] = useState(0);
 
-  // Rol değiştiğinde, çıkış yapıldığında veya giriş yapıldığında kullanıcıyı temiz duruma getir
+  const navigateToPath = useCallback(
+    (targetPath: string, replace = false) => {
+      if (typeof window === 'undefined') return;
+      const currentFull = `${window.location.pathname}${window.location.search}`;
+      if (normalizePathname(window.location.pathname) !== normalizePathname(targetPath)) {
+        if (replace) {
+          window.history.replaceState(null, '', targetPath);
+        } else {
+          window.history.pushState(null, '', targetPath);
+        }
+      } else if (replace && currentFull !== targetPath && !window.location.search.includes('autostart=')) {
+        window.history.replaceState(null, '', targetPath);
+      }
+      setRoutePath(targetPath);
+    },
+    []
+  );
+
+  const navigateToTab = useCallback(
+    (tab: ActiveTab, replace = false) => {
+      clearAllNotifications();
+      setActiveTab(tab);
+      const targetPath = profile && profile.rol !== 'ogrenci' ? '/program' : TAB_TO_ROUTE[tab];
+      navigateToPath(targetPath, replace);
+    },
+    [clearAllNotifications, navigateToPath, profile]
+  );
+
+  // Tarayıcı Geri/İleri düğmesi ve bfcache koruması
   useEffect(() => {
+    const handlePopState = () => {
+      clearAllNotifications();
+      setRoutePath(window.location.pathname);
+      const next = parseRoute(window.location.pathname);
+      if (next.kind === 'tab') {
+        setActiveTab(next.tab);
+      }
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        clearAllNotifications();
+        const hasDemoSession = Boolean(
+          window.localStorage.getItem('timecoach_active_session_v1')
+        );
+        if (authMode === 'unauthenticated' && !hasDemoSession) {
+          focusSoundEngine.stop();
+          setActiveFocusBlock(null);
+          setIsFocusRunning(false);
+          navigateToPath('/giris', true);
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [authMode, clearAllNotifications, navigateToPath]);
+
+  // Oturum ve URL senkronizasyonu (F5 derin bağlantı korunur, çıkışta /giris'e yönlendirilir)
+  useEffect(() => {
+    if (authMode === 'loading') return;
+
     if (authMode === 'unauthenticated' || !profile) {
       focusSoundEngine.stop();
       setActiveFocusBlock(null);
       setIsFocusRunning(false);
       setActiveTab('planner');
+      if (parsedRoute.kind === 'root' || parsedRoute.kind === 'tab') {
+        navigateToPath('/giris', true);
+      }
       return;
     }
-    if (profile.rol) {
+
+    // Oturum açıkken 404 sayfası özel olarak gösterilmeye devam eder;
+    // "/" veya "/giris" konumunda ise varsayılan panele (/program) yönlendirilir.
+    if (parsedRoute.kind === 'root' || parsedRoute.kind === 'login') {
       setActiveTab('planner');
+      navigateToPath('/program', true);
+      return;
     }
-  }, [authMode, profile, profile?.id, profile?.rol]);
+
+    if (parsedRoute.kind === 'tab') {
+      const targetTab = profile.rol === 'ogrenci' ? parsedRoute.tab : 'planner';
+      setActiveTab(targetTab);
+      if (profile.rol !== 'ogrenci' && parsedRoute.tab !== 'planner') {
+        navigateToPath('/program', true);
+      }
+    }
+  }, [authMode, navigateToPath, parsedRoute.kind, parsedRoute, profile]);
 
   // Sekme Focus'tan çıkarsa ses motorunu güvenle durdur
   useEffect(() => {
@@ -166,6 +298,96 @@ function AppContent() {
     );
   }
 
+  // Tanımsız rotalar için özel 404 Sayfası
+  if (parsedRoute.kind === 'not_found') {
+    const returnPath = authMode === 'unauthenticated' || !profile ? '/giris' : '/program';
+    return (
+      <div
+        className={`min-h-screen flex flex-col transition-colors ${
+          isDark
+            ? 'tc-blueprint-grid-dark text-slate-100'
+            : 'tc-blueprint-grid-light text-slate-900'
+        }`}
+      >
+        <header
+          className={`sticky top-0 z-30 border-b backdrop-blur-md ${
+            isDark
+              ? 'border-[#1a202c] bg-[#0a0d12]/95'
+              : 'border-slate-200/90 bg-white/95'
+          }`}
+        >
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 py-3.5">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('planner');
+                navigateToPath(returnPath);
+              }}
+              className="flex items-center gap-2.5 whitespace-nowrap shrink-0 min-h-[40px]"
+            >
+              <span
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
+                  isDark
+                    ? 'border-sky-500/40 bg-sky-950/60 text-sky-400'
+                    : 'border-sky-200 bg-sky-50 text-sky-800'
+                }`}
+                aria-hidden="true"
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+              </span>
+              <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+                TimeCoach AI
+              </span>
+            </button>
+            <ThemeA11yControls />
+          </div>
+        </header>
+
+        <main className="mx-auto flex w-full max-w-2xl flex-1 items-center justify-center px-4 py-16">
+          <section
+            aria-labelledby="not-found-title"
+            className="w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-[#1f2633] dark:bg-[#11161f]"
+          >
+            <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
+            <div className="p-8 sm:p-10 text-center space-y-5">
+              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-500/35 dark:bg-[#102538] dark:text-sky-300">
+                <Compass className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div className="space-y-2">
+                <p className="font-mono-tabular text-xs font-bold uppercase tracking-widest text-sky-800 dark:text-sky-300">
+                  404 · Sayfa Bulunamadı
+                </p>
+                <h1
+                  id="not-found-title"
+                  className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl"
+                >
+                  Aradığın sayfa bulunamadı
+                </h1>
+                <p className="mx-auto max-w-md text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                  <span className="font-mono-tabular font-semibold">{parsedRoute.path}</span> adresi uygulamada tanımlı değil. Aşağıdaki düğmeyle doğrudan çalışma alanına dönebilirsin.
+                </p>
+              </div>
+              <div className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearAllNotifications();
+                    setActiveTab('planner');
+                    navigateToPath(returnPath);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[44px]"
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  Ana Sayfaya Dön
+                </button>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   if (authMode === 'unauthenticated' || !profile) {
     return (
       <AuthScreen
@@ -173,6 +395,7 @@ function AppContent() {
         onEmailSignIn={signInWithEmail}
         onEmailSignUp={signUpWithEmail}
         onPasswordReset={sendPasswordReset}
+        onClearError={clearError}
         isBusy={isBusy}
         errorMessage={errorMessage}
         statusMessage={statusNotice}
@@ -182,19 +405,20 @@ function AppContent() {
 
   const handleStartFocus = (block: StudyBlock) => {
     setActiveFocusBlock(block);
-    setActiveTab('focus');
+    navigateToTab('focus');
   };
 
   const handleQuickAction = () => {
     if (profile.rol !== 'ogrenci') {
       focusSoundEngine.stop();
-      void logout();
+      clearAllNotifications();
+      void logout().then(() => navigateToPath('/giris', true));
       return;
     }
     if (isFocusRunning) {
-      setActiveTab('focus');
+      navigateToTab('focus');
     } else {
-      setActiveTab('planner');
+      navigateToTab('planner');
       setPlannerScrollTrigger((n) => n + 1);
     }
   };
@@ -214,7 +438,7 @@ function AppContent() {
       <TopNav
         role={profile.rol}
         activeTab={activeTab}
-        onChangeTab={setActiveTab}
+        onChangeTab={(tab) => navigateToTab(tab)}
         onQuickAction={handleQuickAction}
         focusRunning={isFocusRunning}
       />
@@ -229,7 +453,7 @@ function AppContent() {
             <button
               type="button"
               onClick={clearError}
-              className="font-semibold underline underline-offset-2 shrink-0"
+              className="font-semibold underline underline-offset-2 shrink-0 min-h-[36px] px-1"
             >
               Kapat
             </button>
@@ -245,7 +469,7 @@ function AppContent() {
             <button
               type="button"
               onClick={clearNotice}
-              className="font-semibold underline underline-offset-2 shrink-0"
+              className="font-semibold underline underline-offset-2 shrink-0 min-h-[36px] px-1"
             >
               Kapat
             </button>
@@ -297,6 +521,7 @@ function AppContent() {
                 scrollToConfigTrigger={plannerScrollTrigger}
                 onStartFocus={handleStartFocus}
                 onAddBlock={addStudyBlock}
+                onUpdateBlock={updateStudyBlock}
                 onDeleteBlock={removeStudyBlock}
                 onRespondCoach={respondToCoachLog}
                 onSaveAvailabilityAndGenerate={async (haftalikMusaitlik) => {
@@ -310,7 +535,7 @@ function AppContent() {
                     haftalikMusaitlik,
                   });
                 }}
-                onOpenCoachTab={() => setActiveTab('coach')}
+                onOpenCoachTab={() => navigateToTab('coach')}
                 onAddTrialExam={addTrialExam}
                 onDeleteTrialExam={deleteTrialExam}
                 onAddMistakeCard={addMistakeCard}
@@ -354,6 +579,7 @@ function AppContent() {
                 coachLogs={coachLogs}
                 presetMessages={presetMessages}
                 guideMessages={guideMessages}
+                defaultAvailability={defaultAvailability}
                 activeAiConnection={activeAiConnection}
                 accessToken={accessToken}
                 demoGeminiApiKey={demoGeminiApiKey}
@@ -370,7 +596,7 @@ function AppContent() {
                 }}
                 onStartFocus={handleStartFocus}
                 onResetDemo={resetDemoData}
-                onOpenSettings={() => setActiveTab('profile')}
+                onOpenSettings={() => navigateToTab('profile')}
               />
             )}
 
@@ -395,7 +621,7 @@ function AppContent() {
                       role="tab"
                       aria-selected={communitySection === 'rooms'}
                       onClick={() => setCommunitySection('rooms')}
-                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+                      className={`rounded-full px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                         communitySection === 'rooms'
                           ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
                           : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
@@ -408,7 +634,7 @@ function AppContent() {
                       role="tab"
                       aria-selected={communitySection === 'classes'}
                       onClick={() => setCommunitySection('classes')}
-                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+                      className={`rounded-full px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                         communitySection === 'classes'
                           ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
                           : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
@@ -469,7 +695,8 @@ function AppContent() {
                 onDeleteAccount={deleteMyAccount}
                 onLogout={() => {
                   focusSoundEngine.stop();
-                  void logout();
+                  clearAllNotifications();
+                  void logout().then(() => navigateToPath('/giris', true));
                 }}
               />
             )}

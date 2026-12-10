@@ -24,7 +24,7 @@ const SAMPLE_PROFILE: UserProfile = {
   oturumSuresiDk: 50,
   molaSuresiDk: 10,
   odakSesiTercihi: 'yagmur',
-  abonelikTipi: 'ucretsiz',
+  abonelikTipi: 'standart',
   kvkkOnayTarihi: '2026-10-01T10:00:00.000Z',
   haftalikMusaitlik: null,
 };

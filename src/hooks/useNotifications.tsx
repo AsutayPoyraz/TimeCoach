@@ -40,10 +40,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   useEffect(() => clearTimer, [clearTimer]);
 
   const setStatusNotice = useCallback(
-    (message: string | null, autoDismissMs?: number) => {
+    (message: string | null, autoDismissMs = 4000) => {
       clearTimer();
       setStatusNoticeState(message);
-      if (message && autoDismissMs && autoDismissMs > 0 && typeof window !== 'undefined') {
+      if (message && autoDismissMs > 0 && typeof window !== 'undefined') {
         timerRef.current = window.setTimeout(() => {
           setStatusNoticeState(null);
           timerRef.current = null;

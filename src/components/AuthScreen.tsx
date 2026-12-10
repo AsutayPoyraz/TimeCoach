@@ -3,8 +3,8 @@
 // Öğrenci / Veli / Öğretmen rol seçici, şifre görünürlüğü, şifre sıfırlama, Google Girişi ve
 // 2B etkileşimli Pedagojik Mimari + Rol Paneli önizlemeleri.
 
-import { useState, type FormEvent } from 'react';
-import { Eye, EyeOff, KeyRound, Lock, ShieldCheck, SlidersHorizontal, Users, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Eye, EyeOff, KeyRound, Loader2, Lock, ShieldCheck, SlidersHorizontal, Users, X } from 'lucide-react';
 import type { UserRole } from '../types/timecoach';
 import { useThemeA11y } from '../hooks/useThemeA11y';
 import { GRADE_OPTIONS } from '../utils/aiCatalog';
@@ -20,12 +20,12 @@ const HEADER_MODULES: Array<{ id: VisionModuleId; label: string }> = [
 ];
 
 interface AuthScreenProps {
-  onGoogleSignIn: (ctx: { rol: UserRole; sinifDuzeyi?: string }) => void;
+  onGoogleSignIn: (ctx: { rol: UserRole; sinifDuzeyi?: string }) => Promise<unknown> | void;
   onEmailSignIn: (
     email: string,
     password: string,
     ctx?: { rol: UserRole; sinifDuzeyi?: string }
-  ) => void;
+  ) => Promise<unknown> | void;
   onEmailSignUp: (params: {
     email: string;
     password: string;
@@ -34,8 +34,9 @@ interface AuthScreenProps {
     sinifDuzeyi?: string;
     telefon?: string;
     kvkkAccepted: boolean;
-  }) => void;
+  }) => Promise<unknown> | void;
   onPasswordReset?: (email: string) => Promise<boolean>;
+  onClearError?: () => void;
   isBusy: boolean;
   errorMessage: string | null;
   statusMessage?: string | null;
@@ -64,6 +65,7 @@ export function AuthScreen({
   onEmailSignIn,
   onEmailSignUp,
   onPasswordReset,
+  onClearError,
   isBusy,
   errorMessage,
   statusMessage,
@@ -82,28 +84,63 @@ export function AuthScreen({
   const [showKvkkModal, setShowKvkkModal] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
+  const [localSubmitting, setLocalSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
 
   const { isDark } = useThemeA11y();
   const [activeModule, setActiveModule] = useState<VisionModuleId>('planner');
 
+  useEffect(() => {
+    if (!showKvkkModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowKvkkModal(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [showKvkkModal]);
+
+  const clearAuthMessages = () => {
+    if (localError) setLocalError(null);
+    if (localSuccess) setLocalSuccess(null);
+    if (errorMessage) onClearError?.();
+  };
+
   const activeRoleMeta =
     ROLE_OPTIONS.find((r) => r.id === selectedRole) ?? ROLE_OPTIONS[0];
+  const effectiveBusy = isBusy || localSubmitting;
 
-  const handleEmailSubmit = (e: FormEvent) => {
+  const handleEmailSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || effectiveBusy) return;
     setLocalError(null);
     setLocalSuccess(null);
 
-    if (!email.trim() || !password) {
-      setLocalError('Lütfen e-posta ve şifre alanlarını doldurun.');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setLocalError('Lütfen geçerli bir e-posta adresi girin.');
+      return;
+    }
+    if (!password) {
+      setLocalError('Lütfen şifre alanını doldurun.');
       return;
     }
 
     if (authTab === 'login') {
-      onEmailSignIn(email, password, {
-        rol: selectedRole,
-        sinifDuzeyi: selectedRole === 'ogrenci' ? sinifDuzeyi : undefined,
-      });
+      submitLockRef.current = true;
+      setLocalSubmitting(true);
+      try {
+        await Promise.resolve(
+          onEmailSignIn(trimmedEmail, password, {
+            rol: selectedRole,
+            sinifDuzeyi: selectedRole === 'ogrenci' ? sinifDuzeyi : undefined,
+          })
+        );
+      } finally {
+        submitLockRef.current = false;
+        setLocalSubmitting(false);
+      }
       return;
     }
 
@@ -120,23 +157,33 @@ export function AuthScreen({
       return;
     }
 
-    onEmailSignUp({
-      email,
-      password,
-      adSoyad,
-      rol: selectedRole,
-      sinifDuzeyi: selectedRole === 'ogrenci' ? sinifDuzeyi : undefined,
-      telefon: telefon.trim() || undefined,
-      kvkkAccepted,
-    });
+    submitLockRef.current = true;
+    setLocalSubmitting(true);
+    try {
+      await Promise.resolve(
+        onEmailSignUp({
+          email: trimmedEmail,
+          password,
+          adSoyad,
+          rol: selectedRole,
+          sinifDuzeyi: selectedRole === 'ogrenci' ? sinifDuzeyi : undefined,
+          telefon: telefon.trim() || undefined,
+          kvkkAccepted,
+        })
+      );
+    } finally {
+      submitLockRef.current = false;
+      setLocalSubmitting(false);
+    }
   };
 
   const handleForgotSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || effectiveBusy) return;
     setLocalError(null);
     setLocalSuccess(null);
     const targetEmail = (resetEmail || email).trim();
-    if (!targetEmail || !targetEmail.includes('@')) {
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
       setLocalError('Şifre sıfırlama bağlantısı için geçerli bir e-posta adresi girin.');
       return;
     }
@@ -144,10 +191,34 @@ export function AuthScreen({
       setLocalError('Şifre sıfırlama şu anda kullanılamıyor.');
       return;
     }
-    const ok = await onPasswordReset(targetEmail);
-    if (ok) {
-      setShowResetBox(false);
-      setLocalSuccess('Şifre sıfırlama bağlantısı e-posta adresine gönderildi.');
+    submitLockRef.current = true;
+    setLocalSubmitting(true);
+    try {
+      const ok = await onPasswordReset(targetEmail);
+      if (ok) {
+        setShowResetBox(false);
+        setLocalSuccess('Şifre sıfırlama bağlantısı e-posta adresine gönderildi.');
+      }
+    } finally {
+      submitLockRef.current = false;
+      setLocalSubmitting(false);
+    }
+  };
+
+  const handleGoogleClick = async () => {
+    if (submitLockRef.current || effectiveBusy) return;
+    submitLockRef.current = true;
+    setLocalSubmitting(true);
+    try {
+      await Promise.resolve(
+        onGoogleSignIn({
+          rol: selectedRole,
+          sinifDuzeyi: selectedRole === 'ogrenci' ? sinifDuzeyi : undefined,
+        })
+      );
+    } finally {
+      submitLockRef.current = false;
+      setLocalSubmitting(false);
     }
   };
 
@@ -237,16 +308,16 @@ export function AuthScreen({
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 py-8 sm:py-10 space-y-20 overflow-x-hidden">
-        {/* BÖLÜM 1: HERO + GİRİŞ/KAYIT KARTI */}
-        <section aria-label="Giriş ve değer önerisi" className="grid w-full gap-12 lg:grid-cols-12 lg:items-start">
-          {/* Sol: Değer önerisi */}
-          <div className="flex flex-col justify-center lg:col-span-6 lg:pt-4">
+        {/* BÖLÜM 1: HERO + GİRİŞ/KAYIT KARTI (Mobilde form üstte, masaüstünde sağda) */}
+        <section aria-label="Giriş ve değer önerisi" className="grid w-full gap-10 lg:gap-12 lg:grid-cols-12 lg:items-start">
+          {/* Sol (Mobilde alt): Değer önerisi */}
+          <div className="order-last flex flex-col justify-center lg:order-first lg:col-span-6 lg:pt-4">
             <p
               className={`text-xs font-semibold tracking-wide ${
                 isDark ? 'text-sky-400' : 'text-sky-800'
               }`}
             >
-              Lise Öğrencileri, Veliler ve Öğretmenler İçin · Tamamen Ücretsiz
+              Lise Öğrencileri, Veliler ve Öğretmenler İçin
             </p>
             <h1
               className={`mt-3 max-w-2xl text-balance font-display text-4xl font-bold tracking-tight sm:text-5xl leading-[1.12] ${headingText}`}
@@ -318,11 +389,11 @@ export function AuthScreen({
             </div>
           </div>
 
-          {/* Sağ: Rol bazlı giriş/kayıt formu */}
-          <div className="lg:col-span-6">
+          {/* Sağ (Mobilde üst): Rol bazlı giriş/kayıt formu */}
+          <div className="order-first lg:order-last lg:col-span-6">
             <div className={`overflow-hidden rounded-xl border ${cardBg}`}>
               <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
-              <div className="p-6 sm:p-8">
+              <div className="p-5 sm:p-8">
                 {/* 1. Rol seçici */}
                 <div
                   role="tablist"
@@ -339,8 +410,11 @@ export function AuthScreen({
                         type="button"
                         role="tab"
                         aria-selected={active}
-                        onClick={() => setSelectedRole(role.id)}
-                        className={`rounded-md px-2 py-2 text-xs font-semibold transition-colors whitespace-nowrap min-h-[38px] ${
+                        onClick={() => {
+                          setSelectedRole(role.id);
+                          clearAuthMessages();
+                        }}
+                        className={`rounded-md px-2 py-2 text-xs font-semibold transition-colors whitespace-nowrap min-h-[40px] ${
                           active
                             ? isDark
                               ? 'border border-sky-500/50 bg-[#11161f] text-sky-300'
@@ -369,15 +443,14 @@ export function AuthScreen({
                     <p className={`mt-0.5 text-xs ${mutedText}`}>{activeRoleMeta.subtitle}</p>
                   </div>
 
-                  <div className="flex items-center gap-2 text-xs shrink-0 pt-1">
+                  <div className="flex items-center gap-1 text-xs shrink-0">
                     <button
                       type="button"
                       onClick={() => {
                         setAuthTab('login');
-                        setLocalError(null);
-                        setLocalSuccess(null);
+                        clearAuthMessages();
                       }}
-                      className={`font-semibold ${
+                      className={`min-h-[40px] px-2 font-semibold ${
                         authTab === 'login'
                           ? `${isDark ? 'text-sky-400' : 'text-sky-800'} underline underline-offset-4`
                           : mutedText
@@ -393,10 +466,9 @@ export function AuthScreen({
                       onClick={() => {
                         setAuthTab('register');
                         setShowResetBox(false);
-                        setLocalError(null);
-                        setLocalSuccess(null);
+                        clearAuthMessages();
                       }}
-                      className={`font-semibold ${
+                      className={`min-h-[40px] px-2 font-semibold ${
                         authTab === 'register'
                           ? `${isDark ? 'text-sky-400' : 'text-sky-800'} underline underline-offset-4`
                           : mutedText
@@ -435,7 +507,7 @@ export function AuthScreen({
 
                 {/* Şifre Sıfırlama inline kutusu */}
                 {showResetBox ? (
-                  <form onSubmit={handleForgotSubmit} className="mt-4 space-y-3.5">
+                  <form noValidate onSubmit={handleForgotSubmit} className="mt-4 space-y-3.5">
                     <div>
                       <label htmlFor="reset-email" className={`block text-xs font-medium ${bodyText}`}>
                         Şifre Sıfırlama E-postası
@@ -444,22 +516,29 @@ export function AuthScreen({
                         id="reset-email"
                         type="email"
                         value={resetEmail || email}
-                        onChange={(e) => setResetEmail(e.target.value)}
+                        onChange={(e) => {
+                          setResetEmail(e.target.value);
+                          clearAuthMessages();
+                        }}
                         placeholder="ornek@okul.edu.tr"
-                        className={`mt-1 w-full rounded-lg border px-3 py-2.5 text-sm focus:outline-none ${inputClasses}`}
+                        className={`mt-1 w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
                       />
                     </div>
                     <div className="flex items-center gap-2">
                       <button
                         type="submit"
-                        disabled={isBusy}
-                        className="flex-1 rounded-lg bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 transition-colors min-h-[44px]"
+                        disabled={effectiveBusy}
+                        className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 transition-colors min-h-[44px]"
                       >
-                        {isBusy ? 'Gönderiliyor...' : 'Sıfırlama Bağlantısı Gönder'}
+                        {effectiveBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                        {effectiveBusy ? 'Gönderiliyor...' : 'Sıfırlama Bağlantısı Gönder'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setShowResetBox(false)}
+                        onClick={() => {
+                          setShowResetBox(false);
+                          clearAuthMessages();
+                        }}
                         className={`rounded-lg border px-4 py-2.5 text-xs font-semibold min-h-[44px] ${
                           isDark
                             ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
@@ -471,7 +550,7 @@ export function AuthScreen({
                     </div>
                   </form>
                 ) : (
-                  <form onSubmit={handleEmailSubmit} className="mt-4 space-y-3.5">
+                  <form noValidate onSubmit={handleEmailSubmit} className="mt-4 space-y-3.5">
                     {authTab === 'register' && (
                       <>
                         <div>
@@ -482,9 +561,12 @@ export function AuthScreen({
                             id="auth-name"
                             type="text"
                             value={adSoyad}
-                            onChange={(e) => setAdSoyad(e.target.value)}
+                            onChange={(e) => {
+                              setAdSoyad(e.target.value);
+                              clearAuthMessages();
+                            }}
                             placeholder="Örn: Deniz Yılmaz"
-                            className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
+                            className={`mt-1 w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
                           />
                         </div>
 
@@ -496,8 +578,11 @@ export function AuthScreen({
                             <select
                               id="auth-grade"
                               value={sinifDuzeyi}
-                              onChange={(e) => setSinifDuzeyi(e.target.value)}
-                              className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
+                              onChange={(e) => {
+                                setSinifDuzeyi(e.target.value);
+                                clearAuthMessages();
+                              }}
+                              className={`mt-1 w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
                             >
                               {GRADE_OPTIONS.map((grade) => (
                                 <option key={grade} value={grade}>
@@ -518,9 +603,12 @@ export function AuthScreen({
                         id="auth-email"
                         type="email"
                         value={email}
-                        onChange={(e) => setEmail(e.target.value)}
+                        onChange={(e) => {
+                          setEmail(e.target.value);
+                          clearAuthMessages();
+                        }}
                         placeholder="ornek@okul.edu.tr"
-                        className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
+                        className={`mt-1 w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
                       />
                     </div>
 
@@ -535,9 +623,9 @@ export function AuthScreen({
                             onClick={() => {
                               setResetEmail(email);
                               setShowResetBox(true);
-                              setLocalError(null);
+                              clearAuthMessages();
                             }}
-                            className={`text-[11px] font-medium hover:underline ${
+                            className={`min-h-[40px] px-1 text-xs font-medium hover:underline ${
                               isDark ? 'text-sky-400' : 'text-sky-800'
                             }`}
                           >
@@ -550,15 +638,18 @@ export function AuthScreen({
                           id="auth-password"
                           type={showPassword ? 'text' : 'password'}
                           value={password}
-                          onChange={(e) => setPassword(e.target.value)}
+                          onChange={(e) => {
+                            setPassword(e.target.value);
+                            clearAuthMessages();
+                          }}
                           placeholder="En az 6 karakter"
-                          className={`w-full rounded-lg border px-3 py-2 pr-10 text-sm focus:outline-none ${inputClasses}`}
+                          className={`w-full min-h-[40px] rounded-lg border px-3 py-2 pr-12 text-sm focus:outline-none ${inputClasses}`}
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((prev) => !prev)}
                           aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
-                          className={`absolute inset-y-0 right-0 flex items-center px-3 ${mutedText}`}
+                          className={`absolute inset-y-0 right-0 flex min-w-[44px] items-center justify-center px-3 ${mutedText}`}
                         >
                           {showPassword ? (
                             <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -579,9 +670,12 @@ export function AuthScreen({
                             id="auth-phone"
                             type="tel"
                             value={telefon}
-                            onChange={(e) => setTelefon(e.target.value)}
+                            onChange={(e) => {
+                              setTelefon(e.target.value);
+                              clearAuthMessages();
+                            }}
                             placeholder="05XX XXX XX XX (isteğe bağlı)"
-                            className={`mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
+                            className={`mt-1 w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
                           />
                         </div>
 
@@ -597,8 +691,11 @@ export function AuthScreen({
                               id="auth-kvkk-consent"
                               type="checkbox"
                               checked={kvkkAccepted}
-                              onChange={(e) => setKvkkAccepted(e.target.checked)}
-                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-800 focus:ring-sky-700"
+                              onChange={(e) => {
+                                setKvkkAccepted(e.target.checked);
+                                clearAuthMessages();
+                              }}
+                              className="mt-0.5 h-5 w-5 rounded border-slate-300 text-sky-800 focus:ring-sky-700"
                             />
                             <label
                               htmlFor="auth-kvkk-consent"
@@ -610,7 +707,7 @@ export function AuthScreen({
                               <button
                                 type="button"
                                 onClick={() => setShowKvkkModal(true)}
-                                className={`font-semibold underline underline-offset-2 ${
+                                className={`inline-flex min-h-[40px] items-center font-semibold underline underline-offset-2 ${
                                   isDark ? 'text-sky-300' : 'text-sky-800'
                                 }`}
                               >
@@ -624,10 +721,11 @@ export function AuthScreen({
 
                     <button
                       type="submit"
-                      disabled={isBusy}
-                      className="w-full rounded-lg bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 transition-colors min-h-[44px]"
+                      disabled={effectiveBusy}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 transition-colors min-h-[44px]"
                     >
-                      {isBusy
+                      {effectiveBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                      {effectiveBusy
                         ? 'İşlem yapılıyor...'
                         : authTab === 'login'
                         ? 'E-posta ile Giriş Yap'
@@ -644,14 +742,9 @@ export function AuthScreen({
 
                 <button
                   type="button"
-                  disabled={isBusy}
-                  onClick={() =>
-                    onGoogleSignIn({
-                      rol: selectedRole,
-                      sinifDuzeyi: selectedRole === 'ogrenci' ? sinifDuzeyi : undefined,
-                    })
-                  }
-                  className={`w-full flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-semibold transition-colors disabled:opacity-60 min-h-[42px] ${
+                  disabled={effectiveBusy}
+                  onClick={() => void handleGoogleClick()}
+                  className={`w-full flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-semibold transition-colors disabled:opacity-60 min-h-[44px] ${
                     isDark
                       ? 'border-[#252d3d] bg-[#07090d] text-slate-100 hover:bg-[#161c28]'
                       : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
@@ -667,7 +760,7 @@ export function AuthScreen({
                   <button
                     type="button"
                     onClick={() => setShowKvkkModal(true)}
-                    className={`font-semibold underline underline-offset-2 shrink-0 ${
+                    className={`inline-flex min-h-[40px] items-center font-semibold underline underline-offset-2 shrink-0 ${
                       isDark ? 'text-sky-300' : 'text-sky-800'
                     }`}
                   >
@@ -692,9 +785,11 @@ export function AuthScreen({
           role="dialog"
           aria-modal="true"
           aria-labelledby="kvkk-modal-title"
+          onClick={() => setShowKvkkModal(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-xs"
         >
           <div
+            onClick={(e) => e.stopPropagation()}
             className={`max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-2xl border p-6 space-y-4 shadow-xl ${
               isDark
                 ? 'border-[#1f2633] bg-[#0d1017] text-slate-100'
@@ -715,7 +810,7 @@ export function AuthScreen({
                 type="button"
                 onClick={() => setShowKvkkModal(false)}
                 aria-label="KVKK Aydınlatma Metnini Kapat"
-                className={`rounded-lg border p-2 min-h-[36px] min-w-[36px] flex items-center justify-center ${
+                className={`rounded-lg border p-2 min-h-[40px] min-w-[40px] flex items-center justify-center ${
                   isDark
                     ? 'border-[#252d3d] text-slate-200 hover:bg-[#161c28]'
                     : 'border-slate-300 text-slate-700 hover:bg-slate-100'

@@ -150,7 +150,7 @@ export function KvkkRightsPanel({
               type="button"
               disabled={isBusy || isProcessing}
               onClick={handleConfirmDelete}
-              className="rounded-lg bg-red-800 px-4 py-2 text-xs font-semibold text-white hover:bg-red-900 active:bg-red-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[38px]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-red-800 px-4 py-2 text-xs font-semibold text-white hover:bg-red-900 active:bg-red-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[40px]"
             >
               {isProcessing ? 'Siliniyor...' : 'Evet, Kalıcı Olarak Sil'}
             </button>
@@ -158,7 +158,7 @@ export function KvkkRightsPanel({
               type="button"
               disabled={isProcessing}
               onClick={() => setConfirmingDelete(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 min-h-[38px]"
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 min-h-[40px]"
             >
               Vazgeç
             </button>

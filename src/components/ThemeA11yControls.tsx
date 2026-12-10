@@ -47,12 +47,12 @@ export function ThemeA11yControls() {
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
 
   return (
-    <div ref={containerRef} className="relative flex items-center gap-2 shrink-0">
+    <div ref={containerRef} className="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
       <button
         type="button"
         onClick={() => setIsDark((prev) => !prev)}
         aria-label={isDark ? 'Açık Moda Geç' : 'Koyu Moda Geç'}
-        className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-lg border px-2 py-1 text-[11px] sm:px-3 sm:py-2 sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[28px] sm:min-h-[38px] ${
+        className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] sm:px-3 sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
           isDark
             ? 'border-[#252d3d] bg-[#11161f] text-slate-200 hover:border-slate-600'
             : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
@@ -60,13 +60,15 @@ export function ThemeA11yControls() {
       >
         {isDark ? (
           <>
-            <Sun className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-sky-400" aria-hidden="true" />
-            Açık Mod
+            <Sun className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+            <span className="hidden xs:inline sm:inline">Açık Mod</span>
+            <span className="xs:hidden sm:hidden">Açık</span>
           </>
         ) : (
           <>
-            <Moon className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-slate-700" aria-hidden="true" />
-            Koyu Mod
+            <Moon className="h-3.5 w-3.5 text-slate-700" aria-hidden="true" />
+            <span className="hidden xs:inline sm:inline">Koyu Mod</span>
+            <span className="xs:hidden sm:hidden">Koyu</span>
           </>
         )}
       </button>
@@ -76,7 +78,7 @@ export function ThemeA11yControls() {
         onClick={() => setShowA11yMenu((prev) => !prev)}
         aria-expanded={showA11yMenu}
         aria-label="Erişilebilirlik Ayarları"
-        className={`hidden sm:inline-flex items-center justify-center rounded-lg border px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[38px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
+        className={`inline-flex items-center justify-center rounded-lg border px-2.5 sm:px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[40px] min-w-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
           showA11yMenu
             ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
             : isDark
@@ -91,10 +93,10 @@ export function ThemeA11yControls() {
         <div
           role="dialog"
           aria-label="Görsel Erişilebilirlik Ayarları"
-          className={`hidden sm:block absolute right-0 top-12 z-40 w-72 rounded-2xl border p-4 shadow-2xl backdrop-blur-xl space-y-3.5 ${
+          className={`fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-72 z-50 rounded-2xl border p-4 shadow-2xl space-y-3.5 ${
             isDark
-              ? 'border-[#252d3d] bg-[#11161f]/95'
-              : 'border-slate-200/90 bg-white/95'
+              ? 'border-[#2d3748] bg-[#11161f] shadow-black/80'
+              : 'border-slate-300 bg-white shadow-slate-900/20'
           }`}
         >
           <div className="flex items-center justify-between border-b pb-2.5 border-slate-200 dark:border-slate-800">
@@ -105,8 +107,8 @@ export function ThemeA11yControls() {
           <div
             className={`rounded-xl border p-3 space-y-2 ${
               isDark
-                ? 'border-[#1f2633] bg-[#0a0d12]/80'
-                : 'border-slate-200 bg-slate-50/90'
+                ? 'border-[#1f2633] bg-[#0a0d12]'
+                : 'border-slate-200 bg-slate-50'
             }`}
           >
             <div className="flex items-center justify-between gap-2 text-xs">
@@ -116,7 +118,7 @@ export function ThemeA11yControls() {
               <span
                 data-testid="grid-opacity-value"
                 className={`font-mono-tabular rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
-                  isDark ? 'bg-sky-950/70 text-sky-200' : 'bg-sky-50 text-sky-900'
+                  isDark ? 'bg-sky-950 text-sky-200' : 'bg-sky-50 text-sky-900'
                 }`}
               >
                 %{gridOpacity}
@@ -136,25 +138,25 @@ export function ThemeA11yControls() {
               className="tc-apple-slider w-full cursor-pointer"
             />
 
-            <div className={`flex items-center justify-between text-[10px] font-medium ${mutedText}`}>
+            <div className={`flex items-center justify-between text-[11px] font-medium ${mutedText}`}>
               <button
                 type="button"
                 onClick={() => setGridOpacity(0)}
-                className="hover:text-sky-400 transition-colors"
+                className="min-h-[32px] px-1.5 hover:text-sky-500 transition-colors"
               >
                 %0 Gizli
               </button>
               <button
                 type="button"
                 onClick={() => setGridOpacity(50)}
-                className="hover:text-sky-400 transition-colors"
+                className="min-h-[32px] px-1.5 hover:text-sky-500 transition-colors"
               >
                 %50
               </button>
               <button
                 type="button"
                 onClick={() => setGridOpacity(100)}
-                className="hover:text-sky-400 transition-colors"
+                className="min-h-[32px] px-1.5 hover:text-sky-500 transition-colors"
               >
                 %100 Net
               </button>

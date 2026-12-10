@@ -56,6 +56,17 @@ export function SmartBreakOverlay({
     return () => window.clearInterval(pTimer);
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onFinishBreak();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onFinishBreak]);
+
   if (!isOpen) return null;
 
   const breathLabel =
@@ -67,12 +78,16 @@ export function SmartBreakOverlay({
 
   return (
     <div
+      onClick={onFinishBreak}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-labelledby="smart-break-title"
     >
-      <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+      >
         <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
         <div className="p-6 sm:p-8 space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4 dark:border-[#1f2633]">

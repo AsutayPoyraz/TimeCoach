@@ -57,12 +57,12 @@ export function TopNav({
   return (
     <>
       <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-md dark:border-[#1a202c] dark:bg-[#0a0d12]/95">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3.5 lg:gap-6 sm:px-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-1.5 sm:gap-3 px-3 py-2.5 sm:px-6 sm:py-3.5 lg:gap-6">
           {/* Bölge 1: Marka */}
           <button
             type="button"
             onClick={() => onChangeTab('planner')}
-            className="flex items-center gap-2 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-500"
+            className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-sky-500"
           >
             <span
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-500/40 dark:bg-sky-950/60 dark:text-sky-300"
@@ -70,7 +70,7 @@ export function TopNav({
             >
               <SlidersHorizontal className="h-4 w-4" />
             </span>
-            <span className="font-display text-base lg:text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
+            <span className="font-display text-sm sm:text-base lg:text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
               TimeCoach AI
             </span>
           </button>
@@ -88,7 +88,7 @@ export function TopNav({
                   type="button"
                   onClick={() => onChangeTab(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  className={`rounded-full px-2.5 lg:px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[34px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+                  className={`rounded-full px-2.5 lg:px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                     active
                       ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
                       : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
@@ -104,14 +104,14 @@ export function TopNav({
           </nav>
 
           {/* Bölge 3: Tema/Erişilebilirlik + Birincil Eylem */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <ThemeA11yControls />
 
             <button
               type="button"
               onClick={onQuickAction}
               aria-label={ctaLabel}
-              className={`rounded-lg px-2.5 py-1.5 text-[11px] sm:px-3.5 sm:py-2 sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[30px] sm:min-h-[38px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+              className={`rounded-lg px-2.5 py-2 text-[11px] sm:px-3.5 sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                 role !== 'ogrenci'
                   ? 'border border-slate-300 bg-white text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500'
                   : focusRunning

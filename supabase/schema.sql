@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS public.users (
   oturum_suresi_dk INTEGER NOT NULL DEFAULT 50,
   mola_suresi_dk INTEGER NOT NULL DEFAULT 10,
   odak_sesi_tercihi TEXT NOT NULL DEFAULT 'yagmur',
-  abonelik_tipi TEXT NOT NULL DEFAULT 'ucretsiz',
+  abonelik_tipi TEXT NOT NULL DEFAULT 'standart',
   haftalik_musaitlik JSONB,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );

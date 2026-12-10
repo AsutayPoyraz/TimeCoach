@@ -41,7 +41,7 @@ export const users = pgTable('users', {
   oturumSuresiDk: integer('oturum_suresi_dk').notNull().default(50),
   molaSuresiDk: integer('mola_suresi_dk').notNull().default(10),
   odakSesiTercihi: text('odak_sesi_tercihi').notNull().default('yagmur'), // 'sessiz' | 'yagmur' | 'kafe' | 'sinav_ortami'
-  abonelikTipi: text('abonelik_tipi').notNull().default('ucretsiz'),
+  abonelikTipi: text('abonelik_tipi').notNull().default('standart'),
   haftalikMusaitlik: jsonb('haftalik_musaitlik').$type<WeeklyAvailability>(),
   createdAt: timestamp('created_at').defaultNow(),
 });

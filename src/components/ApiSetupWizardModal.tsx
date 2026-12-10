@@ -68,6 +68,17 @@ export function ApiSetupWizardModal({
     setTestResult(null);
   }, [provider]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleRunTest = async () => {
@@ -111,12 +122,16 @@ export function ApiSetupWizardModal({
 
   return (
     <div
+      onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="wizard-title"
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-[#1f2633] dark:bg-[#11161f]">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-[#1f2633] dark:bg-[#11161f]"
+      >
         <div className="h-[2px] w-full bg-sky-500" />
         {/* Başlık ve adım göstergesi */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-[#1f2633]">
@@ -135,7 +150,7 @@ export function ApiSetupWizardModal({
             type="button"
             onClick={onClose}
             aria-label="Kurulum sihirbazını kapat"
-            className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:text-white"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 min-h-[40px] min-w-[40px] text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -206,7 +221,7 @@ export function ApiSetupWizardModal({
                 2. {guide.name} Portalını Aç
               </h3>
               <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                Resmi geliştirici sayfasını yeni sekmede açarak ücretsiz veya kredi tanımlı hesabına giriş yapabilirsin.
+                Resmi geliştirici sayfasını yeni sekmede açarak geliştirici hesabına giriş yapabilirsin.
               </p>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 flex flex-wrap items-center justify-between gap-3 dark:border-[#1f2633] dark:bg-[#07090d]">

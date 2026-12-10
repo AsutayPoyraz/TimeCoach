@@ -1,14 +1,22 @@
 // src/db/index.ts
 // PostgreSQL bağlantı havuzu (Object Method).
-// SUPABASE_DB_* veya platform SQL_* değişkenleriyle çalışır; başlangıçta eager probe yapılmaz.
+// SUPABASE_DB_* veya platform SQL_* değişkenleriyle çalışır; veritabanı yapılandırılmamışsa
+// AI Studio ortamında uygulamanın çökmemesi için bellek içi (in-memory) Drizzle yedek katmanına geçer.
 
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { getTableName, isTable, type SQL } from 'drizzle-orm';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
 }
+
+export const hasDatabaseConfig = (): boolean => {
+  const supabaseHost = process.env.SUPABASE_DB_HOST?.trim();
+  const sqlHost = process.env.SQL_HOST?.trim();
+  return Boolean(supabaseHost || sqlHost);
+};
 
 export const createPool = () => {
   if (!global._postgresPool) {
@@ -47,5 +55,453 @@ export const createPool = () => {
   return global._postgresPool;
 };
 
-const pool = createPool();
-export const db = drizzle(pool, { schema });
+interface ColumnMeta {
+  key: string;
+  primary: boolean;
+  hasDefault: boolean;
+  defaultValue: unknown;
+  isDate: boolean;
+}
+
+interface TableMeta {
+  name: string;
+  rows: Array<Record<string, unknown>>;
+  nextId: number;
+  pkKey: string | null;
+  columnsByRef: Map<object, ColumnMeta>;
+  columnsBySqlName: Map<string, ColumnMeta>;
+  columnsByKey: Map<string, ColumnMeta>;
+}
+
+function createInMemoryDrizzleMock(): NodePgDatabase<typeof schema> {
+  const tables = new Map<string, TableMeta>();
+  const globalColumnToKey = new Map<object, string>();
+
+  for (const exportVal of Object.values(schema)) {
+    if (!exportVal || typeof exportVal !== 'object' || !isTable(exportVal)) {
+      continue;
+    }
+    const tableName = getTableName(exportVal);
+    const meta: TableMeta = {
+      name: tableName,
+      rows: [],
+      nextId: 1,
+      pkKey: null,
+      columnsByRef: new Map(),
+      columnsBySqlName: new Map(),
+      columnsByKey: new Map(),
+    };
+
+    for (const [key, col] of Object.entries(exportVal)) {
+      if (!col || typeof col !== 'object' || !('name' in col)) continue;
+      const typedCol = col as {
+        name?: string;
+        primary?: boolean;
+        hasDefault?: boolean;
+        default?: unknown;
+        dataType?: string;
+        columnType?: string;
+      };
+      if (typeof typedCol.name !== 'string') continue;
+      const colMeta: ColumnMeta = {
+        key,
+        primary: Boolean(typedCol.primary),
+        hasDefault: Boolean(typedCol.hasDefault),
+        defaultValue: typedCol.default,
+        isDate: typedCol.dataType === 'date' || typedCol.columnType === 'PgTimestamp',
+      };
+      if (colMeta.primary) {
+        meta.pkKey = key;
+      }
+      meta.columnsByRef.set(col, colMeta);
+      meta.columnsBySqlName.set(typedCol.name, colMeta);
+      meta.columnsByKey.set(key, colMeta);
+      globalColumnToKey.set(col, key);
+    }
+
+    tables.set(tableName, meta);
+  }
+
+  const getMeta = (table: unknown): TableMeta => {
+    const name = isTable(table) ? getTableName(table) : String(table);
+    let meta = tables.get(name);
+    if (!meta) {
+      meta = {
+        name,
+        rows: [],
+        nextId: 1,
+        pkKey: 'id',
+        columnsByRef: new Map(),
+        columnsBySqlName: new Map(),
+        columnsByKey: new Map(),
+      };
+      tables.set(name, meta);
+    }
+    return meta;
+  };
+
+  const resolveColumnKey = (meta: TableMeta, col: unknown): string | null => {
+    if (!col || typeof col !== 'object') return null;
+    const byRef = meta.columnsByRef.get(col) ?? globalColumnToKey.get(col);
+    if (typeof byRef === 'string') return byRef;
+    if (byRef && typeof byRef === 'object' && 'key' in byRef) return byRef.key;
+    const sqlName = (col as { name?: string }).name;
+    if (sqlName) {
+      return meta.columnsBySqlName.get(sqlName)?.key ?? sqlName;
+    }
+    return null;
+  };
+
+  const evaluateWhere = (
+    row: Record<string, unknown>,
+    expr: SQL | undefined,
+    meta: TableMeta
+  ): boolean => {
+    if (!expr) return true;
+    const chunks = (expr as unknown as { queryChunks?: unknown[] }).queryChunks;
+    if (!Array.isArray(chunks)) return true;
+
+    const nestedSqls = chunks.filter(
+      (c): c is SQL => Boolean(c && typeof c === 'object' && 'queryChunks' in c)
+    );
+    if (nestedSqls.length > 0) {
+      const hasOr = chunks.some(
+        (c) =>
+          Boolean(c && typeof c === 'object' && 'value' in c) &&
+          Array.isArray((c as { value?: unknown[] }).value) &&
+          (c as { value: string[] }).value.some((v) => v.toLowerCase().includes(' or '))
+      );
+      return hasOr
+        ? nestedSqls.some((sub) => evaluateWhere(row, sub, meta))
+        : nestedSqls.every((sub) => evaluateWhere(row, sub, meta));
+    }
+
+    const colChunk = chunks.find(
+      (c) => Boolean(c && typeof c === 'object' && 'name' in c && 'table' in c)
+    );
+    const key = resolveColumnKey(meta, colChunk);
+    if (!key) return true;
+
+    const arrayParamChunk = chunks.find((c) => Array.isArray(c)) as
+      | Array<{ value?: unknown }>
+      | undefined;
+    if (arrayParamChunk) {
+      const allowed = arrayParamChunk.map((p) => (p && typeof p === 'object' && 'value' in p ? p.value : p));
+      return allowed.includes(row[key]);
+    }
+
+    const paramChunk = chunks.find(
+      (c) =>
+        Boolean(c && typeof c === 'object' && c.constructor?.name === 'Param' && 'value' in c)
+    ) as { value?: unknown } | undefined;
+    if (paramChunk) {
+      return row[key] === paramChunk.value;
+    }
+
+    return true;
+  };
+
+  const applyOrdering = (
+    rows: Array<Record<string, unknown>>,
+    orderExprs: unknown[],
+    meta: TableMeta
+  ) => {
+    if (orderExprs.length === 0) return rows;
+    const sorted = [...rows];
+    sorted.sort((a, b) => {
+      for (const expr of orderExprs) {
+        let key: string | null = null;
+        let isDesc = false;
+        if (expr && typeof expr === 'object' && 'queryChunks' in expr) {
+          const chunks = (expr as { queryChunks: unknown[] }).queryChunks;
+          const colChunk = chunks.find(
+            (c) => Boolean(c && typeof c === 'object' && 'name' in c && 'table' in c)
+          );
+          key = resolveColumnKey(meta, colChunk);
+          isDesc = chunks.some(
+            (c) =>
+              Boolean(c && typeof c === 'object' && 'value' in c) &&
+              Array.isArray((c as { value?: unknown[] }).value) &&
+              (c as { value: string[] }).value.some((v) => v.toLowerCase().includes('desc'))
+          );
+        } else {
+          key = resolveColumnKey(meta, expr);
+        }
+        if (!key) continue;
+        const av = a[key];
+        const bv = b[key];
+        const aNum = av instanceof Date ? av.getTime() : typeof av === 'number' ? av : String(av ?? '');
+        const bNum = bv instanceof Date ? bv.getTime() : typeof bv === 'number' ? bv : String(bv ?? '');
+        if (aNum < bNum) return isDesc ? 1 : -1;
+        if (aNum > bNum) return isDesc ? -1 : 1;
+      }
+      return 0;
+    });
+    return sorted;
+  };
+
+  const projectRow = (
+    row: Record<string, unknown>,
+    projection: Record<string, unknown> | undefined,
+    meta: TableMeta
+  ) => {
+    if (!projection) return { ...row };
+    const out: Record<string, unknown> = {};
+    for (const [alias, col] of Object.entries(projection)) {
+      const key = resolveColumnKey(meta, col) ?? alias;
+      out[alias] = row[key];
+    }
+    return out;
+  };
+
+  const makeRowWithDefaults = (meta: TableMeta, input: Record<string, unknown>) => {
+    const row: Record<string, unknown> = {};
+    for (const [key, colMeta] of meta.columnsByKey.entries()) {
+      if (input[key] !== undefined) {
+        row[key] = input[key];
+      } else if (colMeta.primary) {
+        row[key] = meta.nextId++;
+      } else if (colMeta.hasDefault) {
+        if (colMeta.isDate) {
+          row[key] = new Date();
+        } else if (colMeta.defaultValue !== undefined) {
+          row[key] = colMeta.defaultValue;
+        } else {
+          row[key] = null;
+        }
+      } else {
+        row[key] = null;
+      }
+    }
+    for (const [k, v] of Object.entries(input)) {
+      if (row[k] === undefined) {
+        row[k] = v;
+      }
+    }
+    return row;
+  };
+
+  const mockDb: Record<string, unknown> = {
+    select(projection?: Record<string, unknown>) {
+      return {
+        from(table: unknown) {
+          const meta = getMeta(table);
+          let whereExpr: SQL | undefined;
+          let orderExprs: unknown[] = [];
+          let limitCount: number | undefined;
+
+          const run = async () => {
+            let result = meta.rows.filter((r) => evaluateWhere(r, whereExpr, meta));
+            result = applyOrdering(result, orderExprs, meta);
+            if (typeof limitCount === 'number') {
+              result = result.slice(0, limitCount);
+            }
+            return result.map((r) => projectRow(r, projection, meta));
+          };
+
+          const builder = {
+            where(cond: SQL | undefined) {
+              whereExpr = cond;
+              return builder;
+            },
+            orderBy(...cols: unknown[]) {
+              orderExprs = cols;
+              return builder;
+            },
+            limit(n: number) {
+              limitCount = n;
+              return builder;
+            },
+            then<TResult1 = unknown, TResult2 = never>(
+              onfulfilled?: ((value: unknown[]) => TResult1 | PromiseLike<TResult1>) | null,
+              onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
+            ) {
+              return run().then(onfulfilled, onrejected);
+            },
+          };
+          return builder;
+        },
+      };
+    },
+
+    insert(table: unknown) {
+      const meta = getMeta(table);
+      return {
+        values(input: Record<string, unknown> | Array<Record<string, unknown>>) {
+          const items = Array.isArray(input) ? input : [input];
+          let conflictCfg: { target?: unknown; set?: Record<string, unknown> } | null = null;
+          let cachedExec: Promise<Array<Record<string, unknown>>> | null = null;
+
+          const exec = () => {
+            if (!cachedExec) {
+              cachedExec = Promise.resolve().then(() => {
+                const affected: Array<Record<string, unknown>> = [];
+                const targetKey = conflictCfg?.target
+                  ? resolveColumnKey(meta, conflictCfg.target)
+                  : null;
+
+                for (const item of items) {
+                  if (targetKey && conflictCfg?.set) {
+                    const existing = meta.rows.find((r) => r[targetKey] === item[targetKey]);
+                    if (existing) {
+                      for (const [k, v] of Object.entries(conflictCfg.set)) {
+                        if (v !== undefined) existing[k] = v;
+                      }
+                      affected.push({ ...existing });
+                      continue;
+                    }
+                  }
+                  const created = makeRowWithDefaults(meta, item);
+                  meta.rows.push(created);
+                  affected.push({ ...created });
+                }
+                return affected;
+              });
+            }
+            return cachedExec;
+          };
+
+          const builder = {
+            onConflictDoUpdate(cfg: { target?: unknown; set?: Record<string, unknown> }) {
+              conflictCfg = cfg;
+              return builder;
+            },
+            returning() {
+              return exec();
+            },
+            then<TResult1 = unknown, TResult2 = never>(
+              onfulfilled?: ((value: unknown[]) => TResult1 | PromiseLike<TResult1>) | null,
+              onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
+            ) {
+              return exec().then(onfulfilled, onrejected);
+            },
+          };
+          return builder;
+        },
+      };
+    },
+
+    update(table: unknown) {
+      const meta = getMeta(table);
+      return {
+        set(updates: Record<string, unknown>) {
+          let whereExpr: SQL | undefined;
+          let cachedExec: Promise<Array<Record<string, unknown>>> | null = null;
+
+          const exec = () => {
+            if (!cachedExec) {
+              cachedExec = Promise.resolve().then(() => {
+                const updatedRows: Array<Record<string, unknown>> = [];
+                for (const row of meta.rows) {
+                  if (evaluateWhere(row, whereExpr, meta)) {
+                    for (const [k, v] of Object.entries(updates)) {
+                      if (v !== undefined) {
+                        row[k] = v;
+                      }
+                    }
+                    updatedRows.push({ ...row });
+                  }
+                }
+                return updatedRows;
+              });
+            }
+            return cachedExec;
+          };
+
+          const builder = {
+            where(cond: SQL | undefined) {
+              whereExpr = cond;
+              return builder;
+            },
+            returning() {
+              return exec();
+            },
+            then<TResult1 = unknown, TResult2 = never>(
+              onfulfilled?: ((value: unknown[]) => TResult1 | PromiseLike<TResult1>) | null,
+              onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
+            ) {
+              return exec().then(onfulfilled, onrejected);
+            },
+          };
+          return builder;
+        },
+      };
+    },
+
+    delete(table: unknown) {
+      const meta = getMeta(table);
+      let whereExpr: SQL | undefined;
+      let cachedExec: Promise<Array<Record<string, unknown>>> | null = null;
+
+      const exec = () => {
+        if (!cachedExec) {
+          cachedExec = Promise.resolve().then(() => {
+            const deleted: Array<Record<string, unknown>> = [];
+            const remaining: Array<Record<string, unknown>> = [];
+            for (const row of meta.rows) {
+              if (evaluateWhere(row, whereExpr, meta)) {
+                deleted.push({ ...row });
+              } else {
+                remaining.push(row);
+              }
+            }
+            meta.rows = remaining;
+            return deleted;
+          });
+        }
+        return cachedExec;
+      };
+
+      const builder = {
+        where(cond: SQL | undefined) {
+          whereExpr = cond;
+          return builder;
+        },
+        returning() {
+          return exec();
+        },
+        then<TResult1 = unknown, TResult2 = never>(
+          onfulfilled?: ((value: unknown[]) => TResult1 | PromiseLike<TResult1>) | null,
+          onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
+        ) {
+          return exec().then(onfulfilled, onrejected);
+        },
+      };
+      return builder;
+    },
+
+    async transaction<T>(cb: (tx: NodePgDatabase<typeof schema>) => Promise<T>): Promise<T> {
+      return cb(mockDb as unknown as NodePgDatabase<typeof schema>);
+    },
+
+    query: new Proxy(
+      {},
+      {
+        get: () => ({
+          findMany: async () => [],
+          findFirst: async () => null,
+          findUnique: async () => null,
+          create: async (d: { data?: unknown }) => d?.data ?? {},
+          update: async (d: { data?: unknown }) => d?.data ?? {},
+          delete: async () => ({}),
+        }),
+      }
+    ),
+  };
+
+  return mockDb as unknown as NodePgDatabase<typeof schema>;
+}
+
+let db: NodePgDatabase<typeof schema>;
+try {
+  if (!hasDatabaseConfig()) {
+    throw new Error('No PostgreSQL host configured');
+  }
+  const pool = createPool();
+  db = drizzle(pool, { schema });
+} catch {
+  console.warn('[AI Studio] Database not connected — using in-memory mock');
+  db = createInMemoryDrizzleMock();
+}
+
+export { db };

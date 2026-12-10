@@ -479,7 +479,7 @@ async function startServer() {
         res.status(400).json({ error: 'Geçersiz blok kimliği.' });
         return;
       }
-      const { durum, dersAdi, sureDk, konuNotu } = req.body ?? {};
+      const { durum, dersAdi, sureDk, konuNotu, baslangicZamani } = req.body ?? {};
       const validStatuses = new Set(['bekliyor', 'tamamlandi', 'atlandi']);
       if (durum !== undefined && (typeof durum !== 'string' || !validStatuses.has(durum))) {
         res.status(400).json({ error: 'Geçersiz çalışma bloğu durumu.' });
@@ -493,14 +493,23 @@ async function startServer() {
         res.status(400).json({ error: 'Geçerli bir çalışma süresi (dk) giriniz.' });
         return;
       }
+      let parsedStartDate: Date | undefined;
+      if (baslangicZamani !== undefined) {
+        if (typeof baslangicZamani !== 'string' || Number.isNaN(Date.parse(baslangicZamani))) {
+          res.status(400).json({ error: 'Geçerli bir başlangıç zamanı giriniz.' });
+          return;
+        }
+        parsedStartDate = new Date(baslangicZamani);
+      }
 
       const updated = await updateStudyBlock(user.id, blockId, {
         ...(durum ? { durum: durum as StudyBlock['durum'] } : {}),
         ...(typeof dersAdi === 'string' ? { dersAdi: dersAdi.trim().slice(0, 80) } : {}),
         ...(typeof sureDk === 'number'
-          ? { sureDk: Math.max(10, Math.min(180, Math.round(sureDk))) }
+          ? { sureDk: Math.max(15, Math.min(120, Math.round(sureDk))) }
           : {}),
         ...(typeof konuNotu === 'string' ? { konuNotu: konuNotu.trim().slice(0, 300) } : {}),
+        ...(parsedStartDate ? { baslangicZamani: parsedStartDate } : {}),
       });
       if (!updated) {
         res.status(404).json({ error: 'Çalışma bloğu bulunamadı.' });
@@ -1854,11 +1863,17 @@ async function startServer() {
     }
   });
 
+  const httpServer = http.createServer(app);
+
   // Vite dev middleware veya production static build
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR !== 'true',
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1870,7 +1885,6 @@ async function startServer() {
     });
   }
 
-  const httpServer = http.createServer(app);
   const liveCoachWss = createLiveCoachWebSocketServer();
   attachWebSocketHub(httpServer, { '/ws/live': liveCoachWss });
 

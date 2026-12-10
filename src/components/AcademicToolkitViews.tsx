@@ -4,13 +4,14 @@
 // 2. Yanlış Soru Kutusu & 3-7-21 Gün Aralıklı Tekrar
 // 3. YKS / LGS / Lise Müfredatı Konu İlerleme Haritası
 
-import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   BookOpen,
   CalendarPlus,
   CheckCircle2,
   FileUp,
   Layers,
+  Loader2,
   Plus,
   RotateCcw,
   Trash2,
@@ -74,6 +75,10 @@ export function TrialExamsSection({
     }))
   );
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmittingExam, setIsSubmittingExam] = useState(false);
+  const [isBoosting, setIsBoosting] = useState(false);
+  const examLockRef = useRef(false);
+  const boostLockRef = useRef(false);
 
   const summary = useMemo(() => summarizeTrialExams(exams), [exams]);
   const sortedExams = useMemo(
@@ -98,6 +103,7 @@ export function TrialExamsSection({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (examLockRef.current || isSubmittingExam) return;
     setFormError(null);
     if (sinavAdi.trim().length < 2) {
       setFormError('Lütfen deneme sınavı adını girin (örn. TYT Genel #3).');
@@ -108,14 +114,52 @@ export function TrialExamsSection({
       setFormError('En az bir ders sonucu girmelisiniz.');
       return;
     }
-    onAddExam({
-      sinavAdi: sinavAdi.trim(),
-      sinavTipi,
-      tarih,
-      rows: validRows,
-    });
-    setSinavAdi('');
-    setShowForm(false);
+    const invalidRow = validRows.find(
+      (r) =>
+        r.dogru < 0 ||
+        r.dogru > 120 ||
+        r.yanlis < 0 ||
+        r.yanlis > 120 ||
+        r.bos < 0 ||
+        r.bos > 120 ||
+        !Number.isFinite(r.dogru) ||
+        !Number.isFinite(r.yanlis) ||
+        !Number.isFinite(r.bos)
+    );
+    if (invalidRow) {
+      setFormError(`${invalidRow.dersAdi} satırında Doğru, Yanlış ve Boş sayıları 0 ile 120 arasında olmalıdır.`);
+      return;
+    }
+
+    examLockRef.current = true;
+    setIsSubmittingExam(true);
+    try {
+      onAddExam({
+        sinavAdi: sinavAdi.trim(),
+        sinavTipi,
+        tarih,
+        rows: validRows,
+      });
+      setSinavAdi('');
+      setShowForm(false);
+    } finally {
+      window.setTimeout(() => {
+        examLockRef.current = false;
+        setIsSubmittingExam(false);
+      }, 150);
+    }
+  };
+
+  const handleBoostSafe = async (subject: string) => {
+    if (boostLockRef.current || isBoosting) return;
+    boostLockRef.current = true;
+    setIsBoosting(true);
+    try {
+      await onBoostSubjectBlock(subject);
+    } finally {
+      boostLockRef.current = false;
+      setIsBoosting(false);
+    }
   };
 
   const liveTotalNet = useMemo(
@@ -188,8 +232,9 @@ export function TrialExamsSection({
             {summary.weakestSubject && (
               <button
                 type="button"
-                onClick={() => void onBoostSubjectBlock(summary.weakestSubject!)}
-                className="rounded-lg border border-sky-700 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#0a1929] dark:text-sky-300"
+                disabled={isBoosting}
+                onClick={() => void handleBoostSafe(summary.weakestSubject!)}
+                className="min-h-[40px] rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#0a1929] dark:text-sky-300 disabled:opacity-60"
               >
                 +50 dk Tekrar Ekle
               </button>
@@ -201,6 +246,7 @@ export function TrialExamsSection({
       {/* Yeni Deneme Formu */}
       {showForm && (
         <form
+          noValidate
           onSubmit={handleSubmit}
           className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#11161f]"
         >
@@ -272,7 +318,7 @@ export function TrialExamsSection({
                       { dersAdi: '', dogru: 0, yanlis: 0, bos: 0 },
                     ])
                   }
-                  className="text-xs font-semibold text-sky-800 hover:underline dark:text-sky-300"
+                  className="min-h-[40px] px-2 text-xs font-semibold text-sky-800 hover:underline dark:text-sky-300"
                 >
                   + Ders Satırı Ekle
                 </button>
@@ -370,9 +416,9 @@ export function TrialExamsSection({
                             setRows((prev) => prev.filter((_, i) => i !== idx))
                           }
                           aria-label={`${row.dersAdi || 'Ders'} satırını kaldır`}
-                          className="rounded-lg border border-slate-300 p-1.5 text-slate-600 hover:bg-red-50 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-300"
+                          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-300 p-2 text-slate-600 hover:bg-red-50 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-300"
                         >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
                       )}
                     </div>
@@ -393,9 +439,11 @@ export function TrialExamsSection({
               </span>
               <button
                 type="submit"
-                className="rounded-lg bg-sky-800 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 min-h-[40px]"
+                disabled={isSubmittingExam}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 min-h-[40px] disabled:opacity-60"
               >
-                Denemeyi Kaydet
+                {isSubmittingExam && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                {isSubmittingExam ? 'Kaydediliyor...' : 'Denemeyi Kaydet'}
               </button>
             </div>
           </div>
@@ -434,7 +482,7 @@ export function TrialExamsSection({
                     type="button"
                     onClick={() => onDeleteExam(exam.id)}
                     aria-label={`${exam.sinavAdi} sınavını sil`}
-                    className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-400"
+                    className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-500 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-400"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -494,6 +542,10 @@ export function MistakeBoxSection({
   const [notMetni, setNotMetni] = useState('');
   const [gorselUrl, setGorselUrl] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmittingCard, setIsSubmittingCard] = useState(false);
+  const [schedulingCardId, setSchedulingCardId] = useState<string | null>(null);
+  const cardLockRef = useRef(false);
+  const scheduleLockRef = useRef(false);
 
   const dueCount = useMemo(
     () => cards.filter((c) => isMistakeReviewDue(c)).length,
@@ -520,22 +572,44 @@ export function MistakeBoxSection({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (cardLockRef.current || isSubmittingCard) return;
     setFormError(null);
     if (!konu.trim() || !notMetni.trim()) {
       setFormError('Konu adı ve kısa çözüm notu gereklidir.');
       return;
     }
-    onAddCard({
-      dersAdi,
-      konu,
-      hataNedeni,
-      notMetni,
-      gorselUrl,
-    });
-    setKonu('');
-    setNotMetni('');
-    setGorselUrl(null);
-    setShowForm(false);
+    cardLockRef.current = true;
+    setIsSubmittingCard(true);
+    try {
+      onAddCard({
+        dersAdi,
+        konu,
+        hataNedeni,
+        notMetni,
+        gorselUrl,
+      });
+      setKonu('');
+      setNotMetni('');
+      setGorselUrl(null);
+      setShowForm(false);
+    } finally {
+      window.setTimeout(() => {
+        cardLockRef.current = false;
+        setIsSubmittingCard(false);
+      }, 150);
+    }
+  };
+
+  const handleScheduleSafe = async (cardId: string) => {
+    if (scheduleLockRef.current || schedulingCardId !== null) return;
+    scheduleLockRef.current = true;
+    setSchedulingCardId(cardId);
+    try {
+      await onScheduleReview(cardId);
+    } finally {
+      scheduleLockRef.current = false;
+      setSchedulingCardId(null);
+    }
   };
 
   return (
@@ -588,6 +662,7 @@ export function MistakeBoxSection({
 
       {showForm && (
         <form
+          noValidate
           onSubmit={handleSubmit}
           className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#11161f]"
         >
@@ -672,7 +747,7 @@ export function MistakeBoxSection({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200">
+              <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200">
                 <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
                 {gorselUrl ? 'Görsel Eklendi' : 'Soru Fotoğrafı Ekle (Opsiyonel)'}
                 <input
@@ -684,9 +759,11 @@ export function MistakeBoxSection({
               </label>
               <button
                 type="submit"
-                className="rounded-lg bg-sky-800 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 min-h-[40px]"
+                disabled={isSubmittingCard}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 min-h-[40px] disabled:opacity-60"
               >
-                Yanlış Kutusuna Kaydet
+                {isSubmittingCard && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                {isSubmittingCard ? 'Kaydediliyor...' : 'Yanlış Kutusuna Kaydet'}
               </button>
             </div>
             {formError && (
@@ -736,9 +813,9 @@ export function MistakeBoxSection({
                     type="button"
                     onClick={() => onDeleteCard(card.id)}
                     aria-label={`${card.konu} kartını sil`}
-                    className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-400"
+                    className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-500 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-400"
                   >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -765,16 +842,21 @@ export function MistakeBoxSection({
                       <>
                         <button
                           type="button"
-                          onClick={() => void onScheduleReview(card.id)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                          disabled={schedulingCardId === card.id}
+                          onClick={() => void handleScheduleSafe(card.id)}
+                          className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 disabled:opacity-60"
                         >
-                          <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          {schedulingCardId === card.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
                           Programa Ekle (25 dk)
                         </button>
                         <button
                           type="button"
                           onClick={() => onAdvanceStage(card.id)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-800 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-900"
+                          className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                           Tekrarı Tamamla
@@ -910,7 +992,7 @@ export function CurriculumProgressSection({
                 <button
                   type="button"
                   onClick={() => void onAddTopicBlock(topic.dersAdi, topic.konu)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                 >
                   <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                   Programa Ekle

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Loader2,
   Lock,
   Pause,
   Play,
@@ -107,13 +108,27 @@ export function FocusModeView({
     (p) => p.durum === 'bekliyor'
   );
 
+  const prevBlockIdRef = useRef<number | null>(selectedBlock?.blockId ?? null);
+  const prevSureDkRef = useRef<number>(selectedBlock?.sureDk ?? 50);
+
   useEffect(() => {
-    setIsRunning(false);
-    setRemainingSeconds((selectedBlock?.sureDk ?? 50) * 60);
-    setDistractionCount(0);
-    setWarnings([]);
-    setShowEarlyStopModal(false);
-  }, [selectedBlock?.blockId, selectedBlock?.sureDk]);
+    const nextId = selectedBlock?.blockId ?? null;
+    const nextSureDk = selectedBlock?.sureDk ?? 50;
+    if (prevBlockIdRef.current !== nextId) {
+      prevBlockIdRef.current = nextId;
+      prevSureDkRef.current = nextSureDk;
+      setIsRunning(false);
+      setRemainingSeconds(nextSureDk * 60);
+      setDistractionCount(0);
+      setWarnings([]);
+      setShowEarlyStopModal(false);
+    } else if (prevSureDkRef.current !== nextSureDk) {
+      prevSureDkRef.current = nextSureDk;
+      if (!isRunning) {
+        setRemainingSeconds(nextSureDk * 60);
+      }
+    }
+  }, [selectedBlock?.blockId, selectedBlock?.sureDk, isRunning]);
 
   useEffect(() => {
     onRunningChange(isRunning);
@@ -176,7 +191,7 @@ export function FocusModeView({
 
     const recordWarning = (reason: string) => {
       const now = Date.now();
-      if (now - lastBlurTimestampRef.current < 1500) return;
+      if (now - lastBlurTimestampRef.current < 600) return;
       lastBlurTimestampRef.current = now;
 
       const timeStr = formatTimeWithSeconds24h(now);
@@ -186,7 +201,7 @@ export function FocusModeView({
     };
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
+      if (document.hidden || document.visibilityState === 'hidden') {
         recordWarning('Başka sekmeye veya uygulamaya geçildi (visibilitychange)');
       }
     };
@@ -203,6 +218,17 @@ export function FocusModeView({
       window.removeEventListener('blur', handleWindowBlur);
     };
   }, [isRunning]);
+
+  useEffect(() => {
+    if (!showEarlyStopModal) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSaving) {
+        setShowEarlyStopModal(false);
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [showEarlyStopModal, isSaving]);
 
   const elapsedSeconds = Math.max(0, targetSeconds - remainingSeconds);
   const progressPct =
@@ -309,7 +335,7 @@ export function FocusModeView({
         <button
           type="button"
           onClick={() => setShowSmartBreak(true)}
-          className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+          className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
         >
           Akıllı Mola Egzersizini Aç ({profile.molaSuresiDk} dk)
         </button>
@@ -442,7 +468,7 @@ export function FocusModeView({
                           key={opt.id}
                           type="button"
                           onClick={() => handleSoundSelect(opt.id)}
-                          className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+                          className={`min-h-[40px] rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                             active
                               ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
                               : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-500'
@@ -525,16 +551,19 @@ export function FocusModeView({
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
+                        disabled={isSaving}
                         onClick={() => setShowEarlyStopModal(false)}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300"
+                        className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300 disabled:opacity-60"
                       >
                         Vazgeç
                       </button>
                       <button
                         type="button"
+                        disabled={isSaving}
                         onClick={handleConfirmEarlyStop}
-                        className="rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60"
                       >
+                        {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                         {hasLinkedParent ? 'Veliden Onay İste' : 'Kesintiyi Kaydet'}
                       </button>
                     </div>
@@ -565,7 +594,7 @@ export function FocusModeView({
               İzlenen liste: {blockedSites.join(' · ')}
             </p>
 
-            <form onSubmit={handleCheckDistractionSite} className="mt-4 flex flex-col sm:flex-row gap-2">
+            <form noValidate onSubmit={handleCheckDistractionSite} className="mt-4 flex flex-col sm:flex-row gap-2">
               <label htmlFor="distraction-url-input" className="sr-only">
                 Site adresi test et
               </label>
@@ -575,11 +604,11 @@ export function FocusModeView({
                 value={simulatedUrl}
                 onChange={(e) => setSimulatedUrl(e.target.value)}
                 placeholder="Örn: instagram.com veya youtube.com"
-                className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+                className="w-full min-h-[40px] sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
               />
               <button
                 type="submit"
-                className="rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[38px]"
+                className="rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
               >
                 Kontrol Et
               </button>

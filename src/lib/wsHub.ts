@@ -21,6 +21,13 @@ export function attachWebSocketHub(
 
   httpServer.on('upgrade', (req, socket, head) => {
     try {
+      const wsProtocols = String(req.headers['sec-websocket-protocol'] || '')
+        .split(',')
+        .map((p) => p.trim());
+      if (wsProtocols.includes('vite-hmr') || wsProtocols.includes('vite-ping')) {
+        return;
+      }
+
       const { pathname } = new URL(req.url || '/', 'http://localhost');
       if (pathname === '/ws') {
         wss.handleUpgrade(req, socket, head, (ws) => {

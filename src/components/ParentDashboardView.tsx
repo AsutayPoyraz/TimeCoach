@@ -2,8 +2,8 @@
 // Veli rolü ana ekranı: A3 Odak oturumu kapatma onay istekleri (canlı WebSocket),
 // 6 haneli davet koduyla öğrenci bağlama ve haftalık ilerleme özeti.
 
-import { useMemo, useState, type FormEvent } from 'react';
-import { BellRing, Check, Download, Link2, Printer, ShieldCheck, X } from 'lucide-react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { BellRing, Check, Download, Link2, Loader2, Printer, ShieldCheck, X } from 'lucide-react';
 import type {
   FocusApprovalRequest,
   ParentStudentSummary,
@@ -59,22 +59,48 @@ export function ParentDashboardView({
   const [code, setCode] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [noteByRequestId, setNoteByRequestId] = useState<Record<number, string>>({});
+  const [isRedeeming, setIsRedeeming] = useState(false);
+  const [resolvingId, setResolvingId] = useState<number | null>(null);
+  const redeemLockRef = useRef(false);
+  const resolveLockRef = useRef(false);
 
   const pendingApprovals = pendingFocusApprovals.filter((r) => r.durum === 'bekliyor');
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (redeemLockRef.current || isRedeeming || isBusy) return;
     setLocalError(null);
     const trimmed = code.trim();
     if (!/^\d{6}$/.test(trimmed)) {
       setLocalError('Lütfen öğrenciden aldığınız 6 haneli sayısal kodu girin.');
       return;
     }
+    redeemLockRef.current = true;
+    setIsRedeeming(true);
     try {
       await onRedeemCode(trimmed);
       setCode('');
     } catch {
       // Hata banner'ı üst kancada yönetilir
+    } finally {
+      redeemLockRef.current = false;
+      setIsRedeeming(false);
+    }
+  };
+
+  const handleResolveSafe = async (
+    istekId: number,
+    decision: 'onaylandi' | 'reddedildi',
+    veliNotu?: string
+  ) => {
+    if (resolveLockRef.current || resolvingId !== null) return;
+    resolveLockRef.current = true;
+    setResolvingId(istekId);
+    try {
+      await onResolveFocusApproval(istekId, decision, veliNotu);
+    } finally {
+      resolveLockRef.current = false;
+      setResolvingId(null);
     }
   };
 
@@ -162,31 +188,37 @@ export function ParentDashboardView({
                     placeholder="İsteğe bağlı veli notu (ör. 10 dk daha devam edelim)"
                     className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
                   />
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      disabled={resolvingId === req.istekId}
                       onClick={() =>
-                        onResolveFocusApproval(
+                        void handleResolveSafe(
                           req.istekId,
                           'onaylandi',
                           noteByRequestId[req.istekId]
                         )
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 min-h-[38px]"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 min-h-[40px] disabled:opacity-60"
                     >
-                      <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      {resolvingId === req.istekId ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
                       Onayla ve Kaydet
                     </button>
                     <button
                       type="button"
+                      disabled={resolvingId === req.istekId}
                       onClick={() =>
-                        onResolveFocusApproval(
+                        void handleResolveSafe(
                           req.istekId,
                           'reddedildi',
                           noteByRequestId[req.istekId]
                         )
                       }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 min-h-[38px]"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 min-h-[40px] disabled:opacity-60"
                     >
                       <X className="h-3.5 w-3.5" aria-hidden="true" />
                       Reddet (Devam Etsin)
@@ -211,7 +243,7 @@ export function ParentDashboardView({
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2 shrink-0">
+          <form noValidate onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2 shrink-0">
             <label htmlFor="parent-invite-code" className="sr-only">
               6 haneli bağlantı kodu
             </label>
@@ -221,17 +253,24 @@ export function ParentDashboardView({
               inputMode="numeric"
               maxLength={6}
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              onChange={(e) => {
+                setCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                if (localError) setLocalError(null);
+              }}
               placeholder="123456"
-              className="w-36 rounded-lg border border-slate-300 bg-white px-3 py-2 text-center font-mono-tabular text-sm tracking-widest text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+              className="w-36 min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-center font-mono-tabular text-sm tracking-widest text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
             />
             <button
               type="submit"
-              disabled={isBusy}
+              disabled={isBusy || isRedeeming}
               className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[40px]"
             >
-              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Öğrenciyi Bağla
+              {isRedeeming ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {isRedeeming ? 'Bağlanıyor...' : 'Öğrenciyi Bağla'}
             </button>
           </form>
         </div>
@@ -320,7 +359,7 @@ function ParentStudentCard({ student }: { student: ParentStudentSummary }) {
           <button
             type="button"
             onClick={handleDownloadWeeklyReport}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             Haftalık Karne İndir
@@ -328,7 +367,7 @@ function ParentStudentCard({ student }: { student: ParentStudentSummary }) {
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-800 dark:hover:bg-sky-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-800 dark:hover:bg-sky-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
           >
             <Printer className="h-3.5 w-3.5" aria-hidden="true" />
             Yazdır

@@ -90,7 +90,7 @@ export const PRESET_MESSAGES_100: PresetMessage[] = [
     kategori: 'motivasyon',
     baslik: 'Bir deneme kötü geçtiğinde günlerce kitap açamıyorum',
     cevapMetni:
-      'Tek bir deneme sınavını kimliğinin ve tüm geleceğinin ölçütü gibi görmek en küçük düşüşte moralini yerle bir eder. Deneme sınavları yargı makinesi değil, röntgen cihazıdır.\n\n• Kötü geçen denemeden hemen sonraki akşam ağır analiz yapmak yerine 2 saat mola verip duygusal yoğunluğun inmesini bekle.\n• Ertesi gün denemeyi "net kaç" diye değil, "bana hangi 2 konu eksiğini ücretsiz gösterdi" gözüyle incele.\n• En çok hata gelen tek bir konudan 30 dakikalık düzeltme çalışması yapmak çaresizlik hissini anında kontrol hissine çevirir.',
+      'Tek bir deneme sınavını kimliğinin ve tüm geleceğinin ölçütü gibi görmek en küçük düşüşte moralini yerle bir eder. Deneme sınavları yargı makinesi değil, röntgen cihazıdır.\n\n• Kötü geçen denemeden hemen sonraki akşam ağır analiz yapmak yerine 2 saat mola verip duygusal yoğunluğun inmesini bekle.\n• Ertesi gün denemeyi "net kaç" diye değil, "bana hangi 2 konu eksiğini açıkça gösterdi" gözüyle incele.\n• En çok hata gelen tek bir konudan 30 dakikalık düzeltme çalışması yapmak çaresizlik hissini anında kontrol hissine çevirir.',
   },
   {
     mesajId: 13,
@@ -350,7 +350,7 @@ export const PRESET_MESSAGES_100: PresetMessage[] = [
     kategori: 'kaygi',
     baslik: 'Yanlış sayım çok çıktığında moralim çok düşüyor, özgüvenim gidiyor',
     cevapMetni:
-      'Evde ve denemede yapılan her yanlış aslında sınav günü aynı hatayı yapmanı engelleyen ücretsiz bir sigortadır. Hiç yanlış yapmadan ilerlemek mümkün değildir.\n\n• Yanlışlarını "beceriksizlik" diye etiketlemek yerine bir mühendis gibi "hata türü" olarak sınıflandır.\n• Bir testte 5 yanlışın 3’ü dikkat hatasıysa konuyu aslında biliyorsun demektir; bu farkındalık özgüvenini hızla toplar.\n• Yanlış çözdüğün sorunun doğrusunu öğrenip 3 gün sonra tekrar çözebildiğinde o soru artık kalıcı netine dönüşür.',
+      'Evde ve denemede yapılan her yanlış aslında sınav günü aynı hatayı yapmanı engelleyen değerli bir sigortadır. Hiç yanlış yapmadan ilerlemek mümkün değildir.\n\n• Yanlışlarını "beceriksizlik" diye etiketlemek yerine bir mühendis gibi "hata türü" olarak sınıflandır.\n• Bir testte 5 yanlışın 3’ü dikkat hatasıysa konuyu aslında biliyorsun demektir; bu farkındalık özgüvenini hızla toplar.\n• Yanlış çözdüğün sorunun doğrusunu öğrenip 3 gün sonra tekrar çözebildiğinde o soru artık kalıcı netine dönüşür.',
   },
   {
     mesajId: 49,
@@ -708,7 +708,7 @@ export const PRESET_MESSAGES_100: PresetMessage[] = [
     kategori: 'sinav_strateji',
     baslik: 'MEB ders kitaplarını ve OGM Materyal sorularını çözmek gerçekten gerekli mi?',
     cevapMetni:
-      'Sınav sorularını hazırlayan komisyonların temel müfredat ve kazanım sınırı doğrudan MEB ders kitaplarıdır; özellikle Biyoloji, Kimya, Tarih, Coğrafya ve Felsefe’de birebir benzerlikler çok yüksektir.\n\n• Özellikle Fen ve Sosyal derslerinde okul kitaplarındaki "Okuma Parçası", "Etkinlik" ve "Ünite Sonu Değerlendirme" sorularını mutlaka tara.\n• OGM Materyal ve MEB Kazanım testleri hem ücretsiz hem de müfredat dışı detaya sapmadan net çizgiyi gösterir.\n• Piyasa kaynaklarında görüp paniklediğin aşırı uç bilgilerin hangisinin sınav kapsamı içinde olduğunu MEB kitabından kontrol edebilirsin.',
+      'Sınav sorularını hazırlayan komisyonların temel müfredat ve kazanım sınırı doğrudan MEB ders kitaplarıdır; özellikle Biyoloji, Kimya, Tarih, Coğrafya ve Felsefe’de birebir benzerlikler çok yüksektir.\n\n• Özellikle Fen ve Sosyal derslerinde okul kitaplarındaki "Okuma Parçası", "Etkinlik" ve "Ünite Sonu Değerlendirme" sorularını mutlaka tara.\n• OGM Materyal ve MEB Kazanım testleri hem erişilebilir hem de müfredat dışı detaya sapmadan net çizgiyi gösterir.\n• Piyasa kaynaklarında görüp paniklediğin aşırı uç bilgilerin hangisinin sınav kapsamı içinde olduğunu MEB kitabından kontrol edebilirsin.',
   },
   {
     mesajId: 99,

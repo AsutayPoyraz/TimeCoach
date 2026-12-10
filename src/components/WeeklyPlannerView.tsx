@@ -7,11 +7,15 @@ import {
   Calendar,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   Download,
+  Loader2,
+  Pencil,
   Play,
   Plus,
   Printer,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   AcademicToolkitState,
@@ -61,6 +65,15 @@ interface WeeklyPlannerViewProps {
     sureDk: number;
     molaDk: number;
   }) => Promise<unknown>;
+  onUpdateBlock?: (
+    blockId: number,
+    updates: {
+      dersAdi?: string;
+      konuNotu?: string;
+      baslangicZamani?: string;
+      sureDk?: number;
+    }
+  ) => Promise<unknown>;
   onDeleteBlock: (blockId: number) => Promise<void>;
   onRespondCoach: (logId: number, feedback: CoachFeedback) => Promise<StudyBlock | null>;
   onSaveAvailabilityAndGenerate: (haftalikMusaitlik: WeeklyAvailability) => Promise<void>;
@@ -114,6 +127,7 @@ export function WeeklyPlannerView({
   scrollToConfigTrigger = 0,
   onStartFocus,
   onAddBlock,
+  onUpdateBlock,
   onDeleteBlock,
   onRespondCoach,
   onSaveAvailabilityAndGenerate,
@@ -130,21 +144,44 @@ export function WeeklyPlannerView({
 }: WeeklyPlannerViewProps) {
   const initialAvail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
   const configSectionRef = useRef<HTMLFormElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
 
   const [sectionTab, setSectionTab] = useState<PlannerSectionTab>('schedule');
   const [filter, setFilter] = useState<FilterMode>('week');
+  const [showExportMenu, setShowExportMenu] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
   const [showExamForm, setShowExamForm] = useState(false);
   const [newExamTitle, setNewExamTitle] = useState('');
   const [newExamSubject, setNewExamSubject] = useState('Matematik');
   const [newExamDate, setNewExamDate] = useState(() => toYmdLocal(new Date()));
   const [newExamType, setNewExamType] = useState<'okul_yazilisi' | 'deneme'>('okul_yazilisi');
+  const [examFormError, setExamFormError] = useState<string | null>(null);
   const [dersAdi, setDersAdi] = useState('Matematik');
   const [konuNotu, setKonuNotu] = useState('');
   const [selectedCurriculumId, setSelectedCurriculumId] = useState('');
   const [sureDk, setSureDk] = useState(profile.oturumSuresiDk || 50);
   const [saat, setSaat] = useState('17:00');
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Yarış durumu kilitleri (Race condition & double-submit önleme)
+  const addBlockLockRef = useRef(false);
+  const [isSubmittingBlock, setIsSubmittingBlock] = useState(false);
+  const deleteBlockLockRef = useRef(false);
+  const [deletingBlockId, setDeletingBlockId] = useState<number | null>(null);
+  const configLockRef = useRef(false);
+  const [isSubmittingConfig, setIsSubmittingConfig] = useState(false);
+  const coachLockRef = useRef(false);
+  const [isRespondingCoach, setIsRespondingCoach] = useState(false);
+  const editLockRef = useRef(false);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  // Blok düzenleme modal durumu
+  const [editingBlock, setEditingBlock] = useState<StudyBlock | null>(null);
+  const [editDersAdi, setEditDersAdi] = useState('');
+  const [editKonuNotu, setEditKonuNotu] = useState('');
+  const [editSaat, setEditSaat] = useState('17:00');
+  const [editSureDk, setEditSureDk] = useState(50);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Haftalık Müsaitlik Penceresi & Dersler ve Haftalık Saat Hedefleri durumu
   const [musaitGunler, setMusaitGunler] = useState<number[]>(initialAvail.musaitGunler);
@@ -155,6 +192,35 @@ export function WeeklyPlannerView({
     initialAvail.dikkatDagiticiSiteler.join(', ')
   );
   const [planConfigError, setPlanConfigError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showExportMenu) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowExportMenu(false);
+    };
+    const handleOutside = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setShowExportMenu(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleOutside);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleOutside);
+    };
+  }, [showExportMenu]);
+
+  useEffect(() => {
+    if (!editingBlock) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSavingEdit) {
+        setEditingBlock(null);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [editingBlock, isSavingEdit]);
 
   useEffect(() => {
     const avail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
@@ -194,6 +260,7 @@ export function WeeklyPlannerView({
 
   const handlePlanConfigSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (configLockRef.current || isSubmittingConfig) return;
     setPlanConfigError(null);
 
     if (musaitGunler.length === 0) {
@@ -205,21 +272,35 @@ export function WeeklyPlannerView({
       setPlanConfigError('En az bir ders eklemelisin.');
       return;
     }
+    const invalidHours = validSubjects.find(
+      (d) => !Number.isFinite(d.haftalikSaatHedefi) || d.haftalikSaatHedefi < 1 || d.haftalikSaatHedefi > 25
+    );
+    if (invalidHours) {
+      setPlanConfigError(`${invalidHours.dersAdi} dersi için haftalık saat hedefi 1 ile 25 arasında olmalıdır.`);
+      return;
+    }
 
     const parsedSites = sitelerText
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
 
-    await onSaveAvailabilityAndGenerate({
-      musaitGunler,
-      baslangicSaati,
-      bitisSaati,
-      dersler: validSubjects,
-      dikkatDagiticiSiteler:
-        parsedSites.length > 0 ? parsedSites : DEFAULT_AVAILABILITY.dikkatDagiticiSiteler,
-    });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    configLockRef.current = true;
+    setIsSubmittingConfig(true);
+    try {
+      await onSaveAvailabilityAndGenerate({
+        musaitGunler,
+        baslangicSaati,
+        bitisSaati,
+        dersler: validSubjects,
+        dikkatDagiticiSiteler:
+          parsedSites.length > 0 ? parsedSites : DEFAULT_AVAILABILITY.dikkatDagiticiSiteler,
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      configLockRef.current = false;
+      setIsSubmittingConfig(false);
+    }
   };
 
   const todayKey = toDayKey(new Date().toISOString());
@@ -260,32 +341,125 @@ export function WeeklyPlannerView({
 
   const handleAddSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (addBlockLockRef.current || isSubmittingBlock) return;
     setFormError(null);
+
     if (!dersAdi.trim()) {
       setFormError('Lütfen bir ders adı girin.');
       return;
     }
+    const durationNum = Number(sureDk);
+    if (!Number.isFinite(durationNum) || durationNum < 15 || durationNum > 120) {
+      setFormError('Çalışma süresi 15 ile 120 dakika arasında olmalıdır.');
+      return;
+    }
+
     const [hh, mm] = saat.split(':').map(Number);
     const dt = new Date();
     dt.setHours(Number.isFinite(hh) ? hh : 17, Number.isFinite(mm) ? mm : 0, 0, 0);
 
-    await onAddBlock({
-      dersAdi: dersAdi.trim(),
-      konuNotu: konuNotu.trim() || 'Planlı bireysel çalışma',
-      baslangicZamani: dt.toISOString(),
-      sureDk: Math.max(15, Math.min(120, Number(sureDk) || 50)),
-      molaDk: profile.molaSuresiDk || 10,
-    });
+    addBlockLockRef.current = true;
+    setIsSubmittingBlock(true);
+    try {
+      await onAddBlock({
+        dersAdi: dersAdi.trim(),
+        konuNotu: konuNotu.trim() || 'Planlı bireysel çalışma',
+        baslangicZamani: dt.toISOString(),
+        sureDk: Math.round(durationNum),
+        molaDk: profile.molaSuresiDk || 10,
+      });
 
-    setKonuNotu('');
-    setShowAddForm(false);
+      setKonuNotu('');
+      setShowAddForm(false);
+    } finally {
+      addBlockLockRef.current = false;
+      setIsSubmittingBlock(false);
+    }
+  };
+
+  const openEditModal = (block: StudyBlock) => {
+    const dt = new Date(block.baslangicZamani);
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const mm = String(dt.getMinutes()).padStart(2, '0');
+    setEditingBlock(block);
+    setEditDersAdi(block.dersAdi);
+    setEditKonuNotu(block.konuNotu ?? '');
+    setEditSaat(`${hh}:${mm}`);
+    setEditSureDk(block.sureDk);
+    setEditError(null);
+  };
+
+  const handleEditSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingBlock || !onUpdateBlock || editLockRef.current || isSavingEdit) return;
+    setEditError(null);
+
+    if (!editDersAdi.trim()) {
+      setEditError('Lütfen ders adını boş bırakmayın.');
+      return;
+    }
+    const durationNum = Number(editSureDk);
+    if (!Number.isFinite(durationNum) || durationNum < 15 || durationNum > 120) {
+      setEditError('Çalışma süresi 15 ile 120 dakika arasında olmalıdır.');
+      return;
+    }
+
+    const [hh, mm] = editSaat.split(':').map(Number);
+    const dt = new Date(editingBlock.baslangicZamani);
+    dt.setHours(Number.isFinite(hh) ? hh : dt.getHours(), Number.isFinite(mm) ? mm : dt.getMinutes(), 0, 0);
+
+    editLockRef.current = true;
+    setIsSavingEdit(true);
+    try {
+      await onUpdateBlock(editingBlock.blockId, {
+        dersAdi: editDersAdi.trim(),
+        konuNotu: editKonuNotu.trim() || 'Planlı bireysel çalışma',
+        baslangicZamani: dt.toISOString(),
+        sureDk: Math.round(durationNum),
+      });
+      setEditingBlock(null);
+    } finally {
+      editLockRef.current = false;
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleDeleteBlockSafe = async (blockId: number) => {
+    if (deleteBlockLockRef.current || deletingBlockId !== null) return;
+    deleteBlockLockRef.current = true;
+    setDeletingBlockId(blockId);
+    try {
+      await onDeleteBlock(blockId);
+    } finally {
+      deleteBlockLockRef.current = false;
+      setDeletingBlockId(null);
+    }
   };
 
   const handleAcceptCoachAndStart = async () => {
-    if (!latestCoachLog) return;
-    const created = await onRespondCoach(latestCoachLog.logId, 'kabul_etti');
-    if (created) {
-      onStartFocus(created);
+    if (!latestCoachLog || coachLockRef.current || isRespondingCoach) return;
+    coachLockRef.current = true;
+    setIsRespondingCoach(true);
+    try {
+      const created = await onRespondCoach(latestCoachLog.logId, 'kabul_etti');
+      if (created) {
+        onStartFocus(created);
+      }
+    } finally {
+      coachLockRef.current = false;
+      setIsRespondingCoach(false);
+    }
+  };
+
+  const handleDeferCoachSafe = async () => {
+    if (!latestCoachLog || coachLockRef.current || isRespondingCoach) return;
+    coachLockRef.current = true;
+    setIsRespondingCoach(true);
+    try {
+      await onRespondCoach(latestCoachLog.logId, 'ertele');
+    } finally {
+      coachLockRef.current = false;
+      setIsRespondingCoach(false);
     }
   };
 
@@ -318,7 +492,15 @@ export function WeeklyPlannerView({
 
   const handleAddSchoolExam = (e: FormEvent) => {
     e.preventDefault();
-    if (!newExamTitle.trim()) return;
+    setExamFormError(null);
+    if (!newExamTitle.trim()) {
+      setExamFormError('Lütfen sınav veya yazılı başlığını girin.');
+      return;
+    }
+    if (!newExamDate) {
+      setExamFormError('Lütfen geçerli bir sınav tarihi seçin.');
+      return;
+    }
     onAddExamEvent({
       baslik: newExamTitle.trim(),
       dersAdi: newExamSubject.trim() || 'Genel',
@@ -330,16 +512,24 @@ export function WeeklyPlannerView({
   };
 
   const handleQuickSubjectBlock = async (subject: string, topicNote?: string) => {
-    const target = new Date();
-    target.setHours(Math.min(22, Math.max(17, target.getHours() + 1)), 0, 0, 0);
-    await onAddBlock({
-      dersAdi: subject,
-      konuNotu: topicNote ?? `${subject} konu ve soru tekrarı`,
-      baslangicZamani: target.toISOString(),
-      sureDk: profile.oturumSuresiDk || 50,
-      molaDk: profile.molaSuresiDk || 10,
-    });
-    setSectionTab('schedule');
+    if (addBlockLockRef.current || isSubmittingBlock) return;
+    addBlockLockRef.current = true;
+    setIsSubmittingBlock(true);
+    try {
+      const target = new Date();
+      target.setHours(Math.min(22, Math.max(17, target.getHours() + 1)), 0, 0, 0);
+      await onAddBlock({
+        dersAdi: subject,
+        konuNotu: topicNote ?? `${subject} konu ve soru tekrarı`,
+        baslangicZamani: target.toISOString(),
+        sureDk: profile.oturumSuresiDk || 50,
+        molaDk: profile.molaSuresiDk || 10,
+      });
+      setSectionTab('schedule');
+    } finally {
+      addBlockLockRef.current = false;
+      setIsSubmittingBlock(false);
+    }
   };
 
   return (
@@ -355,22 +545,51 @@ export function WeeklyPlannerView({
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2.5 print:hidden">
-          <button
-            type="button"
-            onClick={handleDownloadPrintableSchedule}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            Programı İndir
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
-          >
-            <Printer className="h-4 w-4" aria-hidden="true" />
-            Yazdır
-          </button>
+          <div ref={exportMenuRef} className="relative">
+            <button
+              type="button"
+              aria-expanded={showExportMenu}
+              aria-haspopup="menu"
+              onClick={() => setShowExportMenu((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              Dışa Aktar
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showExportMenu ? 'rotate-180' : ''}`} aria-hidden="true" />
+            </button>
+            {showExportMenu && (
+              <div
+                role="menu"
+                aria-label="Program dışa aktarma seçenekleri"
+                className="absolute left-0 sm:left-auto sm:right-0 z-30 mt-2 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-[#252d3d] dark:bg-[#11161f]"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    handleDownloadPrintableSchedule();
+                  }}
+                  className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-[#1a2230]"
+                >
+                  <Download className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                  Programı İndir (HTML)
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    window.print();
+                  }}
+                  className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-[#1a2230]"
+                >
+                  <Printer className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                  Yazdır
+                </button>
+              </div>
+            )}
+          </div>
           {sectionTab === 'schedule' && (
             <>
               <button
@@ -427,7 +646,7 @@ export function WeeklyPlannerView({
               role="tab"
               aria-selected={active}
               onClick={() => setSectionTab(tab.id)}
-              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors min-h-[38px] ${
+              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors min-h-[40px] ${
                 active
                   ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
                   : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
@@ -458,8 +677,11 @@ export function WeeklyPlannerView({
           </div>
           <button
             type="button"
-            onClick={() => setShowExamForm((v) => !v)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+            onClick={() => {
+              setShowExamForm((v) => !v);
+              setExamFormError(null);
+            }}
+            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
           >
             {showExamForm ? 'Vazgeç' : '+ Yazılı / Deneme Tarihi Ekle'}
           </button>
@@ -467,9 +689,15 @@ export function WeeklyPlannerView({
 
         {showExamForm && (
           <form
+            noValidate
             onSubmit={handleAddSchoolExam}
             className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-12 md:items-end dark:border-[#1f2633] dark:bg-[#07090d]"
           >
+            {examFormError && (
+              <p role="alert" className="md:col-span-12 text-xs font-medium text-red-700 dark:text-red-300">
+                {examFormError}
+              </p>
+            )}
             <div className="md:col-span-4">
               <label htmlFor="cal-title" className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
                 Sınav / Yazılı Başlığı
@@ -478,9 +706,12 @@ export function WeeklyPlannerView({
                 id="cal-title"
                 type="text"
                 value={newExamTitle}
-                onChange={(e) => setNewExamTitle(e.target.value)}
+                onChange={(e) => {
+                  setNewExamTitle(e.target.value);
+                  if (examFormError) setExamFormError(null);
+                }}
                 placeholder="Örn: Fizik 2. Yazılı"
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
               />
             </div>
             <div className="md:col-span-3">
@@ -492,7 +723,7 @@ export function WeeklyPlannerView({
                 type="text"
                 value={newExamSubject}
                 onChange={(e) => setNewExamSubject(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
               />
             </div>
             <div className="md:col-span-3">
@@ -504,7 +735,7 @@ export function WeeklyPlannerView({
                 type="date"
                 value={newExamDate}
                 onChange={(e) => setNewExamDate(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
               />
             </div>
             <div className="md:col-span-2 flex gap-2">
@@ -512,14 +743,14 @@ export function WeeklyPlannerView({
                 aria-label="Sınav türü"
                 value={newExamType}
                 onChange={(e) => setNewExamType(e.target.value as 'okul_yazilisi' | 'deneme')}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                className="w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2 py-2 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
               >
                 <option value="okul_yazilisi">Yazılı</option>
                 <option value="deneme">Deneme</option>
               </select>
               <button
                 type="submit"
-                className="rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-900 shrink-0"
+                className="min-h-[40px] rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 shrink-0"
               >
                 Ekle
               </button>
@@ -527,6 +758,11 @@ export function WeeklyPlannerView({
           </form>
         )}
 
+        {examCountdown.items.length === 0 ? (
+          <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
+            Yaklaşan yazılı veya deneme kaydı bulunmuyor. Yukarıdan yeni bir sınav tarihi ekleyebilirsin.
+          </p>
+        ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           {examCountdown.items.slice(0, 3).map((ev) => (
             <div
@@ -551,13 +787,14 @@ export function WeeklyPlannerView({
                   <>
                     <button
                       type="button"
+                      disabled={isSubmittingBlock}
                       onClick={() =>
                         void handleQuickSubjectBlock(
                           ev.dersAdi,
                           `Sınav Haftası Hazırlığı: ${ev.baslik}`
                         )
                       }
-                      className="text-[11px] font-semibold text-sky-800 hover:underline dark:text-sky-300"
+                      className="min-h-[40px] inline-flex items-center text-[11px] font-semibold text-sky-800 hover:underline dark:text-sky-300 disabled:opacity-50"
                     >
                       + Tekrar Bloğu Ekle
                     </button>
@@ -565,7 +802,7 @@ export function WeeklyPlannerView({
                       type="button"
                       onClick={() => onDeleteExamEvent(ev.id)}
                       aria-label={`${ev.baslik} tarihini sil`}
-                      className="text-[11px] text-slate-500 hover:text-red-700 dark:text-slate-400"
+                      className="min-h-[40px] inline-flex items-center px-1 text-[11px] text-slate-500 hover:text-red-700 dark:text-slate-400"
                     >
                       Kaldır
                     </button>
@@ -579,6 +816,7 @@ export function WeeklyPlannerView({
             </div>
           ))}
         </div>
+        )}
       </section>
 
       {sectionTab === 'exams' && (
@@ -634,22 +872,25 @@ export function WeeklyPlannerView({
             <div className="flex flex-wrap items-center gap-3 shrink-0">
               <button
                 type="button"
-                onClick={handleAcceptCoachAndStart}
-                className="rounded-lg bg-sky-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
+                disabled={isRespondingCoach}
+                onClick={() => void handleAcceptCoachAndStart()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px] disabled:opacity-60"
               >
+                {isRespondingCoach && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 {latestCoachLog.onerilenSureDk ?? 25} dk Hafif Tekrara Başla
               </button>
               <button
                 type="button"
-                onClick={() => onRespondCoach(latestCoachLog.logId, 'ertele')}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
+                disabled={isRespondingCoach}
+                onClick={() => void handleDeferCoachSafe()}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px] disabled:opacity-60"
               >
                 Daha Sonra
               </button>
               <button
                 type="button"
                 onClick={onOpenCoachTab}
-                className="text-xs font-semibold text-sky-900 dark:text-sky-300 underline-offset-4 hover:underline whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+                className="inline-flex min-h-[40px] items-center px-1 text-xs font-semibold text-sky-900 dark:text-sky-300 underline-offset-4 hover:underline whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
               >
                 Analizi Gör
               </button>
@@ -692,6 +933,7 @@ export function WeeklyPlannerView({
       {/* Manuel tek blok ekleme formu */}
       {showAddForm && (
         <form
+          noValidate
           onSubmit={handleAddSubmit}
           className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#11161f]"
         >
@@ -803,15 +1045,17 @@ export function WeeklyPlannerView({
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               İptal
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+              disabled={isSubmittingBlock}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60"
             >
-              Bloğu Kaydet
+              {isSubmittingBlock && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              {isSubmittingBlock ? 'Kaydediliyor...' : 'Bloğu Kaydet'}
             </button>
           </div>
         </form>
@@ -835,7 +1079,7 @@ export function WeeklyPlannerView({
               key={tab.id}
               type="button"
               onClick={() => setFilter(tab.id)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+              className={`min-h-[40px] rounded-full px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                 filter === tab.id
                   ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
                   : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
@@ -863,7 +1107,7 @@ export function WeeklyPlannerView({
           <button
             type="button"
             onClick={scrollToPlanConfig}
-            className="mt-5 rounded-lg bg-sky-800 px-5 py-2.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+            className="mt-5 min-h-[40px] rounded-lg bg-sky-800 px-5 py-2.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
           >
             Program Oluştur
           </button>
@@ -933,7 +1177,7 @@ export function WeeklyPlannerView({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         {!isDone && (
                           <button
                             type="button"
@@ -944,13 +1188,29 @@ export function WeeklyPlannerView({
                             Odaklan
                           </button>
                         )}
+                        {onUpdateBlock && (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(block)}
+                            aria-label={`${block.dersAdi} bloğunu düzenle`}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:bg-[#161c28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            Düzenle
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => onDeleteBlock(block.blockId)}
+                          disabled={deletingBlockId === block.blockId}
+                          onClick={() => void handleDeleteBlockSafe(block.blockId)}
                           aria-label={`${block.dersAdi} bloğunu sil`}
-                          className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-red-800 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-[#161c28] dark:hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 min-h-[40px] min-w-[40px]"
+                          className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-red-800 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-[#161c28] dark:hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 min-h-[40px] min-w-[40px] disabled:opacity-50"
                         >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          {deletingBlockId === block.blockId ? (
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          )}
                         </button>
                       </div>
                     </div>
@@ -966,6 +1226,7 @@ export function WeeklyPlannerView({
       <form
         id="planner-config-section"
         ref={configSectionRef}
+        noValidate
         onSubmit={handlePlanConfigSubmit}
         className="scroll-mt-24 space-y-6 pt-2"
       >
@@ -1049,7 +1310,7 @@ export function WeeklyPlannerView({
             <button
               type="button"
               onClick={addSubject}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Ders Ekle
@@ -1140,7 +1401,7 @@ export function WeeklyPlannerView({
                     aria-label={`${subj.dersAdi} dersini kaldır`}
                     onClick={() => removeSubject(idx)}
                     disabled={dersler.length <= 1}
-                    className="rounded-lg border border-slate-200 p-2.5 text-slate-600 hover:bg-slate-50 hover:text-red-800 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300 dark:hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 disabled:opacity-40"
+                    className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 p-2.5 text-slate-600 hover:bg-slate-50 hover:text-red-800 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300 dark:hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 disabled:opacity-40"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -1169,16 +1430,134 @@ export function WeeklyPlannerView({
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={isBusy}
-            className="w-full sm:w-auto rounded-lg bg-sky-800 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 min-h-[44px]"
+            disabled={isBusy || isSubmittingConfig}
+            className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-sky-800 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 min-h-[44px]"
           >
-            {isBusy
+            {(isBusy || isSubmittingConfig) && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            {isBusy || isSubmittingConfig
               ? 'Program Oluşturuluyor...'
               : 'Kaydet ve Haftalık Programı Oluştur'}
           </button>
         </div>
       </form>
         </>
+      )}
+
+      {/* Çalışma Bloğu Düzenleme Modalı */}
+      {editingBlock && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-block-modal-title"
+          onClick={() => {
+            if (!isSavingEdit) setEditingBlock(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        >
+          <form
+            noValidate
+            onSubmit={handleEditSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+          >
+            <div className="h-[2px] w-full bg-sky-500" />
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
+              <h2 id="edit-block-modal-title" className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                Çalışma Bloğunu Düzenle
+              </h2>
+              <button
+                type="button"
+                disabled={isSavingEdit}
+                onClick={() => setEditingBlock(null)}
+                aria-label="Düzenleme penceresini kapat"
+                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              {editError && (
+                <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200">
+                  {editError}
+                </p>
+              )}
+
+              <div>
+                <label htmlFor="edit-block-ders" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Ders Adı
+                </label>
+                <input
+                  id="edit-block-ders"
+                  type="text"
+                  value={editDersAdi}
+                  onChange={(e) => setEditDersAdi(e.target.value)}
+                  className="mt-1.5 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="edit-block-saat" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Başlangıç Saati (24 Saat)
+                  </label>
+                  <TimePicker24h
+                    id="edit-block-saat"
+                    value={editSaat}
+                    onChange={setEditSaat}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-block-sure" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Süre (dk)
+                  </label>
+                  <input
+                    id="edit-block-sure"
+                    type="number"
+                    min={15}
+                    max={120}
+                    value={editSureDk}
+                    onChange={(e) => setEditSureDk(Number(e.target.value))}
+                    className="mt-1.5 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="edit-block-not" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Konu Notu
+                </label>
+                <input
+                  id="edit-block-not"
+                  type="text"
+                  value={editKonuNotu}
+                  onChange={(e) => setEditKonuNotu(e.target.value)}
+                  placeholder="Örn: Türev tekrar"
+                  className="mt-1.5 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={isSavingEdit}
+                  onClick={() => setEditingBlock(null)}
+                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                >
+                  İptal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingEdit}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-60"
+                >
+                  {isSavingEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  {isSavingEdit ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

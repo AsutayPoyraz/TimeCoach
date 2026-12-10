@@ -49,7 +49,7 @@ export async function getOrCreateUser(
         gunlukHedefDk: 150,
         oturumSuresiDk: 50,
         molaSuresiDk: 10,
-        abonelikTipi: 'ucretsiz',
+        abonelikTipi: 'standart',
         haftalikMusaitlik: DEFAULT_AVAILABILITY,
       })
       .onConflictDoUpdate({

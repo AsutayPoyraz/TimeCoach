@@ -1,7 +1,7 @@
 // src/components/AiGuideModal.tsx
 // "AI Rehber" doğal dil takvim düzenleme sohbet penceresi.
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Send, Settings, X } from 'lucide-react';
 import type { ApiConnectionInfo, GuideMessage } from '../types/timecoach';
 import { AI_PROVIDER_CATALOG } from '../utils/aiCatalog';
@@ -33,6 +33,17 @@ export function AiGuideModal({
 }: AiGuideModalProps) {
   const [input, setInput] = useState('');
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e: FormEvent) => {
@@ -45,12 +56,16 @@ export function AiGuideModal({
 
   return (
     <div
+      onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ai-guide-title"
     >
-      <div className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-[#1f2633] dark:bg-[#11161f]">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-[#1f2633] dark:bg-[#11161f]"
+      >
         <div className="h-[2px] w-full bg-sky-500" />
         {/* Başlık */}
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
@@ -71,7 +86,7 @@ export function AiGuideModal({
             type="button"
             onClick={onClose}
             aria-label="AI Rehber penceresini kapat"
-            className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:text-white"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 min-h-[40px] min-w-[40px] text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -93,7 +108,7 @@ export function AiGuideModal({
                   onClose();
                   onOpenSettings();
                 }}
-                className="mt-4 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400"
+                className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400"
               >
                 <Settings className="h-3.5 w-3.5" aria-hidden="true" />
                 Ayarlara Git
@@ -116,7 +131,7 @@ export function AiGuideModal({
                         type="button"
                         disabled={isBusy}
                         onClick={() => onSendMessage(prompt)}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-sky-500/60 disabled:opacity-50"
+                        className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-sky-500/60 disabled:opacity-50"
                       >
                         {prompt}
                       </button>
@@ -146,6 +161,7 @@ export function AiGuideModal({
 
             {/* Komut formu */}
             <form
+              noValidate
               onSubmit={handleSubmit}
               className="flex items-center gap-2 border-t border-slate-200 bg-white px-4 py-3 dark:border-[#1f2633] dark:bg-[#11161f]"
             >

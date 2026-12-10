@@ -2,13 +2,14 @@
 // A1 (1-12 + Mezun sınıf seçimi), B1 (minimum token bağlantı testi), B2 (API nasıl alınır rehberi),
 // B3 (NVIDIA dinamik model seçimi & Önerilir rozeti), B4 (EVREN API desteği), B5 (Kurulum Sihirbazı).
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   BookOpen,
   Check,
   ExternalLink,
   KeyRound,
+  Loader2,
   LogOut,
   RefreshCw,
   ShieldCheck,
@@ -115,6 +116,12 @@ export function ProfileSetupView({
     detail?: string;
   } | null>(null);
   const [loadingNvidia, setLoadingNvidia] = useState(false);
+  const [isSavingKey, setIsSavingKey] = useState(false);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isGeneratingCode, setIsGeneratingCode] = useState(false);
+  const saveKeyLockRef = useRef(false);
+  const saveProfileLockRef = useRef(false);
+  const parentCodeLockRef = useRef(false);
 
   const providerGuide = AI_PROVIDER_CATALOG[selectedProvider];
   const currentModels =
@@ -127,6 +134,7 @@ export function ProfileSetupView({
   }, [selectedProvider]);
 
   const handleTestKey = async () => {
+    if (isTestingConnection || isSavingKey) return;
     setAiKeyError(null);
     const trimmed = apiKeyInput.trim();
     if (trimmed.length < 8) {
@@ -153,14 +161,17 @@ export function ProfileSetupView({
 
   const handleSaveAiKey = async (e: FormEvent) => {
     e.preventDefault();
+    if (saveKeyLockRef.current || isSavingKey || isTestingConnection) return;
     setAiKeyError(null);
     const trimmed = apiKeyInput.trim();
     if (trimmed.length < 8) {
       setAiKeyError('Lütfen geçerli bir API anahtarı girin (en az 8 karakter).');
       return;
     }
+    saveKeyLockRef.current = true;
+    setIsSavingKey(true);
     try {
-      // B1: Kaydetmeden hemen önce veya kaydederken kısa ping testi ile durumu bildir
+      // B1: Kaydetmeden hemen önce kısa ping testi ile durumu bildir
       setIsTestingConnection(true);
       const ping = await onTestAiConnection(selectedProvider, trimmed, selectedModel);
       setTestOutcome(ping);
@@ -175,26 +186,64 @@ export function ProfileSetupView({
       setApiKeyInput('');
     } catch {
       setIsTestingConnection(false);
+    } finally {
+      saveKeyLockRef.current = false;
+      setIsSavingKey(false);
     }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (saveProfileLockRef.current || isSavingProfile || isBusy) return;
     setValidationError(null);
 
     if (!adSoyad.trim()) {
       setValidationError('Ad Soyad alanı boş bırakılamaz.');
       return;
     }
+    const dailyGoalNum = Number(gunlukHedefDk);
+    if (!Number.isFinite(dailyGoalNum) || dailyGoalNum < 30 || dailyGoalNum > 480) {
+      setValidationError('Günlük hedef süresi 30 ile 480 dakika arasında olmalıdır.');
+      return;
+    }
+    const sessionLenNum = Number(oturumSuresiDk);
+    if (!Number.isFinite(sessionLenNum) || sessionLenNum < 15 || sessionLenNum > 90) {
+      setValidationError('Blok süresi 15 ile 90 dakika arasında olmalıdır.');
+      return;
+    }
+    const breakLenNum = Number(molaSuresiDk);
+    if (!Number.isFinite(breakLenNum) || breakLenNum < 5 || breakLenNum > 30) {
+      setValidationError('Akıllı mola süresi 5 ile 30 dakika arasında olmalıdır.');
+      return;
+    }
 
-    await onSaveProfileInfo({
-      adSoyad: adSoyad.trim(),
-      sinifDuzeyi,
-      hedefSinav,
-      gunlukHedefDk: Math.max(30, Math.min(480, Number(gunlukHedefDk) || 150)),
-      oturumSuresiDk: Math.max(15, Math.min(90, Number(oturumSuresiDk) || 50)),
-      molaSuresiDk: Math.max(5, Math.min(30, Number(molaSuresiDk) || 10)),
-    });
+    saveProfileLockRef.current = true;
+    setIsSavingProfile(true);
+    try {
+      await onSaveProfileInfo({
+        adSoyad: adSoyad.trim(),
+        sinifDuzeyi,
+        hedefSinav,
+        gunlukHedefDk: Math.round(dailyGoalNum),
+        oturumSuresiDk: Math.round(sessionLenNum),
+        molaSuresiDk: Math.round(breakLenNum),
+      });
+    } finally {
+      saveProfileLockRef.current = false;
+      setIsSavingProfile(false);
+    }
+  };
+
+  const handleGenerateParentCodeSafe = async () => {
+    if (parentCodeLockRef.current || isGeneratingCode) return;
+    parentCodeLockRef.current = true;
+    setIsGeneratingCode(true);
+    try {
+      await onGenerateParentCode();
+    } finally {
+      parentCodeLockRef.current = false;
+      setIsGeneratingCode(false);
+    }
   };
 
   return (
@@ -202,7 +251,7 @@ export function ProfileSetupView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-400">
-            {authMode === 'demo' ? 'Demo Öğrenci Oturumu' : profile.email} · Tamamen Ücretsiz · Tüm Özellikler Açık
+            {authMode === 'demo' ? 'Demo Öğrenci Oturumu' : profile.email} · Tüm Özellikler Açık
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             Profil, AI Bağlantısı ve Günlük Hedefler
@@ -265,7 +314,7 @@ export function ProfileSetupView({
                   href={providerGuide.portalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold text-sky-800 hover:underline dark:text-sky-300"
+                  className="inline-flex min-h-[40px] items-center gap-1 font-semibold text-sky-800 hover:underline dark:text-sky-300"
                 >
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   Resmi Portala Git
@@ -289,7 +338,7 @@ export function ProfileSetupView({
             </div>
           )}
 
-          <form onSubmit={handleSaveAiKey} className="space-y-4">
+          <form noValidate onSubmit={handleSaveAiKey} className="space-y-4">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end">
               <div className="md:col-span-3">
                 <label htmlFor="ai-provider-select" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -323,7 +372,7 @@ export function ProfileSetupView({
                         await onLoadNvidiaModels(apiKeyInput.trim() || null);
                         setLoadingNvidia(false);
                       }}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline dark:text-sky-300"
+                      className="inline-flex min-h-[40px] items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline dark:text-sky-300"
                     >
                       <RefreshCw className="h-3 w-3" aria-hidden="true" />
                       {loadingNvidia ? 'Yükleniyor...' : 'Modelleri Yenile'}
@@ -374,20 +423,25 @@ export function ProfileSetupView({
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={isTestingConnection || isBusy}
+                disabled={isTestingConnection || isBusy || isSavingKey}
                 onClick={handleTestKey}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:border-slate-600 disabled:opacity-60 min-h-[40px]"
               >
+                {isTestingConnection && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 {isTestingConnection ? 'Test Ediliyor...' : 'Bağlantıyı Test Et (1 Token)'}
               </button>
 
               <button
                 type="submit"
-                disabled={isBusy || isTestingConnection}
+                disabled={isBusy || isTestingConnection || isSavingKey}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400 disabled:opacity-60 min-h-[40px]"
               >
-                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                Bağla ve Etkinleştir
+                {isSavingKey ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {isSavingKey ? 'Kaydediliyor...' : 'Bağla ve Etkinleştir'}
               </button>
             </div>
 
@@ -467,7 +521,7 @@ export function ProfileSetupView({
                         <button
                           type="button"
                           onClick={() => onActivateAiConnection(conn.baglantiId)}
-                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
+                          className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
                         >
                           Aktif Yap
                         </button>
@@ -475,7 +529,7 @@ export function ProfileSetupView({
                       <button
                         type="button"
                         onClick={() => onRemoveAiConnection(conn.baglantiId)}
-                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
+                        className="min-h-[40px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
                       >
                         Kaldır
                       </button>
@@ -505,9 +559,11 @@ export function ProfileSetupView({
             </div>
             <button
               type="button"
-              onClick={onGenerateParentCode}
-              className="rounded-lg border border-sky-800 bg-sky-50 px-4 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 active:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-800 focus-visible:ring-offset-2 dark:border-sky-400/60 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#14304a] dark:focus-visible:ring-sky-400 whitespace-nowrap shrink-0 min-h-[40px]"
+              disabled={isGeneratingCode}
+              onClick={() => void handleGenerateParentCodeSafe()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-800 bg-sky-50 px-4 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 active:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-800 focus-visible:ring-offset-2 dark:border-sky-400/60 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#14304a] dark:focus-visible:ring-sky-400 whitespace-nowrap shrink-0 min-h-[40px] disabled:opacity-60"
             >
+              {isGeneratingCode && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
               6 Haneli Veli Kodu Üret (15 dk)
             </button>
           </div>
@@ -553,7 +609,7 @@ export function ProfileSetupView({
                     <button
                       type="button"
                       onClick={() => onRevokeParentLink(p.baglantiId)}
-                      className="font-medium text-red-700 hover:underline dark:text-red-400"
+                      className="min-h-[40px] px-1 font-medium text-red-700 hover:underline dark:text-red-400"
                     >
                       Bağlantıyı Kaldır
                     </button>
@@ -566,7 +622,7 @@ export function ProfileSetupView({
       )}
 
       {/* Bölüm 3: Öğrenci Profili ve Haftalık Program Formu */}
-      <form onSubmit={handleSubmit} className="space-y-8">
+      <form noValidate onSubmit={handleSubmit} className="space-y-8">
         {validationError && (
           <div
             role="alert"
@@ -686,10 +742,11 @@ export function ProfileSetupView({
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={isBusy}
-            className="rounded-lg bg-sky-800 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[44px]"
+            disabled={isBusy || isSavingProfile}
+            className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[44px]"
           >
-            {isBusy ? 'Kaydediliyor...' : 'Bilgileri Kaydet'}
+            {(isBusy || isSavingProfile) && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            {isBusy || isSavingProfile ? 'Kaydediliyor...' : 'Bilgileri Kaydet'}
           </button>
         </div>
       </form>
