@@ -5,12 +5,39 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FocusSession, StudyBlock, UserProfile } from '../types/timecoach';
-import { DEFAULT_LIVE_VOICE } from '../utils/liveCoachTools';
+import {
+  DEFAULT_LIVE_MODEL,
+  DEFAULT_LIVE_VOICE,
+  sanitizeLiveModel,
+} from '../utils/liveCoachTools';
 import {
   base64ToInt16Float32,
   computeRmsLevel,
   float32ToInt16Base64,
 } from '../utils/pcmAudio';
+
+const LIVE_MODEL_STORAGE_KEY = 'timecoach_live_model_v1';
+
+interface BrowserSpeechRecognitionEvent {
+  resultIndex: number;
+  results: ArrayLike<{
+    isFinal: boolean;
+    0?: { transcript?: string };
+  }>;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
 
 export type LiveConnectionState =
   | 'idle'
@@ -52,6 +79,16 @@ export function useGeminiLiveCoach({
 }: UseGeminiLiveCoachParams) {
   const [connectionState, setConnectionState] = useState<LiveConnectionState>('idle');
   const [voiceName, setVoiceName] = useState<string>(DEFAULT_LIVE_VOICE);
+  const [liveModel, setLiveModelState] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem(LIVE_MODEL_STORAGE_KEY);
+      return sanitizeLiveModel(saved);
+    } catch {
+      return DEFAULT_LIVE_MODEL;
+    }
+  });
+  const [activeModelUsed, setActiveModelUsed] = useState<string | null>(null);
+  const [hasMicInSession, setHasMicInSession] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [liveError, setLiveError] = useState<string | null>(null);
@@ -64,6 +101,7 @@ export function useGeminiLiveCoach({
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const nextStartTimeRef = useRef<number>(0);
 
@@ -71,6 +109,16 @@ export function useGeminiLiveCoach({
   const stateRef = useRef<LiveConnectionState>('idle');
   const latestSnapshotRef = useRef({ profile, blocks, sessions });
   const onStateSyncRef = useRef(onStateSync);
+
+  const setLiveModel = useCallback((modelId: string) => {
+    const clean = sanitizeLiveModel(modelId);
+    setLiveModelState(clean);
+    try {
+      window.localStorage.setItem(LIVE_MODEL_STORAGE_KEY, clean);
+    } catch {
+      // yoksay
+    }
+  }, []);
 
   useEffect(() => {
     isMutedRef.current = isMuted;
@@ -125,6 +173,17 @@ export function useGeminiLiveCoach({
   const cleanupAudioAndSocket = useCallback(() => {
     stopPlaybackQueue();
 
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.stop();
+      } catch {
+        // yoksay
+      }
+      recognitionRef.current = null;
+    }
     if (processorRef.current) {
       try {
         processorRef.current.disconnect();
@@ -172,6 +231,8 @@ export function useGeminiLiveCoach({
     }
 
     setMicLevel(0);
+    setHasMicInSession(false);
+    setActiveModelUsed(null);
     setConnectionState('idle');
   }, [stopPlaybackQueue]);
 
@@ -242,40 +303,51 @@ export function useGeminiLiveCoach({
   }, []);
 
   const startLiveSession = useCallback(
-    async (overrideVoice?: string, initialTextCommand?: string) => {
+    async (
+      overrideVoice?: string,
+      initialTextCommand?: string,
+      overrideModel?: string
+    ) => {
       setLiveError(null);
       cleanupAudioAndSocket();
       setConnectionState('connecting');
 
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setLiveError('Tarayıcın mikrofon erişimini desteklemiyor.');
-        setConnectionState('idle');
-        return;
-      }
+      const chosenModel = sanitizeLiveModel(overrideModel || liveModel);
+      const isGemmaVoice = chosenModel.startsWith('gemma-4-');
 
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            channelCount: 1,
-            sampleRate: 16000,
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
-      } catch {
-        setLiveError('Mikrofon izni verilmedi. Sesli görüşme için tarayıcıdan mikrofon izni ver.');
+      let stream: MediaStream | null = null;
+      if (navigator.mediaDevices?.getUserMedia) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              channelCount: 1,
+              sampleRate: 16000,
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+        } catch {
+          if (!isGemmaVoice) {
+            setLiveError(
+              'Mikrofon izni verilmedi. Gemini 4 Live sesli görüşme için mikrofon izni ver veya Canlı Ses modelini Gemma 4 seç.'
+            );
+            setConnectionState('idle');
+            return;
+          }
+          stream = null;
+        }
+      } else if (!isGemmaVoice) {
+        setLiveError('Tarayıcın mikrofon erişimini desteklemiyor. Canlı Ses modeli olarak Gemma 4 seçip yazılı + sesli yanıt kullanabilirsin.');
         setConnectionState('idle');
         return;
       }
 
       mediaStreamRef.current = stream;
+      setHasMicInSession(Boolean(stream));
 
       try {
-        const inputCtx = new AudioContext({ sampleRate: 16000 });
         const outputCtx = new AudioContext({ sampleRate: 24000 });
-        inputCtxRef.current = inputCtx;
         outputCtxRef.current = outputCtx;
         nextStartTimeRef.current = outputCtx.currentTime;
 
@@ -292,6 +364,7 @@ export function useGeminiLiveCoach({
           ws.send(
             JSON.stringify({
               type: 'session:start',
+              liveModel: chosenModel,
               voiceName: chosenVoice,
               demoApiKey: isDemoMode ? demoGeminiApiKey : undefined,
               snapshot: latestSnapshotRef.current,
@@ -304,6 +377,7 @@ export function useGeminiLiveCoach({
             const msg = JSON.parse(event.data) as {
               type: string;
               data?: string;
+              model?: string;
               role?: 'user' | 'assistant';
               text?: string;
               status?: 'in_progress' | 'idle';
@@ -316,6 +390,7 @@ export function useGeminiLiveCoach({
             };
 
             if (msg.type === 'live:ready') {
+              setActiveModelUsed(msg.model || chosenModel);
               setConnectionState('listening');
               if (initialTextCommand && ws.readyState === WebSocket.OPEN) {
                 appendTranscript('user', initialTextCommand);
@@ -363,7 +438,7 @@ export function useGeminiLiveCoach({
             }
 
             if (msg.type === 'live:error') {
-              setLiveError(msg.message || 'Gemini Live bağlantısında bir hata oluştu.');
+              setLiveError(msg.message || 'Canlı sesli koç bağlantısında bir hata oluştu.');
               cleanupAudioAndSocket();
               return;
             }
@@ -377,7 +452,7 @@ export function useGeminiLiveCoach({
         };
 
         ws.onerror = () => {
-          setLiveError('Gemini Live WebSocket bağlantısı kurulamadı.');
+          setLiveError('Canlı sesli koç WebSocket bağlantısı kurulamadı.');
           cleanupAudioAndSocket();
         };
 
@@ -387,26 +462,83 @@ export function useGeminiLiveCoach({
           }
         };
 
-        const source = inputCtx.createMediaStreamSource(stream);
-        const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-        sourceNodeRef.current = source;
-        processorRef.current = processor;
+        if (stream) {
+          const inputCtx = new AudioContext({ sampleRate: 16000 });
+          inputCtxRef.current = inputCtx;
 
-        processor.onaudioprocess = (audioEvent) => {
-          const channelData = audioEvent.inputBuffer.getChannelData(0);
-          if (isMutedRef.current) {
-            setMicLevel(0);
-            return;
-          }
-          setMicLevel(computeRmsLevel(channelData));
-          if (wsRef.current?.readyState === WebSocket.OPEN && stateRef.current !== 'connecting') {
-            const base64 = float32ToInt16Base64(channelData);
-            wsRef.current.send(JSON.stringify({ type: 'audio', data: base64 }));
-          }
-        };
+          const source = inputCtx.createMediaStreamSource(stream);
+          const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+          sourceNodeRef.current = source;
+          processorRef.current = processor;
 
-        source.connect(processor);
-        processor.connect(inputCtx.destination);
+          processor.onaudioprocess = (audioEvent) => {
+            const channelData = audioEvent.inputBuffer.getChannelData(0);
+            if (isMutedRef.current) {
+              setMicLevel(0);
+              return;
+            }
+            setMicLevel(computeRmsLevel(channelData));
+            if (
+              !isGemmaVoice &&
+              wsRef.current?.readyState === WebSocket.OPEN &&
+              stateRef.current !== 'connecting'
+            ) {
+              const base64 = float32ToInt16Base64(channelData);
+              wsRef.current.send(JSON.stringify({ type: 'audio', data: base64 }));
+            }
+          };
+
+          source.connect(processor);
+          processor.connect(inputCtx.destination);
+
+          if (isGemmaVoice) {
+            const win = window as unknown as {
+              SpeechRecognition?: SpeechRecognitionCtor;
+              webkitSpeechRecognition?: SpeechRecognitionCtor;
+            };
+            const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+            if (SpeechRec) {
+              try {
+                const recognition = new SpeechRec();
+                recognition.lang = 'tr-TR';
+                recognition.continuous = true;
+                recognition.interimResults = false;
+                recognition.onresult = (event) => {
+                  if (isMutedRef.current) return;
+                  for (let i = event.resultIndex; i < event.results.length; i += 1) {
+                    const res = event.results[i];
+                    if (res?.isFinal) {
+                      const spoken = res[0]?.transcript?.trim();
+                      if (spoken && wsRef.current?.readyState === WebSocket.OPEN) {
+                        appendTranscript('user', spoken);
+                        wsRef.current.send(JSON.stringify({ type: 'text', text: spoken }));
+                      }
+                    }
+                  }
+                };
+                recognition.onerror = () => {
+                  // tarayıcı konuşma tanıma geçici hatası metin girişini engellemez
+                };
+                recognition.onend = () => {
+                  if (
+                    recognitionRef.current === recognition &&
+                    wsRef.current?.readyState === WebSocket.OPEN
+                  ) {
+                    try {
+                      recognition.start();
+                    } catch {
+                      // yeniden başlatılamazsa yoksay
+                    }
+                  }
+                };
+                recognitionRef.current = recognition;
+                recognition.start();
+              } catch {
+                // SpeechRecognition yoksa yazılı girdi + TTS ses çıkışı devam eder
+              }
+            }
+          }
+        }
       } catch (err) {
         setLiveError(err instanceof Error ? err.message : 'Ses motoru başlatılamadı.');
         cleanupAudioAndSocket();
@@ -418,6 +550,7 @@ export function useGeminiLiveCoach({
       cleanupAudioAndSocket,
       demoGeminiApiKey,
       isDemoMode,
+      liveModel,
       playOutputAudioChunk,
       stopPlaybackQueue,
       voiceName,
@@ -482,7 +615,7 @@ export function useGeminiLiveCoach({
     setLiveError(null);
   }, []);
 
-  // Oturum açıkken program/profil UI'dan değişirse Gemini Live bağlamını tazele
+  // Oturum açıkken program/profil UI'dan değişirse Canlı Koç bağlamını tazele
   useEffect(() => {
     if (
       wsRef.current?.readyState === WebSocket.OPEN &&
@@ -501,6 +634,10 @@ export function useGeminiLiveCoach({
   return {
     connectionState,
     isConnected: connectionState !== 'idle',
+    liveModel,
+    setLiveModel,
+    activeModelUsed,
+    hasMicInSession,
     voiceName,
     setVoiceName,
     isMuted,

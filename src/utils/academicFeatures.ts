@@ -4,9 +4,13 @@
 // 30 günlük çalışma ritmi ısı haritası, senkron oda zamanlayıcısı ve yazdırılabilir HTML raporlar.
 
 import type {
+  AcademicToolkitState,
+  AssignmentAiReviewResult,
+  ClassAssignmentSubmission,
   CurriculumTopicStatus,
   ExamCalendarEvent,
   FocusSession,
+  MiniQuizQuestion,
   MistakeCard,
   MistakeReason,
   ParentStudentSummary,
@@ -17,6 +21,7 @@ import type {
   TrialExamSubjectScore,
   TrialExamType,
 } from '../types/timecoach.ts';
+import type { SmartScheduleBoost } from './planner.ts';
 import { formatDate24h, formatDateTime24h, formatTime24h } from './timeFormat.ts';
 
 export const SPACED_REPETITION_OFFSETS_DAYS = [3, 7, 21] as const;
@@ -28,33 +33,219 @@ export const MISTAKE_REASON_LABELS: Record<MistakeReason, string> = {
   yorum_hatasi: 'Yorum / Okuma Hatası',
 };
 
+export type CurriculumTrackGroup =
+  | 'TYT'
+  | 'AYT_Sayisal'
+  | 'AYT_EA'
+  | 'AYT'
+  | 'LGS'
+  | 'Lise_Temel'
+  | 'Ortak';
+
 export interface CurriculumTopicItem {
   id: string;
   dersAdi: string;
   konu: string;
-  sinavGrubu: 'TYT' | 'AYT' | 'LGS' | 'Ortak';
+  sinavGrubu: CurriculumTrackGroup;
 }
 
 export const CURRICULUM_CATALOG: CurriculumTopicItem[] = [
+  // TYT
   { id: 'mat-tyt-1', dersAdi: 'Matematik', konu: 'Temel Kavramlar ve Sayı Basamakları', sinavGrubu: 'TYT' },
   { id: 'mat-tyt-2', dersAdi: 'Matematik', konu: 'Problemler (Oran-Orantı, Yüzde, Hareket)', sinavGrubu: 'TYT' },
+  { id: 'mat-tyt-3', dersAdi: 'Matematik', konu: 'Üslü ve Köklü İfadeler', sinavGrubu: 'TYT' },
+  { id: 'mat-tyt-4', dersAdi: 'Matematik', konu: 'Üçgenler ve Temel Geometri', sinavGrubu: 'TYT' },
+  { id: 'tur-tyt-1', dersAdi: 'Türkçe', konu: 'Paragraf Anlam ve Yapı Bütünlüğü', sinavGrubu: 'TYT' },
+  { id: 'tur-tyt-2', dersAdi: 'Türkçe', konu: 'Dil Bilgisi (Yazım, Noktalama, Cümle)', sinavGrubu: 'TYT' },
+  { id: 'fiz-tyt-1', dersAdi: 'Fizik', konu: 'Hareket, Kuvvet ve Newton Yasaları', sinavGrubu: 'TYT' },
+  { id: 'fiz-tyt-2', dersAdi: 'Fizik', konu: 'Optik (Aynalar ve Mercekler)', sinavGrubu: 'TYT' },
+  { id: 'kim-tyt-1', dersAdi: 'Kimya', konu: 'Atom Yapısı ve Periyodik Sistem', sinavGrubu: 'TYT' },
+  { id: 'biy-tyt-1', dersAdi: 'Biyoloji', konu: 'Hücre Organelleri ve Madde Geçişleri', sinavGrubu: 'TYT' },
+
+  // AYT Sayısal & Ortak AYT Matematik
   { id: 'mat-ayt-1', dersAdi: 'Matematik', konu: 'Fonksiyonlar ve Polinomlar', sinavGrubu: 'AYT' },
   { id: 'mat-ayt-2', dersAdi: 'Matematik', konu: 'Limit ve Süreklilik', sinavGrubu: 'AYT' },
   { id: 'mat-ayt-3', dersAdi: 'Matematik', konu: 'Türev ve Uygulamaları', sinavGrubu: 'AYT' },
   { id: 'mat-ayt-4', dersAdi: 'Matematik', konu: 'İntegral ve Alan Hesabı', sinavGrubu: 'AYT' },
-  { id: 'fiz-tyt-1', dersAdi: 'Fizik', konu: 'Hareket, Kuvvet ve Newton Yasaları', sinavGrubu: 'TYT' },
-  { id: 'fiz-tyt-2', dersAdi: 'Fizik', konu: 'Optik (Aynalar ve Mercekler)', sinavGrubu: 'TYT' },
-  { id: 'fiz-ayt-1', dersAdi: 'Fizik', konu: 'Elektrik Alan ve Manyetizma', sinavGrubu: 'AYT' },
-  { id: 'fiz-ayt-2', dersAdi: 'Fizik', konu: 'Çembersel Hareket ve Basit Harmonik', sinavGrubu: 'AYT' },
-  { id: 'kim-tyt-1', dersAdi: 'Kimya', konu: 'Atom Yapısı ve Periyodik Sistem', sinavGrubu: 'TYT' },
-  { id: 'kim-ayt-1', dersAdi: 'Kimya', konu: 'Kimyasal Tepkimelerde Denge ve Asit-Baz', sinavGrubu: 'AYT' },
-  { id: 'biy-tyt-1', dersAdi: 'Biyoloji', konu: 'Hücre Organelleri ve Madde Geçişleri', sinavGrubu: 'TYT' },
-  { id: 'biy-ayt-1', dersAdi: 'Biyoloji', konu: 'Sistemler ve Genetik Şifre', sinavGrubu: 'AYT' },
-  { id: 'tur-tyt-1', dersAdi: 'Türkçe', konu: 'Paragraf Anlam ve Yapı Bütünlüğü', sinavGrubu: 'TYT' },
-  { id: 'tur-tyt-2', dersAdi: 'Türkçe', konu: 'Dil Bilgisi (Yazım, Noktalama, Cümle)', sinavGrubu: 'TYT' },
+  { id: 'fiz-ayt-1', dersAdi: 'Fizik', konu: 'Elektrik Alan ve Manyetizma', sinavGrubu: 'AYT_Sayisal' },
+  { id: 'fiz-ayt-2', dersAdi: 'Fizik', konu: 'Çembersel Hareket ve Basit Harmonik', sinavGrubu: 'AYT_Sayisal' },
+  { id: 'kim-ayt-1', dersAdi: 'Kimya', konu: 'Kimyasal Tepkimelerde Denge ve Asit-Baz', sinavGrubu: 'AYT_Sayisal' },
+  { id: 'kim-ayt-2', dersAdi: 'Kimya', konu: 'Organik Kimya ve Fonksiyonel Gruplar', sinavGrubu: 'AYT_Sayisal' },
+  { id: 'biy-ayt-1', dersAdi: 'Biyoloji', konu: 'Sistemler ve Genetik Şifre', sinavGrubu: 'AYT_Sayisal' },
+  { id: 'biy-ayt-2', dersAdi: 'Biyoloji', konu: 'Fotosentez ve Hücresel Solunum', sinavGrubu: 'AYT_Sayisal' },
+
+  // AYT Eşit Ağırlık
+  { id: 'edb-ayt-1', dersAdi: 'Edebiyat', konu: 'Divan ve Halk Edebiyatı Nazım Biçimleri', sinavGrubu: 'AYT_EA' },
+  { id: 'edb-ayt-2', dersAdi: 'Edebiyat', konu: 'Tanzimat, Servetifünun ve Cumhuriyet Romanı', sinavGrubu: 'AYT_EA' },
+  { id: 'tar-ayt-1', dersAdi: 'Tarih', konu: 'İlk ve Orta Çağ Uygarlıkları & Osmanlı Kültür Medeniyeti', sinavGrubu: 'AYT_EA' },
+  { id: 'cog-ayt-1', dersAdi: 'Coğrafya', konu: 'Türkiye Ekonomik Coğrafyası ve Küresel Ticaret', sinavGrubu: 'AYT_EA' },
+
+  // Ortak YKS Sosyal
   { id: 'tar-ort-1', dersAdi: 'Tarih', konu: 'Kurtuluş Savaşı ve İnkılap Tarihi', sinavGrubu: 'Ortak' },
   { id: 'cog-ort-1', dersAdi: 'Coğrafya', konu: 'İklim Bilgisi ve Türkiye Harita Okuma', sinavGrubu: 'Ortak' },
+
+  // LGS (8. Sınıf)
+  { id: 'tur-lgs-1', dersAdi: 'Türkçe', konu: 'Fiilimsiler, Cümlenin Ögeleri ve Sözel Mantık', sinavGrubu: 'LGS' },
+  { id: 'tur-lgs-2', dersAdi: 'Türkçe', konu: 'Paragraf Yorumlama ve Yazım-Noktalama', sinavGrubu: 'LGS' },
+  { id: 'mat-lgs-1', dersAdi: 'Matematik', konu: 'Çarpanlar ve Katlar · EBOB-EKOK', sinavGrubu: 'LGS' },
+  { id: 'mat-lgs-2', dersAdi: 'Matematik', konu: 'Üslü ve Kareköklü İfadeler', sinavGrubu: 'LGS' },
+  { id: 'mat-lgs-3', dersAdi: 'Matematik', konu: 'Olasılık, Cebirsel İfadeler ve Doğrusal Denklemler', sinavGrubu: 'LGS' },
+  { id: 'fen-lgs-1', dersAdi: 'Fen Bilimleri', konu: 'Mevsimler ve İklim · DNA ve Genetik Kod', sinavGrubu: 'LGS' },
+  { id: 'fen-lgs-2', dersAdi: 'Fen Bilimleri', konu: 'Basınç, Madde ve Endüstri · Basit Makineler', sinavGrubu: 'LGS' },
+  { id: 'ink-lgs-1', dersAdi: 'T.C. İnkılap', konu: 'Bir Kahraman Doğuyor ve Milli Uyanış', sinavGrubu: 'LGS' },
+  { id: 'din-lgs-1', dersAdi: 'Din Kültürü', konu: 'Kader İnancı, Zekat ve İslam’ın Paylaşma İlkeleri', sinavGrubu: 'LGS' },
+  { id: 'ing-lgs-1', dersAdi: 'Yabancı Dil', konu: 'Friendship, Teen Life ve Okuma Anlama Kelimeleri', sinavGrubu: 'LGS' },
+
+  // Lise Temel (9–11. Sınıf Yazılı & Okul Takibi)
+  { id: 'mat-lise-1', dersAdi: 'Matematik', konu: 'Mantık, Kümeler, Denklemler ve Eşitsizlikler', sinavGrubu: 'Lise_Temel' },
+  { id: 'mat-lise-2', dersAdi: 'Matematik', konu: 'İkinci Dereceden Denklemler ve Trigonometri Giriş', sinavGrubu: 'Lise_Temel' },
+  { id: 'fiz-lise-1', dersAdi: 'Fizik', konu: 'Madde ve Özellikleri, İş-Güç-Enerji ve Elektrik Akımı', sinavGrubu: 'Lise_Temel' },
+  { id: 'kim-lise-1', dersAdi: 'Kimya', konu: 'Kimyasal Türler Arası Etkileşimler ve Mol Kavramı', sinavGrubu: 'Lise_Temel' },
+  { id: 'biy-lise-1', dersAdi: 'Biyoloji', konu: 'Canlıların Temel Bileşenleri ve Mitoz-Mayoz Bölünme', sinavGrubu: 'Lise_Temel' },
+  { id: 'edb-lise-1', dersAdi: 'Türk Dili ve Edebiyatı', konu: 'Şiir Bilgisi, Hikaye Türleri ve Anlatım Biçimleri', sinavGrubu: 'Lise_Temel' },
 ];
+
+export interface ExamRowTemplate {
+  key: 'TYT_FULL' | 'AYT_SAY' | 'AYT_EA' | 'LGS_FULL' | 'OKUL';
+  label: string;
+  shortLabel: string;
+  sinavTipi: TrialExamType;
+  rows: Array<{ dersAdi: string; maxSoru: number }>;
+}
+
+export const EXAM_ROW_TEMPLATES: ExamRowTemplate[] = [
+  {
+    key: 'TYT_FULL',
+    label: 'TYT Tam Deneme (120 Soru)',
+    shortLabel: 'TYT Tam (120)',
+    sinavTipi: 'TYT',
+    rows: [
+      { dersAdi: 'Türkçe', maxSoru: 40 },
+      { dersAdi: 'Sosyal Bilimler', maxSoru: 20 },
+      { dersAdi: 'Matematik', maxSoru: 40 },
+      { dersAdi: 'Fen Bilimleri', maxSoru: 20 },
+    ],
+  },
+  {
+    key: 'AYT_SAY',
+    label: 'AYT Sayısal (80 Soru)',
+    shortLabel: 'AYT Sayısal (80)',
+    sinavTipi: 'AYT',
+    rows: [
+      { dersAdi: 'Matematik', maxSoru: 40 },
+      { dersAdi: 'Fizik', maxSoru: 14 },
+      { dersAdi: 'Kimya', maxSoru: 13 },
+      { dersAdi: 'Biyoloji', maxSoru: 13 },
+    ],
+  },
+  {
+    key: 'AYT_EA',
+    label: 'AYT Eşit Ağırlık (80 Soru)',
+    shortLabel: 'AYT EA (80)',
+    sinavTipi: 'AYT',
+    rows: [
+      { dersAdi: 'Matematik', maxSoru: 40 },
+      { dersAdi: 'Edebiyat', maxSoru: 24 },
+      { dersAdi: 'Tarih-1', maxSoru: 10 },
+      { dersAdi: 'Coğrafya-1', maxSoru: 6 },
+    ],
+  },
+  {
+    key: 'LGS_FULL',
+    label: 'LGS Tam Deneme (90 Soru)',
+    shortLabel: 'LGS Tam (90)',
+    sinavTipi: 'LGS',
+    rows: [
+      { dersAdi: 'Türkçe', maxSoru: 20 },
+      { dersAdi: 'Matematik', maxSoru: 20 },
+      { dersAdi: 'Fen Bilimleri', maxSoru: 20 },
+      { dersAdi: 'T.C. İnkılap', maxSoru: 10 },
+      { dersAdi: 'Din Kültürü', maxSoru: 10 },
+      { dersAdi: 'Yabancı Dil', maxSoru: 10 },
+    ],
+  },
+  {
+    key: 'OKUL',
+    label: 'Okul Denemesi',
+    shortLabel: 'Okul Denemesi',
+    sinavTipi: 'Okul Denemesi',
+    rows: [
+      { dersAdi: 'Matematik', maxSoru: 20 },
+      { dersAdi: 'Türkçe', maxSoru: 20 },
+      { dersAdi: 'Fen Bilimleri', maxSoru: 20 },
+    ],
+  },
+];
+
+export function getCurriculumCatalogForProfile(
+  sinifDuzeyi?: string,
+  hedefSinav?: string
+): {
+  trackKey: 'lgs' | 'tyt_only' | 'ayt_ea' | 'ayt_sayisal' | 'lise_temel';
+  trackLabel: string;
+  topics: CurriculumTopicItem[];
+} {
+  const grade = (sinifDuzeyi ?? '').toLocaleLowerCase('tr-TR');
+  const goal = (hedefSinav ?? '').toLocaleLowerCase('tr-TR');
+
+  if (grade.includes('8') || goal.includes('lgs')) {
+    return {
+      trackKey: 'lgs',
+      trackLabel: 'LGS (8. Sınıf Müfredatı)',
+      topics: CURRICULUM_CATALOG.filter((t) => t.sinavGrubu === 'LGS'),
+    };
+  }
+
+  if (goal.includes('eşit ağırlık') || goal.includes('ea') || goal.includes('sözel')) {
+    return {
+      trackKey: 'ayt_ea',
+      trackLabel: 'YKS · TYT + AYT Eşit Ağırlık',
+      topics: CURRICULUM_CATALOG.filter(
+        (t) =>
+          t.sinavGrubu === 'TYT' ||
+          t.sinavGrubu === 'AYT' ||
+          t.sinavGrubu === 'AYT_EA' ||
+          t.sinavGrubu === 'Ortak'
+      ),
+    };
+  }
+
+  if (goal.includes('tyt') && !goal.includes('ayt') && !goal.includes('yks')) {
+    return {
+      trackKey: 'tyt_only',
+      trackLabel: 'TYT Odaklı Müfredat',
+      topics: CURRICULUM_CATALOG.filter(
+        (t) => t.sinavGrubu === 'TYT' || t.sinavGrubu === 'Ortak'
+      ),
+    };
+  }
+
+  if (
+    (grade.includes('9') || grade.includes('10') || grade.includes('11')) &&
+    (goal.includes('okul') || goal.includes('yazılı') || goal.includes('lise'))
+  ) {
+    return {
+      trackKey: 'lise_temel',
+      trackLabel: 'Lise (9–11. Sınıf Temel & Yazılı)',
+      topics: CURRICULUM_CATALOG.filter(
+        (t) => t.sinavGrubu === 'Lise_Temel' || t.sinavGrubu === 'Ortak'
+      ),
+    };
+  }
+
+  return {
+    trackKey: 'ayt_sayisal',
+    trackLabel: 'YKS · TYT + AYT Sayısal',
+    topics: CURRICULUM_CATALOG.filter(
+      (t) =>
+        t.sinavGrubu === 'TYT' ||
+        t.sinavGrubu === 'AYT' ||
+        t.sinavGrubu === 'AYT_Sayisal' ||
+        t.sinavGrubu === 'Ortak'
+    ),
+  };
+}
+
 
 export function toYmdLocal(date: Date): string {
   const y = date.getFullYear();
@@ -635,3 +826,547 @@ export function buildWeeklyProgressReportHtml(params: {
 </body>
 </html>`;
 }
+
+export interface ExamTrendPoint {
+  id: string;
+  sinavAdi: string;
+  sinavTipi: TrialExamType;
+  tarih: string;
+  toplamNet: number;
+  deltaFromPrev: number | null;
+}
+
+export interface ExamSubjectTrendStat {
+  dersAdi: string;
+  avgNet: number;
+  lastNet: number;
+  bestNet: number;
+  examCount: number;
+}
+
+export function computeExamTrendAndTarget(
+  exams: TrialExamRecord[],
+  hedefNet?: number | null
+): {
+  points: ExamTrendPoint[];
+  subjectStats: ExamSubjectTrendStat[];
+  latestTotalNet: number;
+  targetNet: number | null;
+  targetGap: number | null;
+  targetReachedPct: number | null;
+} {
+  const sorted = [...exams].sort(
+    (a, b) => a.tarih.localeCompare(b.tarih) || a.createdAt.localeCompare(b.createdAt)
+  );
+  const points: ExamTrendPoint[] = sorted.map((exam, idx) => ({
+    id: exam.id,
+    sinavAdi: exam.sinavAdi,
+    sinavTipi: exam.sinavTipi,
+    tarih: exam.tarih,
+    toplamNet: exam.toplamNet,
+    deltaFromPrev:
+      idx > 0
+        ? Math.round((exam.toplamNet - sorted[idx - 1].toplamNet) * 100) / 100
+        : null,
+  }));
+
+  const subjectMap = new Map<
+    string,
+    { sum: number; count: number; lastNet: number; bestNet: number }
+  >();
+  for (const exam of sorted) {
+    for (const row of exam.dersSonuclari) {
+      const prev = subjectMap.get(row.dersAdi) ?? {
+        sum: 0,
+        count: 0,
+        lastNet: row.net,
+        bestNet: row.net,
+      };
+      prev.sum += row.net;
+      prev.count += 1;
+      prev.lastNet = row.net;
+      prev.bestNet = Math.max(prev.bestNet, row.net);
+      subjectMap.set(row.dersAdi, prev);
+    }
+  }
+
+  const subjectStats: ExamSubjectTrendStat[] = Array.from(subjectMap.entries())
+    .map(([dersAdi, v]) => ({
+      dersAdi,
+      avgNet: Math.round((v.sum / v.count) * 100) / 100,
+      lastNet: v.lastNet,
+      bestNet: v.bestNet,
+      examCount: v.count,
+    }))
+    .sort((a, b) => a.lastNet - b.lastNet);
+
+  const latestTotalNet = points.length > 0 ? points[points.length - 1].toplamNet : 0;
+  const cleanTarget =
+    hedefNet !== undefined && hedefNet !== null && Number.isFinite(Number(hedefNet))
+      ? Math.max(0, Math.round(Number(hedefNet) * 100) / 100)
+      : null;
+
+  return {
+    points,
+    subjectStats,
+    latestTotalNet,
+    targetNet: cleanTarget,
+    targetGap:
+      cleanTarget !== null ? Math.round((cleanTarget - latestTotalNet) * 100) / 100 : null,
+    targetReachedPct:
+      cleanTarget !== null && cleanTarget > 0
+        ? Math.min(100, Math.max(0, Math.round((latestTotalNet / cleanTarget) * 100)))
+        : null,
+  };
+}
+
+export function buildSmartBoostFromAcademicState(
+  state: AcademicToolkitState | null | undefined,
+  referenceDate: Date = new Date()
+): SmartScheduleBoost {
+  if (!state) {
+    return { enabled: true };
+  }
+  const examSummary = summarizeTrialExams(state.trialExams ?? []);
+  const dueMistakeCountsBySubject: Record<string, number> = {};
+  for (const card of state.mistakeCards ?? []) {
+    if (isMistakeReviewDue(card, referenceDate)) {
+      const key = card.dersAdi.trim();
+      if (key) {
+        dueMistakeCountsBySubject[key] = (dueMistakeCountsBySubject[key] ?? 0) + 1;
+      }
+    }
+  }
+
+  const todayYmd = toYmdLocal(referenceDate);
+  const weekLimitYmd = addDaysYmd(todayYmd, 7);
+  const upcomingExamSubjects = Array.from(
+    new Set(
+      (state.examEvents ?? [])
+        .filter((ev) => ev.tarih >= todayYmd && ev.tarih <= weekLimitYmd)
+        .map((ev) => ev.dersAdi.trim())
+        .filter((s) => s.length > 0 && s.toLocaleLowerCase('tr-TR') !== 'genel')
+    )
+  );
+
+  return {
+    enabled: true,
+    weakestSubject: examSummary.weakestSubject,
+    dueMistakeCountsBySubject,
+    upcomingExamSubjects,
+  };
+}
+
+export function buildDeterministicMiniQuiz(params: {
+  dersAdi: string;
+  konu: string;
+  notMetni?: string;
+  hataNedeni?: MistakeReason;
+}): MiniQuizQuestion[] {
+  const ders = params.dersAdi.trim() || 'Matematik';
+  const konu = params.konu.trim() || 'Temel Konu';
+  const reasonLabel = params.hataNedeni
+    ? MISTAKE_REASON_LABELS[params.hataNedeni]
+    : 'Konu Pekiştirme';
+  const rawNote = (params.notMetni ?? '').trim();
+  const shortNote = rawNote.length > 72 ? `${rawNote.slice(0, 69)}...` : rawNote;
+
+  const q1AnswerText =
+    shortNote.length > 0
+      ? `Karttaki kritik uyarıyı uygularım: "${shortNote}"`
+      : `${konu} konusunda tanım ve temel formülü adım adım yazarım.`;
+
+  const q2Target =
+    params.hataNedeni === 'dikkat_hatasi'
+      ? 'Soru kökündeki olumsuz ifadeleri ve işaret değişimlerini çift kontrol etmek'
+      : params.hataNedeni === 'zaman_yonetimi'
+      ? 'İlk 45 saniyede çözüm yolu görünmüyorsa turlama tekniğiyle geçmek'
+      : params.hataNedeni === 'yorum_hatasi'
+      ? 'Verilen öncül ve çıkarımı kendi cümlelerimle özetleyip şıklara dönmek'
+      : `${konu} başlığındaki temel kavramı tek bir örnek üzerinde sıfırdan türetmek`;
+
+  return [
+    {
+      id: 'mq-1',
+      soru: `${ders} — "${konu}" (${reasonLabel}) çalışmasında aynı hatayı tekrarlamamak için çözüm anında ilk hangi adımı atmalısın?`,
+      secenekler: [
+        q1AnswerText,
+        'Çözüm adımlarını yazmadan şıkları hızlıca tahmin ederim.',
+        'Sadece zor görünen kısmı atlayıp cevaba odaklanırım.',
+        'Konuyu incelemeden rastgele farklı ders testine geçerim.',
+      ],
+      dogruIndex: 0,
+      aciklama:
+        shortNote.length > 0
+          ? `Doğru yaklaşım kendi hata notunu (${shortNote}) çözüm anında kontrol listesine dönüştürmektir.`
+          : 'Aktif geri çağırmada temel adımı yazarak doğrulamak hata tekrarını azaltır.',
+    },
+    {
+      id: 'mq-2',
+      soru: `"${konu}" konusunu aktif geri çağırma ile kalıcılaştırmak için en etkili yöntem hangisidir?`,
+      secenekler: [
+        'Deftere bakmadan başlığı özetleyip benzer bir soruyu yeniden çözmek',
+        q2Target,
+        'Çözümü yalnızca okuyup kalem oynatmadan geçmek',
+        'Aynı gün aynı soruya bakmadan 10 farklı başlık taramak',
+      ].map((item, idx) => (idx === 1 ? item : item)),
+      dogruIndex: params.hataNedeni ? 1 : 0,
+      aciklama: params.hataNedeni
+        ? `${reasonLabel} kaynaklı hatalarda odaklanman gereken kritik nokta: ${q2Target}.`
+        : 'Aktif geri çağırmada notlara bakmadan üretmek öğrenmeyi kalıcı kılar.',
+    },
+    {
+      id: 'mq-3',
+      soru: `3-7-21 günlük aralıklı tekrar döngüsünde "${konu}" kartını doğru çözdüğünde ne yapmalısın?`,
+      secenekler: [
+        'Tekrarı erteleyip aynı hatayı unutana kadar beklemek',
+        'Aynı gün 50 kez mekanik olarak kopyalamak',
+        'Tekrar aşamasını bir ileri güne (3 → 7 → 21) geçirerek hafıza izini güçlendirmek',
+        'Kartı tamamen silip bir daha gözden geçirmemek',
+      ],
+      dogruIndex: 2,
+      aciklama:
+        'Aralıklı tekrar (3-7-21 gün) bilginin uzun süreli belleğe geçmesini en verimli şekilde destekler.',
+    },
+  ];
+}
+
+export function parseMiniQuizJsonResponse(
+  rawText: string,
+  fallbackParams: {
+    dersAdi: string;
+    konu: string;
+    notMetni?: string;
+    hataNedeni?: MistakeReason;
+  }
+): { questions: MiniQuizQuestion[]; usedFallback: boolean } {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+  try {
+    const startIdx = cleaned.indexOf('{');
+    const endIdx = cleaned.lastIndexOf('}');
+    const slice =
+      startIdx >= 0 && endIdx > startIdx ? cleaned.slice(startIdx, endIdx + 1) : cleaned;
+    const parsed = JSON.parse(slice) as { questions?: Array<Partial<MiniQuizQuestion>> };
+    const list = Array.isArray(parsed.questions) ? parsed.questions : [];
+    const normalized: MiniQuizQuestion[] = list
+      .filter(
+        (q) =>
+          typeof q.soru === 'string' &&
+          q.soru.trim().length > 0 &&
+          Array.isArray(q.secenekler) &&
+          q.secenekler.length >= 2
+      )
+      .slice(0, 5)
+      .map((q, idx) => {
+        const opts = (q.secenekler as unknown[])
+          .map((o) => String(o ?? '').trim())
+          .filter((o) => o.length > 0)
+          .slice(0, 4);
+        const rawIdx = Number(q.dogruIndex);
+        const safeIdx =
+          Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < opts.length ? rawIdx : 0;
+        return {
+          id: `ai-mq-${idx + 1}`,
+          soru: String(q.soru).trim(),
+          secenekler: opts,
+          dogruIndex: safeIdx,
+          aciklama:
+            typeof q.aciklama === 'string' && q.aciklama.trim()
+              ? q.aciklama.trim()
+              : 'Çözüm adımını tekrar kartına göre kontrol edebilirsin.',
+        };
+      });
+
+    if (normalized.length >= 2) {
+      return { questions: normalized, usedFallback: false };
+    }
+  } catch {
+    // JSON parse edilemezse kart-bazlı deterministik quize düş
+  }
+
+  return {
+    questions: buildDeterministicMiniQuiz(fallbackParams),
+    usedFallback: true,
+  };
+}
+
+export function buildAssignmentAiReviewHeuristic(params: {
+  odevId: number;
+  baslik: string;
+  aciklama?: string | null;
+  submissions: ClassAssignmentSubmission[];
+}): AssignmentAiReviewResult {
+  const { odevId, baslik, aciklama, submissions } = params;
+  const issuePatterns: Array<{
+    regex: RegExp;
+    konu: string;
+    oneri: string;
+  }> = [
+    {
+      regex: /(türev|ekstremum|eğim|limit|integral)/i,
+      konu: 'Türev / Limit İşlem Adımları',
+      oneri: 'Derste işaret tablosu ve kritik nokta kontrolü üzerine 10 dakikalık mini örnek çözümü yapın.',
+    },
+    {
+      regex: /(işaret|hata|yanlış|dikkat|unuttum|eksi|artı)/i,
+      konu: 'İşaret ve İşlem Dikkati',
+      oneri: 'Öğrencilerden her ara adımda parantez ve işaret doğrulaması yapmalarını isteyin.',
+    },
+    {
+      regex: /(zaman|yetişmedi|süre|yarım|eksik|boş)/i,
+      konu: 'Süre Yönetimi ve Tamamlama',
+      oneri: 'Ödev tesliminden önce 25 dakikalık odak bloklarıyla soruları iki parçaya bölmelerini önerin.',
+    },
+    {
+      regex: /(paragraf|yorum|anlam|neden|açıkla)/i,
+      konu: 'Kavramsal Yorum ve Gerekçelendirme',
+      oneri: 'Sadece sonuç yazmak yerine her çözümün altına 1 cümlelik gerekçe eklemelerini isteyin.',
+    },
+  ];
+
+  const topicHits = new Map<string, { frekans: number; oneri: string }>();
+  const onerilenGeriBildirimler = submissions.map((sub) => {
+    const text = (sub.cevapMetni ?? '').trim();
+    const hasFile = Boolean(sub.cevapDosyaUrl || sub.cevapDosyaAdi);
+    const wordCount = text.split(/\s+/).filter(Boolean).length;
+
+    let detectedConcept = '';
+    for (const pat of issuePatterns) {
+      if (pat.regex.test(text) || (!text && !hasFile && pat.konu.includes('Süre'))) {
+        const cur = topicHits.get(pat.konu) ?? { frekans: 0, oneri: pat.oneri };
+        cur.frekans += 1;
+        topicHits.set(pat.konu, cur);
+        if (!detectedConcept) detectedConcept = pat.konu;
+      }
+    }
+
+    if (!detectedConcept && wordCount < 6 && !hasFile) {
+      const k = 'Çözüm Detayı Eksikliği';
+      const cur = topicHits.get(k) ?? {
+        frekans: 0,
+        oneri: 'Öğrencilerden çözüm adımlarını yazılı veya dosya eki olarak paylaşmalarını isteyin.',
+      };
+      cur.frekans += 1;
+      topicHits.set(k, cur);
+      detectedConcept = k;
+    }
+
+    let onerilenPuan = '80/100';
+    let taslakGeriBildirim = '';
+    if (wordCount >= 18 || (wordCount >= 8 && hasFile)) {
+      onerilenPuan = '90/100';
+      taslakGeriBildirim = `${baslik} tesliminde çözüm adımlarını düzenli paylaşmışsın. ${
+        detectedConcept
+          ? `${detectedConcept} noktasını da Yanlış Kutusunda pekiştirirsen tam puana çıkabilirsin.`
+          : 'Kavramsal akışın tutarlı, sonraki derste hız pratiğine geçebilirsin.'
+      }`;
+    } else if (wordCount >= 6 || hasFile) {
+      onerilenPuan = '78/100';
+      taslakGeriBildirim = `Teslimin için teşekkürler. ${
+        detectedConcept
+          ? `Özellikle ${detectedConcept} kısmında ara işlem adımlarını biraz daha netleştirmen faydalı olur.`
+          : 'Sonucu destekleyen ara adımları da eklersen değerlendirme çok daha net olur.'
+      }`;
+    } else {
+      onerilenPuan = '60/100';
+      taslakGeriBildirim =
+        'Çözüm yanıtı oldukça kısa kalmış. Lütfen ara işlem basamaklarını veya çözüm fotoğrafını ekleyerek güncelle.';
+    }
+
+    return {
+      cevapId: sub.cevapId,
+      ogrenciAdSoyad: sub.ogrenciAdSoyad,
+      onerilenPuan,
+      taslakGeriBildirim,
+    };
+  });
+
+  if (topicHits.size === 0 && submissions.length > 0) {
+    topicHits.set(`${baslik} — Genel Kavram Pekiştirmesi`, {
+      frekans: submissions.length,
+      oneri: aciklama
+        ? `"${aciklama.slice(0, 60)}" kapsamında örnek soru incelemesi yapın.`
+        : 'Sınıf genelinde doğru adımları paylaşarak akran öğrenmesini destekleyin.',
+    });
+  }
+
+  const zayifKonular = Array.from(topicHits.entries())
+    .map(([konu, val]) => ({ konu, frekans: val.frekans, oneri: val.oneri }))
+    .sort((a, b) => b.frekans - a.frekans)
+    .slice(0, 4);
+
+  const genelOzet =
+    submissions.length === 0
+      ? 'Henüz öğrenci teslimi olmadığı için konu haritası çıkarılamadı.'
+      : `${submissions.length} öğrenci teslimi incelendi. ${
+          zayifKonular[0]
+            ? `En sık öne çıkan odak noktası: ${zayifKonular[0].konu}.`
+            : 'Teslimler genel olarak dengeli görünüyor.'
+        } Aşağıdaki taslakları forma aktarıp düzenleyebilirsiniz.`;
+
+  return {
+    odevId,
+    baslik,
+    genelOzet,
+    zayifKonular,
+    onerilenGeriBildirimler,
+    source: 'heuristic',
+  };
+}
+
+export function parseAssignmentAiReviewJson(
+  rawText: string,
+  fallbackParams: {
+    odevId: number;
+    baslik: string;
+    aciklama?: string | null;
+    submissions: ClassAssignmentSubmission[];
+  }
+): { review: AssignmentAiReviewResult; usedFallback: boolean } {
+  const fallback = buildAssignmentAiReviewHeuristic(fallbackParams);
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+  try {
+    const startIdx = cleaned.indexOf('{');
+    const endIdx = cleaned.lastIndexOf('}');
+    const slice =
+      startIdx >= 0 && endIdx > startIdx ? cleaned.slice(startIdx, endIdx + 1) : cleaned;
+    const parsed = JSON.parse(slice) as Partial<AssignmentAiReviewResult>;
+    const zayif = Array.isArray(parsed.zayifKonular)
+      ? parsed.zayifKonular
+          .filter((z) => z && typeof z.konu === 'string' && z.konu.trim().length > 0)
+          .slice(0, 5)
+          .map((z) => ({
+            konu: z.konu.trim(),
+            frekans: Math.max(1, Number(z.frekans) || 1),
+            oneri: String(z.oneri ?? '').trim() || 'Sınıf içi kısa tekrar önerilir.',
+          }))
+      : fallback.zayifKonular;
+
+    const feedbackById = new Map(
+      (Array.isArray(parsed.onerilenGeriBildirimler) ? parsed.onerilenGeriBildirimler : []).map(
+        (item) => [Number(item.cevapId), item]
+      )
+    );
+
+    const mergedFeedbacks = fallbackParams.submissions.map((sub) => {
+      const aiItem = feedbackById.get(sub.cevapId);
+      const fbItem = fallback.onerilenGeriBildirimler.find((f) => f.cevapId === sub.cevapId);
+      return {
+        cevapId: sub.cevapId,
+        ogrenciAdSoyad: sub.ogrenciAdSoyad,
+        onerilenPuan:
+          aiItem && typeof aiItem.onerilenPuan === 'string' && aiItem.onerilenPuan.trim()
+            ? aiItem.onerilenPuan.trim()
+            : fbItem?.onerilenPuan ?? '80/100',
+        taslakGeriBildirim:
+          aiItem &&
+          typeof aiItem.taslakGeriBildirim === 'string' &&
+          aiItem.taslakGeriBildirim.trim()
+            ? aiItem.taslakGeriBildirim.trim()
+            : fbItem?.taslakGeriBildirim ?? 'Teslim incelendi.',
+      };
+    });
+
+    if (typeof parsed.genelOzet === 'string' && parsed.genelOzet.trim().length > 0) {
+      return {
+        review: {
+          odevId: fallbackParams.odevId,
+          baslik: fallbackParams.baslik,
+          genelOzet: parsed.genelOzet.trim(),
+          zayifKonular: zayif.length > 0 ? zayif : fallback.zayifKonular,
+          onerilenGeriBildirimler: mergedFeedbacks,
+          source: 'ai',
+        },
+        usedFallback: false,
+      };
+    }
+  } catch {
+    // Geçersiz JSON durumunda sezgisel haritaya düş
+  }
+  return { review: fallback, usedFallback: true };
+}
+
+export function computeParentWeeklyMetrics(params: {
+  gunlukHedefDk: number;
+  sessions: Array<
+    Pick<
+      FocusSession,
+      'gerceklesenSure' | 'engellenenUygulamaSayisi' | 'baslangicZamani' | 'bitisZamani'
+    >
+  >;
+  blocks: Array<Pick<StudyBlock, 'durum' | 'sureDk' | 'baslangicZamani'>>;
+  referenceDate?: Date;
+}): {
+  haftalikHedefDk: number;
+  haftalikHedefTamamlanmaYuzdesi: number;
+  toplamDikkatUyarisi: number;
+  dikkatTrendi: 'iyilesiyor' | 'stabil' | 'artiyor';
+} {
+  const ref = params.referenceDate ?? new Date();
+  const weekCutoff = ref.getTime() - 7 * 24 * 60 * 60 * 1000;
+  const haftalikHedefDk = Math.max(60, Math.round(params.gunlukHedefDk || 150) * 7);
+
+  let weeklyMinutes = 0;
+  let toplamDikkatUyarisi = 0;
+  const recentSessions = params.sessions
+    .filter((s) => {
+      const ts = new Date(s.bitisZamani || s.baslangicZamani).getTime();
+      return Number.isFinite(ts) && ts >= weekCutoff;
+    })
+    .sort((a, b) => a.baslangicZamani.localeCompare(b.baslangicZamani));
+
+  for (const s of recentSessions) {
+    weeklyMinutes += Math.max(0, s.gerceklesenSure || 0);
+    toplamDikkatUyarisi += Math.max(0, s.engellenenUygulamaSayisi || 0);
+  }
+
+  if (weeklyMinutes === 0) {
+    for (const blk of params.blocks) {
+      if (blk.durum !== 'tamamlandi') continue;
+      const ts = new Date(blk.baslangicZamani).getTime();
+      if (Number.isFinite(ts) && ts >= weekCutoff) {
+        weeklyMinutes += Math.max(0, blk.sureDk || 0);
+      }
+    }
+  }
+
+  let dikkatTrendi: 'iyilesiyor' | 'stabil' | 'artiyor' = 'stabil';
+  if (recentSessions.length >= 2) {
+    const mid = Math.floor(recentSessions.length / 2);
+    const firstHalfAvg =
+      recentSessions
+        .slice(0, mid)
+        .reduce((acc, s) => acc + Math.max(0, s.engellenenUygulamaSayisi || 0), 0) / mid;
+    const secondHalfAvg =
+      recentSessions
+        .slice(mid)
+        .reduce((acc, s) => acc + Math.max(0, s.engellenenUygulamaSayisi || 0), 0) /
+      (recentSessions.length - mid);
+    if (secondHalfAvg <= firstHalfAvg - 0.5) {
+      dikkatTrendi = 'iyilesiyor';
+    } else if (secondHalfAvg >= firstHalfAvg + 0.5) {
+      dikkatTrendi = 'artiyor';
+    }
+  }
+
+  const haftalikHedefTamamlanmaYuzdesi = Math.min(
+    100,
+    Math.max(0, Math.round((weeklyMinutes / haftalikHedefDk) * 100))
+  );
+
+  return {
+    haftalikHedefDk,
+    haftalikHedefTamamlanmaYuzdesi,
+    toplamDikkatUyarisi,
+    dikkatTrendi,
+  };
+}
+

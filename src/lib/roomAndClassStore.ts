@@ -186,3 +186,169 @@ export function removeGroupAnnouncement(grupId: number, duyuruId: number): boole
   groupAnnouncements.set(grupId, filtered);
   return true;
 }
+
+// ==========================================
+// VERİTABANI KALICILIK KATMANI (PostgreSQL + Bellek İçi Mock)
+// ==========================================
+
+import { and, desc, eq } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import { roomTimerStates, sinifDuyurulari } from '../db/schema.ts';
+
+export async function getRoomTimerStateDb(
+  odaId: number,
+  activeParticipantCount = 1
+): Promise<RoomTimerState> {
+  const rows = await db
+    .select()
+    .from(roomTimerStates)
+    .where(eq(roomTimerStates.odaId, odaId))
+    .limit(1);
+
+  if (rows.length === 0) {
+    const initial = getRoomTimerState(odaId, activeParticipantCount);
+    await db
+      .insert(roomTimerStates)
+      .values({
+        odaId: initial.odaId,
+        status: initial.status,
+        phase: initial.phase,
+        focusMinutes: initial.focusMinutes,
+        breakMinutes: initial.breakMinutes,
+        remainingSecondsOnPause: initial.remainingSecondsOnPause,
+        phaseEndsAt: initial.phaseEndsAt,
+        startedByName: initial.startedByName,
+        activeParticipantCount: initial.activeParticipantCount,
+        updatedAt: initial.updatedAt,
+      })
+      .onConflictDoUpdate({
+        target: roomTimerStates.odaId,
+        set: {
+          activeParticipantCount: Math.max(1, activeParticipantCount),
+        },
+      });
+    return initial;
+  }
+
+  const row = rows[0];
+  const state: RoomTimerState = {
+    odaId: row.odaId,
+    status: row.status as RoomTimerState['status'],
+    phase: row.phase as RoomTimerState['phase'],
+    focusMinutes: row.focusMinutes,
+    breakMinutes: row.breakMinutes,
+    remainingSecondsOnPause: row.remainingSecondsOnPause,
+    phaseEndsAt: row.phaseEndsAt ?? null,
+    startedByName: row.startedByName ?? null,
+    activeParticipantCount: Math.max(1, activeParticipantCount),
+    updatedAt: row.updatedAt,
+  };
+  roomTimers.set(odaId, state);
+  return getRoomTimerState(odaId, activeParticipantCount);
+}
+
+export async function mutateRoomTimerStateDb(params: {
+  odaId: number;
+  actorName: string;
+  action: 'start' | 'pause' | 'reset' | 'switch_phase';
+  focusMinutes?: number;
+  breakMinutes?: number;
+  activeParticipantCount: number;
+}): Promise<RoomTimerState> {
+  await getRoomTimerStateDb(params.odaId, params.activeParticipantCount);
+  const next = mutateRoomTimerState(params);
+  await db
+    .insert(roomTimerStates)
+    .values({
+      odaId: next.odaId,
+      status: next.status,
+      phase: next.phase,
+      focusMinutes: next.focusMinutes,
+      breakMinutes: next.breakMinutes,
+      remainingSecondsOnPause: next.remainingSecondsOnPause,
+      phaseEndsAt: next.phaseEndsAt,
+      startedByName: next.startedByName,
+      activeParticipantCount: next.activeParticipantCount,
+      updatedAt: next.updatedAt,
+    })
+    .onConflictDoUpdate({
+      target: roomTimerStates.odaId,
+      set: {
+        status: next.status,
+        phase: next.phase,
+        focusMinutes: next.focusMinutes,
+        breakMinutes: next.breakMinutes,
+        remainingSecondsOnPause: next.remainingSecondsOnPause,
+        phaseEndsAt: next.phaseEndsAt,
+        startedByName: next.startedByName,
+        activeParticipantCount: next.activeParticipantCount,
+        updatedAt: next.updatedAt,
+      },
+    });
+  return next;
+}
+
+export async function listGroupAnnouncementsDb(grupId: number): Promise<ClassAnnouncement[]> {
+  const rows = await db
+    .select()
+    .from(sinifDuyurulari)
+    .where(eq(sinifDuyurulari.grupId, grupId))
+    .orderBy(desc(sinifDuyurulari.createdAt))
+    .limit(20);
+  return rows.map((r) => ({
+    duyuruId: r.duyuruId,
+    grupId: r.grupId,
+    yazarAdSoyad: r.yazarAdSoyad,
+    baslik: r.baslik,
+    icerik: r.icerik,
+    oncelik: (r.oncelik === 'sinav_hatirlatma' ? 'sinav_hatirlatma' : 'normal') as
+      | 'normal'
+      | 'sinav_hatirlatma',
+    pinned: Boolean(r.pinned),
+    createdAt: (r.createdAt ?? new Date()).toISOString(),
+  }));
+}
+
+export async function addGroupAnnouncementDb(params: {
+  grupId: number;
+  yazarAdSoyad: string;
+  baslik: string;
+  icerik: string;
+  oncelik: 'normal' | 'sinav_hatirlatma';
+  pinned?: boolean;
+}): Promise<ClassAnnouncement> {
+  const inserted = await db
+    .insert(sinifDuyurulari)
+    .values({
+      grupId: params.grupId,
+      yazarAdSoyad: params.yazarAdSoyad,
+      baslik: params.baslik.trim().slice(0, 120),
+      icerik: params.icerik.trim().slice(0, 800),
+      oncelik: params.oncelik,
+      pinned: params.pinned ?? true,
+    })
+    .returning();
+  const row = inserted[0];
+  return {
+    duyuruId: row.duyuruId,
+    grupId: row.grupId,
+    yazarAdSoyad: row.yazarAdSoyad,
+    baslik: row.baslik,
+    icerik: row.icerik,
+    oncelik: row.oncelik as 'normal' | 'sinav_hatirlatma',
+    pinned: row.pinned,
+    createdAt: (row.createdAt ?? new Date()).toISOString(),
+  };
+}
+
+export async function removeGroupAnnouncementDb(
+  grupId: number,
+  duyuruId: number
+): Promise<boolean> {
+  const deleted = await db
+    .delete(sinifDuyurulari)
+    .where(and(eq(sinifDuyurulari.grupId, grupId), eq(sinifDuyurulari.duyuruId, duyuruId)))
+    .returning();
+  return deleted.length > 0;
+}
+

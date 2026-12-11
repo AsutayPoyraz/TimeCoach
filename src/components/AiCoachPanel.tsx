@@ -1,8 +1,9 @@
 // src/components/AiCoachPanel.tsx
 // Gemini Live (Sesli AI Koç) + Birleşik Metin Sohbeti + 100 Hazır Soru + Son 7 Gün Analizi.
 
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  Calendar,
   Check,
   Clock,
   Loader2,
@@ -17,6 +18,7 @@ import {
   Sparkles,
   Trash2,
   Volume2,
+  X,
 } from 'lucide-react';
 import type {
   ApiConnectionInfo,
@@ -24,6 +26,7 @@ import type {
   CoachLog,
   FocusSession,
   GuideMessage,
+  MistakeReason,
   PresetMessage,
   StudyBlock,
   UserProfile,
@@ -31,14 +34,46 @@ import type {
   WeeklyAvailability,
 } from '../types/timecoach';
 import { AI_PROVIDER_CATALOG } from '../utils/aiCatalog';
-import { LIVE_VOICE_OPTIONS } from '../utils/liveCoachTools';
+import { LIVE_COACH_MODELS, LIVE_VOICE_OPTIONS } from '../utils/liveCoachTools';
 import {
   checkStudyCommandGuardrail,
   evaluateLiveTextCommand,
 } from '../utils/liveTextPlanner';
+import {
+  buildVoiceSchedulePreview,
+  type VoiceSchedulePreview,
+} from '../utils/phase4Features';
 import { formatDateTime24h } from '../utils/timeFormat';
 import { build30DayHeatmap } from '../utils/academicFeatures';
 import { useGeminiLiveCoach } from '../hooks/useGeminiLiveCoach';
+import { QuestionSolverCard } from './QuestionSolverCard';
+
+interface BrowserSpeechRecognitionEvent {
+  resultIndex: number;
+  results: ArrayLike<{
+    isFinal: boolean;
+    0: { transcript: string };
+  }>;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+const VOICE_SCHEDULE_EXAMPLES = [
+  'Yarın akşam fizik yerine iki saat geometri çalışmak istiyorum',
+  'Bugün saat 20:00 45 dk Matematik ekle',
+  'Cumartesi sabah bir saat Paragraf çalışmak istiyorum',
+];
 
 interface AiCoachPanelProps {
   profile: UserProfile;
@@ -50,6 +85,7 @@ interface AiCoachPanelProps {
   guideMessages: GuideMessage[];
   defaultAvailability: WeeklyAvailability;
   activeAiConnection: ApiConnectionInfo | null;
+  lastModelUsed?: string | null;
   accessToken: string | null;
   demoGeminiApiKey: string | null;
   isBusy: boolean;
@@ -66,6 +102,19 @@ interface AiCoachPanelProps {
   onStartFocus: (block: StudyBlock) => void;
   onResetDemo: () => void;
   onOpenSettings: () => void;
+  onAskQuestion?: (params: {
+    question: string;
+    subject: string;
+    mediaMimeType?: string;
+    mediaBase64?: string;
+  }) => Promise<string>;
+  onAddMistakeCard?: (input: {
+    dersAdi: string;
+    konu: string;
+    hataNedeni: MistakeReason;
+    notMetni: string;
+    gorselUrl?: string | null;
+  }) => unknown;
 }
 
 const TRIGGER_LABELS: Record<CoachLog['tetikleyiciDurum'], string> = {
@@ -110,6 +159,7 @@ export function AiCoachPanel({
   guideMessages,
   defaultAvailability,
   activeAiConnection,
+  lastModelUsed,
   accessToken,
   demoGeminiApiKey,
   isBusy,
@@ -121,6 +171,8 @@ export function AiCoachPanel({
   onStartFocus,
   onResetDemo,
   onOpenSettings,
+  onAskQuestion,
+  onAddMistakeCard,
 }: AiCoachPanelProps) {
   const [chatInput, setChatInput] = useState('');
   const [liveTextInput, setLiveTextInput] = useState('');
@@ -136,6 +188,36 @@ export function AiCoachPanel({
   const [selectedPresetId, setSelectedPresetId] = useState<number>(
     presetMessages[0]?.mesajId ?? 1
   );
+
+  // 5.1 Sesli Komutla Hızlı Program Güncellemesi durumu
+  const speechRecognitionCtor: SpeechRecognitionCtor | null =
+    typeof window !== 'undefined'
+      ? ((window as unknown as {
+          SpeechRecognition?: SpeechRecognitionCtor;
+          webkitSpeechRecognition?: SpeechRecognitionCtor;
+        }).SpeechRecognition ??
+          (window as unknown as {
+            webkitSpeechRecognition?: SpeechRecognitionCtor;
+          }).webkitSpeechRecognition ??
+          null)
+      : null;
+  const speechSupported = Boolean(speechRecognitionCtor);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const [voiceCommandText, setVoiceCommandText] = useState('');
+  const [isSpeechListening, setIsSpeechListening] = useState(false);
+  const [speechError, setSpeechError] = useState<string | null>(null);
+  const [voicePreview, setVoicePreview] = useState<VoiceSchedulePreview | null>(null);
+  const [voiceAppliedMessage, setVoiceAppliedMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // yoksay
+      }
+    };
+  }, []);
 
   const liveCoach = useGeminiLiveCoach({
     isDemoMode,
@@ -246,6 +328,11 @@ export function AiCoachPanel({
     }
   };
 
+  const hasAnyGeminiKey =
+    liveCoach.serverGeminiConfigured === true ||
+    activeAiConnection?.saglayici === 'gemini' ||
+    Boolean(demoGeminiApiKey);
+
   const executeLiveTextPrompt = (rawText: string) => {
     const clean = rawText.trim();
     if (!clean || liveSubmitLockRef.current) return;
@@ -262,6 +349,11 @@ export function AiCoachPanel({
 
       if (liveCoach.isConnected) {
         liveCoach.sendLiveTextPrompt(clean);
+        return;
+      }
+
+      if (hasAnyGeminiKey && liveCoach.liveModel.startsWith('gemma-4-')) {
+        void liveCoach.startLiveSession(undefined, clean);
         return;
       }
 
@@ -306,23 +398,109 @@ export function AiCoachPanel({
     executeLiveTextPrompt(clean);
   };
 
+  const selectedLiveModelMeta =
+    LIVE_COACH_MODELS.find((m) => m.id === (liveCoach.activeModelUsed || liveCoach.liveModel)) ??
+    LIVE_COACH_MODELS[0];
+
   const liveStatusLabel =
     liveCoach.connectionState === 'connecting'
-      ? 'Gemini Live bağlanıyor...'
+      ? `${selectedLiveModelMeta.label} bağlanıyor...`
       : liveCoach.connectionState === 'thinking'
-      ? 'Düşünüyor ve program aracını çalıştırıyor...'
+      ? `${selectedLiveModelMeta.label} düşünüyor ve program aracını çalıştırıyor...`
       : liveCoach.connectionState === 'speaking'
-      ? 'Gemini Live konuşuyor...'
+      ? `${selectedLiveModelMeta.label} sesli yanıt veriyor...`
       : liveCoach.connectionState === 'listening'
       ? liveCoach.isMuted
         ? 'Bağlı · Mikrofon sessize alındı'
-        : 'Bağlı · Seni dinliyor'
-      : 'Hazır · Sesli oturum açabilir veya mikrofon izni olmadan aşağıdan metin komutu gönderebilirsin';
+        : liveCoach.hasMicInSession
+        ? 'Bağlı · Seni dinliyor'
+        : 'Bağlı (Yazılı + Sesli Yanıt) · Mesajını aşağıdan yazabilirsin'
+      : 'Hazır · Sesli oturum açabilir veya aşağıdan yazılı mesaj gönderebilirsin';
 
-  const hasAnyGeminiKey =
-    liveCoach.serverGeminiConfigured === true ||
-    activeAiConnection?.saglayici === 'gemini' ||
-    Boolean(demoGeminiApiKey);
+  const generateVoiceSchedulePreview = (textToParse: string) => {
+    setSpeechError(null);
+    setVoiceAppliedMessage(null);
+    const res = buildVoiceSchedulePreview({
+      transcript: textToParse,
+      blocks,
+      userId: profile.id,
+    });
+    if (!res.ok || !res.preview) {
+      setVoicePreview(null);
+      setSpeechError(res.error ?? 'Komut ayrıştırılamadı.');
+      return;
+    }
+    setVoicePreview(res.preview);
+  };
+
+  const handleToggleSpeechCapture = () => {
+    if (!speechRecognitionCtor) {
+      setSpeechError(
+        'Bu tarayıcıda Web Speech ses tanıma desteklenmiyor; komutunu aşağıdaki alana yazarak önizleme oluşturabilirsin.'
+      );
+      return;
+    }
+    if (isSpeechListening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // yoksay
+      }
+      setIsSpeechListening(false);
+      return;
+    }
+
+    setSpeechError(null);
+    setVoiceAppliedMessage(null);
+    try {
+      const recognition = new speechRecognitionCtor();
+      recognition.lang = 'tr-TR';
+      recognition.interimResults = true;
+      recognition.continuous = false;
+      let latestTranscript = '';
+
+      recognition.onresult = (event) => {
+        let combined = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          combined += event.results[i][0].transcript;
+        }
+        latestTranscript = combined.trim();
+        setVoiceCommandText(latestTranscript);
+      };
+      recognition.onerror = (ev) => {
+        setIsSpeechListening(false);
+        if (ev.error === 'not-allowed') {
+          setSpeechError('Mikrofon izni reddedildi; metin alanından devam edebilirsin.');
+        } else {
+          setSpeechError('Ses yakalama tamamlanamadı; komutunu metin olarak düzenleyebilirsin.');
+        }
+      };
+      recognition.onend = () => {
+        setIsSpeechListening(false);
+        if (latestTranscript.trim().length > 2) {
+          generateVoiceSchedulePreview(latestTranscript);
+        }
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+      setIsSpeechListening(true);
+    } catch {
+      setIsSpeechListening(false);
+      setSpeechError('Ses tanıma başlatılamadı; metin girişini kullanabilirsin.');
+    }
+  };
+
+  const handleConfirmVoiceSchedule = () => {
+    if (!voicePreview) return;
+    onLiveStateSync({
+      blocks: voicePreview.nextBlocks,
+      summary: voicePreview.summary,
+    });
+    setVoiceAppliedMessage(`Uygulandı: ${voicePreview.summary}`);
+    setVoicePreview(null);
+    setVoiceCommandText('');
+  };
 
   return (
     <div className="space-y-8">
@@ -337,31 +515,228 @@ export function AiCoachPanel({
         </div>
       </div>
 
+      {/* 5.1 Sesli Komutla Hızlı Program Güncellemesi */}
+      <section
+        aria-label="Sesli Komutla Hızlı Program Güncellemesi"
+        className="rounded-2xl border border-slate-200 bg-white overflow-hidden dark:border-[#1f2633] dark:bg-[#11161f]"
+      >
+        <div className="h-[2px] w-full bg-emerald-500" aria-hidden="true" />
+        <div className="p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Calendar className="h-4 w-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  Sesli Komutla Hızlı Program Güncellemesi
+                </h2>
+                <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  tr-TR · Önizleme Onaylı
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                Mikrofona konuşarak veya metin kutusuna yazarak programını güncelle. Onaylamadan önce değişiklik önizlemesi gösterilir.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleToggleSpeechCapture}
+              aria-pressed={isSpeechListening}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors shrink-0 ${
+                isSpeechListening
+                  ? 'bg-red-700 text-white hover:bg-red-800'
+                  : 'border border-slate-300 bg-slate-50 text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100'
+              }`}
+            >
+              {isSpeechListening ? (
+                <>
+                  <MicOff className="h-4 w-4" aria-hidden="true" />
+                  Dinlemeyi Durdur
+                </>
+              ) : (
+                <>
+                  <Mic className="h-4 w-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                  Mikrofonla Söyle
+                </>
+              )}
+            </button>
+          </div>
+
+          {!speechSupported && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">
+              Bu tarayıcıda Web Speech ses tanıma desteklenmiyor; komutunu aşağıdaki metin kutusuna yazarak aynı anlık program önizlemesini alabilirsin.
+            </p>
+          )}
+
+          <form
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              generateVoiceSchedulePreview(voiceCommandText);
+            }}
+            className="flex flex-col gap-2 sm:flex-row sm:items-center"
+          >
+            <label htmlFor="voice-schedule-input" className="sr-only">
+              Sesli veya yazılı hızlı program güncelleme komutu
+            </label>
+            <input
+              id="voice-schedule-input"
+              type="text"
+              value={voiceCommandText}
+              onChange={(e) => {
+                setVoiceCommandText(e.target.value);
+                if (speechError) setSpeechError(null);
+              }}
+              placeholder="Örn: Yarın akşam fizik yerine iki saat geometri çalışmak istiyorum"
+              className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500"
+            />
+            <button
+              type="submit"
+              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              Önizleme Oluştur
+            </button>
+          </form>
+
+          <div className="flex flex-wrap gap-1.5">
+            {VOICE_SCHEDULE_EXAMPLES.map((ex) => (
+              <button
+                key={ex}
+                type="button"
+                onClick={() => {
+                  setVoiceCommandText(ex);
+                  generateVoiceSchedulePreview(ex);
+                }}
+                className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-left text-[11px] font-medium text-slate-700 hover:border-emerald-400 hover:bg-emerald-50/60 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300"
+              >
+                {ex}
+              </button>
+            ))}
+          </div>
+
+          {speechError && (
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200">
+              {speechError}
+            </p>
+          )}
+
+          {voiceAppliedMessage && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/30 dark:text-emerald-200"
+            >
+              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{voiceAppliedMessage}</span>
+            </div>
+          )}
+
+          {voicePreview && (
+            <div
+              aria-label="Program Değişikliği Önizleme Onayı"
+              className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-4 space-y-3 dark:border-emerald-500/40 dark:bg-emerald-950/25"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-emerald-950 dark:text-emerald-200">
+                    Değişiklik Önizleme Onayı
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300">
+                    {voicePreview.summary}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVoicePreview(null)}
+                  aria-label="Önizlemeyi iptal et"
+                  className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <ul className="space-y-1.5 text-xs">
+                {voicePreview.changes.map((chg, idx) => (
+                  <li
+                    key={idx}
+                    className={`rounded-lg px-3 py-1.5 font-medium ${
+                      chg.type === 'remove'
+                        ? 'bg-red-100/80 text-red-900 dark:bg-red-950/50 dark:text-red-200'
+                        : 'bg-white text-emerald-950 dark:bg-[#07090d] dark:text-emerald-200'
+                    }`}
+                  >
+                    {chg.type === 'remove' ? '− ' : '+ '}
+                    {chg.label}
+                  </li>
+                ))}
+              </ul>
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVoicePreview(null)}
+                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
+                >
+                  İptal Et
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmVoiceSchedule}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  Değişikliği Onayla ve Uygula
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* Gemini Live: Gerçek Zamanlı Sesli Koç & Program Oluşturucu */}
       <section
         aria-label="Gemini Live Sesli AI Koç"
         className="rounded-2xl border border-slate-200 bg-white overflow-hidden dark:border-[#1f2633] dark:bg-[#11161f]"
       >
         <div className="h-[2px] w-full bg-sky-500" />
-        <div className="flex flex-col gap-4 border-b border-slate-200 px-4 sm:px-6 py-5 dark:border-[#1f2633] lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1">
+        <div className="flex flex-col gap-4 border-b border-slate-200 px-4 sm:px-6 py-5 dark:border-[#1f2633]">
+          <div className="space-y-1.5 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                Gemini Live · Sesli AI Koç
+                Canlı Sesli AI Koç · Gemma 4 & Gemini Live
               </h2>
               <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-[#102538] dark:text-sky-300">
                 <Radio className="h-3 w-3" aria-hidden="true" />
-                gemini-2.5-flash-native-audio-preview-12-2025
+                {liveCoach.activeModelUsed || liveCoach.liveModel}
               </span>
             </div>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              Sesli konuşarak sıfırdan haftalık ders programı oluştur, günleri hafiflet, blok ekle/sil, profil hedeflerini güncelle, odak modunu başlat veya sohbet et.
+              Sesli konuşarak veya yazarak sıfırdan haftalık ders programı oluştur, günleri hafiflet, blok ekle/sil, profil hedeflerini güncelle veya odak modunu başlat.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="flex items-center gap-2">
-              <label htmlFor="gemini-live-voice" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 max-w-full">
+              <label htmlFor="live-coach-model" className="text-xs font-medium text-slate-700 dark:text-slate-300 shrink-0">
+                Canlı Model:
+              </label>
+              <select
+                id="live-coach-model"
+                value={liveCoach.liveModel}
+                disabled={liveCoach.isConnected}
+                onChange={(e) => liveCoach.setLiveModel(e.target.value)}
+                className="max-w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-900 focus:border-sky-600 focus:outline-none disabled:opacity-60 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+              >
+                {LIVE_COACH_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 max-w-full">
+              <label htmlFor="gemini-live-voice" className="text-xs font-medium text-slate-700 dark:text-slate-300 shrink-0">
                 Ses:
               </label>
               <select
@@ -369,7 +744,7 @@ export function AiCoachPanel({
                 value={liveCoach.voiceName}
                 disabled={liveCoach.isConnected}
                 onChange={(e) => liveCoach.setVoiceName(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-900 focus:border-sky-600 focus:outline-none disabled:opacity-60 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                className="max-w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-900 focus:border-sky-600 focus:outline-none disabled:opacity-60 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
               >
                 {LIVE_VOICE_OPTIONS.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -629,7 +1004,9 @@ export function AiCoachPanel({
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               {activeAiConnection
-                ? `Bağlı sağlayıcı: ${AI_PROVIDER_CATALOG[activeAiConnection.saglayici].name} · Model: ${activeAiConnection.seciliModel || AI_PROVIDER_CATALOG[activeAiConnection.saglayici].defaultModel}`
+                ? `Bağlı sağlayıcı: ${AI_PROVIDER_CATALOG[activeAiConnection.saglayici].name} · Seçili model: ${activeAiConnection.seciliModel || AI_PROVIDER_CATALOG[activeAiConnection.saglayici].defaultModel}${
+                    lastModelUsed ? ` · Yanıtlayan: ${lastModelUsed}` : ''
+                  }`
                 : `Yazılı sohbet için ayarlardan bir AI anahtarı bağla; anahtarsız kullanım için aşağıdaki ${presetMessages.length} hazır soruyu seçebilirsin.`}
             </p>
           </div>
@@ -753,6 +1130,15 @@ export function AiCoachPanel({
           )}
         </form>
       </section>
+
+      <QuestionSolverCard
+        defaultSubject={analysis.recommendedSubject || 'Matematik'}
+        activeAiConnection={activeAiConnection}
+        lastModelUsed={lastModelUsed}
+        onAskQuestion={onAskQuestion}
+        onAddMistakeCard={onAddMistakeCard}
+        onOpenSettings={onOpenSettings}
+      />
 
       {/* C2: API Gerektirmeyen 100 Hazır Soru / Cevap */}
       <section

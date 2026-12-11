@@ -15,6 +15,8 @@ import type {
   AiModelOption,
   AiProviderName,
   ApiConnectionInfo,
+  AssignmentAiReviewResult,
+  ClassAssignmentSubmission,
   ClassGroupSummary,
   CoachFeedback,
   CoachLog,
@@ -25,7 +27,9 @@ import type {
   FocusSession,
   FocusSoundType,
   GuideMessage,
+  MiniQuizResult,
   MistakeReason,
+  ParentGoalContract,
   ParentLinkInvite,
   ParentStudentSummary,
   PresetMessage,
@@ -42,6 +46,7 @@ import type {
 import { AI_PROVIDER_CATALOG, PRESET_MESSAGES_100 } from '../utils/aiCatalog';
 import {
   advanceMistakeReviewStage,
+  buildSmartBoostFromAcademicState,
   buildSpacedReviewBlockDraft,
   buildTrialExamRecord,
   createMistakeCard,
@@ -51,17 +56,40 @@ import {
   buildDemoClassAnnouncements,
   buildDemoRoomTimer,
 } from '../utils/academicSeed';
-import { createDemoState, DEFAULT_AVAILABILITY } from '../utils/demoSeed';
+import {
+  createDemoState,
+  createInitialDemoSnapshot,
+  DEFAULT_AVAILABILITY,
+} from '../utils/demoSeed';
 import { buildCoachRecoveryBlock, generateWeeklySchedule } from '../utils/planner';
 import { analyzeLast7Days } from '../utils/coach';
 import { applyScheduleOperations } from '../utils/guide';
 import { buildKvkkExportPayload } from '../utils/security';
+import {
+  applyFocusApprovalAtomic,
+  unlinkStudentFromParentState,
+} from '../utils/parentSync';
+import {
+  clearDemoParentInvites,
+  createDemoParentInviteRecord,
+  loadDemoParentInvites,
+  redeemDemoParentInviteRecord,
+  saveDemoParentInvite,
+  writeDemoParentInvites,
+} from '../utils/parentLinkCodes';
+import { validateTeacherGradeInput } from '../utils/gradingValidation';
+import {
+  ACTIVE_DEMO_SESSION_STORAGE_KEY,
+  clearStoredDemoSession,
+  readStoredDemoSession,
+  writeStoredDemoSession,
+} from '../utils/phase3Features';
+
 import { useNotifications } from './useNotifications';
 
 export type AuthMode = 'loading' | 'unauthenticated' | 'supabase' | 'demo';
 
 const DEMO_STORAGE_KEY = 'timecoach_demo_state_v3';
-const ACTIVE_DEMO_SESSION_KEY = 'timecoach_active_session_v1';
 const ACADEMIC_STORAGE_PREFIX = 'timecoach_academic_v1_';
 const PENDING_REG_STORAGE_KEY = 'timecoach_pending_reg_v1';
 
@@ -70,6 +98,7 @@ const EMPTY_ACADEMIC_STATE: AcademicToolkitState = {
   mistakeCards: [],
   curriculumStatus: {},
   examEvents: [],
+  hedefNet: null,
 };
 
 interface StoredDemoState {
@@ -82,12 +111,7 @@ interface StoredDemoState {
   focusRooms?: FocusRoomDetail[];
   classGroups?: ClassGroupSummary[];
   pendingFocusApprovals?: FocusApprovalRequest[];
-}
-
-interface StoredActiveDemoSession {
-  authMode: 'demo';
-  role: UserRole;
-  sinifDuzeyi?: string;
+  approvalHistory?: FocusApprovalRequest[];
 }
 
 interface PendingRegistrationContext {
@@ -131,12 +155,16 @@ export function useTimeCoach() {
   const [coachLogs, setCoachLogs] = useState<CoachLog[]>([]);
   const [apiConnections, setApiConnections] = useState<ApiConnectionInfo[]>([]);
   const [demoRawApiKey, setDemoRawApiKey] = useState<string | null>(null);
+  const [serverGeminiConfigured, setServerGeminiConfigured] = useState(false);
+  const [autoSeededServerGemini, setAutoSeededServerGemini] = useState(false);
+  const [lastModelUsed, setLastModelUsed] = useState<string | null>(null);
   const [nvidiaModels, setNvidiaModels] = useState<AiModelOption[]>(
     AI_PROVIDER_CATALOG.nvidia.models
   );
 
   const [hasLinkedParent, setHasLinkedParent] = useState(false);
   const [pendingFocusApprovals, setPendingFocusApprovals] = useState<FocusApprovalRequest[]>([]);
+  const [approvalHistory, setApprovalHistory] = useState<FocusApprovalRequest[]>([]);
   const [parentInvite, setParentInvite] = useState<ParentLinkInvite | null>(null);
   const [approvedParents, setApprovedParents] = useState<
     Array<{ baglantiId: number; veliAdSoyad: string; veliEmail: string; olusturulmaTarihi: string }>
@@ -149,6 +177,7 @@ export function useTimeCoach() {
   const [focusRooms, setFocusRooms] = useState<FocusRoomDetail[]>([]);
   const [classGroups, setClassGroups] = useState<ClassGroupSummary[]>([]);
   const [academicState, setAcademicState] = useState<AcademicToolkitState>(EMPTY_ACADEMIC_STATE);
+  const [goalContract, setGoalContract] = useState<ParentGoalContract | null>(null);
   const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
 
   const [isBusy, setIsBusy] = useState(false);
@@ -165,6 +194,7 @@ export function useTimeCoach() {
   const pendingRegRef = useRef<PendingRegistrationContext | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const skipNextDemoPersistRef = useRef(false);
+  const academicSyncTimerRef = useRef<number | null>(null);
 
   const authFetch = useCallback(
     async (url: string, init: RequestInit = {}) => {
@@ -193,7 +223,7 @@ export function useTimeCoach() {
     [supabaseSession]
   );
 
-  // 25 hazır mesajı sunucudan çek (API anahtarı gerekmez)
+  // 25 hazır mesajı ve sunucu Gemini durumunu çek (API anahtarı gerekmez)
   useEffect(() => {
     fetch('/api/presets')
       .then((r) => r.json())
@@ -204,6 +234,15 @@ export function useTimeCoach() {
       })
       .catch(() => {
         // Yerleşik 25 mesaj yedeği kullanılır
+      });
+
+    fetch('/api/live-coach/status')
+      .then((r) => r.json())
+      .then((d) => {
+        setServerGeminiConfigured(Boolean(d?.serverGeminiConfigured));
+      })
+      .catch(() => {
+        setServerGeminiConfigured(false);
       });
   }, []);
 
@@ -225,6 +264,7 @@ export function useTimeCoach() {
           focusRooms,
           classGroups,
           pendingFocusApprovals,
+          approvalHistory,
         };
         window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(payload));
       } catch {
@@ -242,11 +282,13 @@ export function useTimeCoach() {
     focusRooms,
     classGroups,
     pendingFocusApprovals,
+    approvalHistory,
   ]);
 
   // Öğrenci akademik araç setini kullanıcı bazlı kalıcı depolamada tut (Deneme, Yanlış Kutusu, Müfredat, Sınav Takvimi)
   useEffect(() => {
     if (!profile?.uid || profile.rol !== 'ogrenci') return;
+    if (authMode === 'supabase') return;
     const key = `${ACADEMIC_STORAGE_PREFIX}${profile.uid}`;
     try {
       const raw = window.localStorage.getItem(key);
@@ -260,6 +302,7 @@ export function useTimeCoach() {
               ? parsed.curriculumStatus
               : {},
           examEvents: Array.isArray(parsed.examEvents) ? parsed.examEvents : [],
+          hedefNet: parsed.hedefNet !== undefined ? parsed.hedefNet : null,
         });
       } else {
         const seeded = buildDemoAcademicState();
@@ -269,7 +312,7 @@ export function useTimeCoach() {
     } catch {
       setAcademicState(buildDemoAcademicState());
     }
-  }, [profile?.uid, profile?.rol]);
+  }, [authMode, profile?.uid, profile?.rol]);
 
   const persistAcademicState = useCallback(
     (updater: (prev: AcademicToolkitState) => AcademicToolkitState) => {
@@ -284,16 +327,35 @@ export function useTimeCoach() {
           } catch {
             // depolama kapalıysa bellek durumunu koru
           }
+          if (authMode === 'supabase') {
+            if (academicSyncTimerRef.current !== null) {
+              window.clearTimeout(academicSyncTimerRef.current);
+            }
+            academicSyncTimerRef.current = window.setTimeout(() => {
+              void authFetch('/api/academic/state', {
+                method: 'PUT',
+                body: JSON.stringify({ academicState: next }),
+              }).catch(() => undefined);
+            }, 350);
+          }
         }
         return next;
       });
     },
-    [profile?.uid, profile?.rol]
+    [authFetch, authMode, profile?.uid, profile?.rol]
   );
 
   const enterDemoMode = useCallback(
     (role: UserRole = 'ogrenci', sinifDuzeyi?: string) => {
-      let demo = createDemoState(new Date(), role);
+      const initial = createInitialDemoSnapshot(role);
+      let demo = {
+        profile: initial.profile,
+        blocks: initial.blocks,
+        sessions: initial.sessions,
+        coachLogs: initial.coachLogs,
+        linkedStudents: initial.linkedStudents,
+        teacherStats: initial.teacherStats,
+      };
       let restoredStored: StoredDemoState | null = null;
       try {
         const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
@@ -333,159 +395,38 @@ export function useTimeCoach() {
       setTeacherStats(demo.teacherStats);
       setApiConnections([]);
       setDemoRawApiKey(null);
-      setHasLinkedParent(false);
+      setAutoSeededServerGemini(false);
+      setLastModelUsed(null);
+      setHasLinkedParent(initial.hasLinkedParent);
       setPendingFocusApprovals(
         Array.isArray(restoredStored?.pendingFocusApprovals)
           ? restoredStored.pendingFocusApprovals
-          : role === 'veli'
-          ? [
-              {
-                istekId: 501,
-                ogrenciUserId: 1,
-                ogrenciAdSoyad: 'Deniz Yılmaz',
-                blockId: 106,
-                dersAdi: 'Matematik',
-                hedefSureDk: 50,
-                gerceklesenSure: 22,
-                gerceklesenSaniye: 1320,
-                engellenenUygulamaSayisi: 1,
-                kesintiNedeni: 'Mola ihtiyacı nedeniyle kapatma isteği',
-                markCompleted: false,
-                durum: 'bekliyor',
-                veliNotu: null,
-                createdAt: new Date().toISOString(),
-              },
-            ]
-          : []
+          : initial.pendingFocusApprovals
       );
-      setParentInvite(null);
-      setApprovedParents([]);
-      setGuideMessages([]);
+      setApprovalHistory(
+        Array.isArray(restoredStored?.approvalHistory)
+          ? restoredStored.approvalHistory
+          : initial.approvalHistory
+      );
+      setParentInvite(initial.parentInvite);
+      setApprovedParents(initial.approvedParents);
+      setGuideMessages(initial.guideMessages);
+      setGoalContract(initial.goalContract);
       setFocusRooms(
         Array.isArray(restoredStored?.focusRooms)
           ? restoredStored.focusRooms
-          : [
-              {
-                odaId: 701,
-                kurucuUserId: 1,
-                odaAdi: 'Emir ve Sami ile YKS Matematik',
-                davetKodu: 'ODA-DEMO26',
-                durum: 'aktif',
-                createdAt: new Date().toISOString(),
-                myRole: 'kurucu',
-                myStatus: 'onaylandi',
-                members: [
-                  {
-                    id: 1,
-                    odaId: 701,
-                    userId: 1,
-                    adSoyad: demo.profile.adSoyad,
-                    rol: 'kurucu',
-                    onayDurumu: 'onaylandi',
-                    susturulduMu: false,
-                  },
-                  {
-                    id: 2,
-                    odaId: 701,
-                    userId: 2,
-                    adSoyad: 'Emir Demir',
-                    rol: 'uye',
-                    onayDurumu: 'onaylandi',
-                    susturulduMu: false,
-                  },
-                  {
-                    id: 3,
-                    odaId: 701,
-                    userId: 3,
-                    adSoyad: 'Sami Kaya',
-                    rol: 'uye',
-                    onayDurumu: 'bekliyor',
-                    susturulduMu: false,
-                  },
-                ],
-                messages: [
-                  {
-                    mesajId: 1,
-                    odaId: 701,
-                    userId: null,
-                    gonderenTipi: 'sistem',
-                    gonderenAd: 'TimeCoach AI Katılımcı',
-                    icerik:
-                      'Odak odası aktif. Davet kodu ile katılan üyeler kurucu onayından sonra sohbete katılabilir. @ai yazarak soru sorabilirsiniz.',
-                    createdAt: new Date().toISOString(),
-                  },
-                  {
-                    mesajId: 2,
-                    odaId: 701,
-                    userId: 2,
-                    gonderenTipi: 'kullanici',
-                    gonderenAd: 'Emir Demir',
-                    icerik: 'Selamlar, ben 50 dakikalık türev tekrarını başlatıyorum!',
-                    createdAt: new Date().toISOString(),
-                  },
-                ],
-                timer: buildDemoRoomTimer(701),
-              },
-            ]
+          : initial.focusRooms
       );
       setClassGroups(
         Array.isArray(restoredStored?.classGroups)
           ? restoredStored.classGroups
-          : [
-              {
-                grupId: 801,
-                ogretmenUserId: role === 'ogretmen' ? 1 : 99,
-                ogretmenAdSoyad: 'Ahmet Kaya (Öğretmen)',
-                grupAdi: '11-A Sayısal YKS Grubu',
-                davetKodu: 'SNF-DEMO11',
-                uyeSayisi: 18,
-                createdAt: new Date().toISOString(),
-                announcements: buildDemoClassAnnouncements(801),
-                assignments: [
-                  {
-                    odevId: 901,
-                    grupId: 801,
-                    baslik: 'Türev ve Ekstremum 20 Soruluk Tarama',
-                    aciklama:
-                      'Soruları çözüp takıldığın adımların kısa açıklamasını veya fotoğrafını gönder.',
-                    dosyaUrl: null,
-                    dosyaAdi: null,
-                    sonTarih: new Date(Date.now() + 3 * 86400000).toISOString(),
-                    createdAt: new Date().toISOString(),
-                    mySubmission: null,
-                    submissions:
-                      role === 'ogretmen'
-                        ? [
-                            {
-                              cevapId: 1,
-                              odevId: 901,
-                              ogrenciUserId: 1,
-                              ogrenciAdSoyad: 'Deniz Yılmaz',
-                              cevapMetni:
-                                '18/20 doğru, 14. soruda yerel maksimum türev işaret tablosunda takıldım.',
-                              cevapDosyaUrl: null,
-                              cevapDosyaAdi: null,
-                              notPuan: null,
-                              ogretmenGeriBildirimi: null,
-                              createdAt: new Date().toISOString(),
-                            },
-                          ]
-                        : undefined,
-                  },
-                ],
-              },
-            ]
+          : initial.classGroups
       );
-      try {
-        const sessionMeta: StoredActiveDemoSession = {
-          authMode: 'demo',
-          role,
-          sinifDuzeyi: demo.profile.sinifDuzeyi,
-        };
-        window.localStorage.setItem(ACTIVE_DEMO_SESSION_KEY, JSON.stringify(sessionMeta));
-      } catch {
-        // depolama kapalıysa sessiz devam et
-      }
+      writeStoredDemoSession({
+        authMode: 'demo',
+        role,
+        sinifDuzeyi: demo.profile.sinifDuzeyi,
+      });
       setAuthMode('demo');
       clearAllNotifications();
     },
@@ -495,7 +436,7 @@ export function useTimeCoach() {
   // Çoklu sekme senkronizasyonu (storage olayı)
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === ACTIVE_DEMO_SESSION_KEY) {
+      if (event.key === ACTIVE_DEMO_SESSION_STORAGE_KEY) {
         if (!event.newValue) {
           if (authMode === 'demo') {
             setProfile(null);
@@ -508,19 +449,16 @@ export function useTimeCoach() {
             setTeacherStats(null);
             setGuideMessages([]);
             setPendingFocusApprovals([]);
+            setApprovalHistory([]);
             setFocusRooms([]);
             setClassGroups([]);
             setAuthMode('unauthenticated');
           }
           return;
         }
-        try {
-          const parsed = JSON.parse(event.newValue) as StoredActiveDemoSession;
-          if (parsed?.authMode === 'demo' && authMode === 'unauthenticated') {
-            enterDemoMode(parsed.role, parsed.sinifDuzeyi);
-          }
-        } catch {
-          // geçersiz veri
+        const restored = readStoredDemoSession();
+        if (restored && authMode === 'unauthenticated') {
+          enterDemoMode(restored.role, restored.sinifDuzeyi);
         }
         return;
       }
@@ -540,6 +478,9 @@ export function useTimeCoach() {
             if (Array.isArray(parsed.classGroups)) setClassGroups(parsed.classGroups);
             if (Array.isArray(parsed.pendingFocusApprovals)) {
               setPendingFocusApprovals(parsed.pendingFocusApprovals);
+            }
+            if (Array.isArray(parsed.approvalHistory)) {
+              setApprovalHistory(parsed.approvalHistory);
             }
           }
         } catch {
@@ -563,6 +504,7 @@ export function useTimeCoach() {
                 ? parsed.curriculumStatus
                 : {},
             examEvents: Array.isArray(parsed.examEvents) ? parsed.examEvents : [],
+            hedefNet: parsed.hedefNet !== undefined ? parsed.hedefNet : null,
           });
         } catch {
           // yoksay
@@ -585,17 +527,10 @@ export function useTimeCoach() {
       return;
     }
 
-    try {
-      const savedActive = window.localStorage.getItem(ACTIVE_DEMO_SESSION_KEY);
-      if (savedActive) {
-        const parsed = JSON.parse(savedActive) as StoredActiveDemoSession;
-        if (parsed?.authMode === 'demo') {
-          enterDemoMode(parsed.role || 'ogrenci', parsed.sinifDuzeyi);
-          return;
-        }
-      }
-    } catch {
-      // localStorage erişilemezse normal akışa devam et
+    const savedActive = readStoredDemoSession();
+    if (savedActive) {
+      enterDemoMode(savedActive.role || 'ogrenci', savedActive.sinifDuzeyi);
+      return;
     }
 
     if (!supabase || !isSupabaseConfigured) {
@@ -699,6 +634,51 @@ export function useTimeCoach() {
         setHasLinkedParent(Boolean(data.hasLinkedParent));
         setPendingFocusApprovals(data.pendingFocusApprovals ?? []);
         setGuideMessages([]);
+        setGoalContract(data.goalContract ?? null);
+
+        if (syncedProfile.rol === 'ogrenci') {
+          const storageKey = `${ACADEMIC_STORAGE_PREFIX}${syncedProfile.uid}`;
+          const serverAcademic = data.academicState as AcademicToolkitState | null | undefined;
+          let resolvedAcademic: AcademicToolkitState | null = null;
+          if (
+            serverAcademic &&
+            (serverAcademic.trialExams.length > 0 ||
+              serverAcademic.mistakeCards.length > 0 ||
+              Object.keys(serverAcademic.curriculumStatus).length > 0 ||
+              serverAcademic.examEvents.length > 0 ||
+              serverAcademic.hedefNet != null)
+          ) {
+            resolvedAcademic = serverAcademic;
+          } else {
+            try {
+              const rawLocal = window.localStorage.getItem(storageKey);
+              if (rawLocal) {
+                const parsed = JSON.parse(rawLocal) as Partial<AcademicToolkitState>;
+                resolvedAcademic = {
+                  trialExams: Array.isArray(parsed.trialExams) ? parsed.trialExams : [],
+                  mistakeCards: Array.isArray(parsed.mistakeCards) ? parsed.mistakeCards : [],
+                  curriculumStatus:
+                    parsed.curriculumStatus && typeof parsed.curriculumStatus === 'object'
+                      ? parsed.curriculumStatus
+                      : {},
+                  examEvents: Array.isArray(parsed.examEvents) ? parsed.examEvents : [],
+                  hedefNet: parsed.hedefNet !== undefined ? parsed.hedefNet : null,
+                };
+              }
+            } catch {
+              // yoksay
+            }
+          }
+          if (!resolvedAcademic) {
+            resolvedAcademic = serverAcademic ?? EMPTY_ACADEMIC_STATE;
+          }
+          setAcademicState(resolvedAcademic);
+          try {
+            window.localStorage.setItem(storageKey, JSON.stringify(resolvedAcademic));
+          } catch {
+            // yoksay
+          }
+        }
 
         if (isFreshSignup && syncedProfile.rol === 'ogrenci' && (data.apiConnections ?? []).length === 0) {
           setShowOnboardingWizard(true);
@@ -736,6 +716,7 @@ export function useTimeCoach() {
           if (approvalsRes.ok) {
             const approvalsData = await approvalsRes.json();
             setPendingFocusApprovals(approvalsData.requests ?? []);
+            setApprovalHistory(approvalsData.history ?? []);
           }
         } else if (syncedProfile.rol === 'ogretmen') {
           const [statsRes, groupsRes] = await Promise.all([
@@ -1019,8 +1000,8 @@ export function useTimeCoach() {
   const logout = useCallback(async () => {
     clearAllNotifications();
     setShowOnboardingWizard(false);
+    clearStoredDemoSession();
     try {
-      window.localStorage.removeItem(ACTIVE_DEMO_SESSION_KEY);
       window.sessionStorage.removeItem(PENDING_REG_STORAGE_KEY);
     } catch {
       // depolama kapalıysa yoksay
@@ -1045,13 +1026,16 @@ export function useTimeCoach() {
     setTeacherStats(null);
     setGuideMessages([]);
     setPendingFocusApprovals([]);
+    setApprovalHistory([]);
     setFocusRooms([]);
     setClassGroups([]);
+    setGoalContract(null);
     setAuthMode('unauthenticated');
   }, [authMode, clearAllNotifications]);
 
   const resetDemoData = useCallback(() => {
-    const fresh = createDemoState(new Date(), profile?.rol ?? 'ogrenci');
+    const role = profile?.rol ?? 'ogrenci';
+    const fresh = createInitialDemoSnapshot(role);
     setProfile({
       ...fresh.profile,
       kvkkOnayTarihi: new Date().toISOString(),
@@ -1061,20 +1045,33 @@ export function useTimeCoach() {
     setCoachLogs(fresh.coachLogs);
     setLinkedStudents(fresh.linkedStudents);
     setTeacherStats(fresh.teacherStats);
-    const freshAcademic = buildDemoAcademicState();
-    setAcademicState(freshAcademic);
-    if (fresh.profile.uid && fresh.profile.rol === 'ogrenci') {
-      try {
+    setPendingFocusApprovals(fresh.pendingFocusApprovals);
+    setApprovalHistory(fresh.approvalHistory);
+    setFocusRooms(fresh.focusRooms);
+    setClassGroups(fresh.classGroups);
+    setAcademicState(fresh.academicState);
+    setParentInvite(fresh.parentInvite);
+    setApprovedParents(fresh.approvedParents);
+    setHasLinkedParent(fresh.hasLinkedParent);
+    setGoalContract(fresh.goalContract);
+    setGuideMessages(fresh.guideMessages);
+    clearDemoParentInvites();
+    try {
+      window.localStorage.removeItem(DEMO_STORAGE_KEY);
+      window.localStorage.removeItem('timecoach_wellness_today_v1');
+      window.sessionStorage.removeItem('timecoach_wellness_dismissed_today');
+      if (fresh.profile.uid && fresh.profile.rol === 'ogrenci') {
         window.localStorage.setItem(
           `${ACADEMIC_STORAGE_PREFIX}${fresh.profile.uid}`,
-          JSON.stringify(freshAcademic)
+          JSON.stringify(fresh.academicState)
         );
-      } catch {
-        // yoksay
       }
+    } catch {
+      // yoksay
     }
-    setStatusNotice('Demo verileri başlangıç durumuna sıfırlandı.');
-  }, [profile?.rol]);
+    setErrorMessage(null);
+    setStatusNotice('Tüm demo verileri başlangıç durumuna sıfırlandı.');
+  }, [profile?.rol, setErrorMessage, setStatusNotice]);
 
   const exportMyData = useCallback(async () => {
     if (!profile) return;
@@ -1134,8 +1131,8 @@ export function useTimeCoach() {
           await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
         }
       }
+      clearStoredDemoSession();
       try {
-        window.localStorage.removeItem(ACTIVE_DEMO_SESSION_KEY);
         window.localStorage.removeItem(DEMO_STORAGE_KEY);
         if (profile?.uid) {
           window.localStorage.removeItem(`${ACADEMIC_STORAGE_PREFIX}${profile.uid}`);
@@ -1161,8 +1158,10 @@ export function useTimeCoach() {
       setTeacherStats(null);
       setGuideMessages([]);
       setPendingFocusApprovals([]);
+      setApprovalHistory([]);
       setFocusRooms([]);
       setClassGroups([]);
+      setGoalContract(null);
       setAuthMode('unauthenticated');
       setStatusNotice(
         authMode === 'supabase'
@@ -1188,6 +1187,28 @@ export function useTimeCoach() {
     [apiConnections]
   );
 
+  // Demo modunda sunucuda GEMINI_API_KEY hazırsa Gemini 4 Hydrogen varsayılan olarak bağlanır
+  useEffect(() => {
+    if (
+      authMode === 'demo' &&
+      serverGeminiConfigured &&
+      !autoSeededServerGemini &&
+      apiConnections.length === 0
+    ) {
+      setAutoSeededServerGemini(true);
+      setApiConnections([
+        {
+          baglantiId: 1,
+          saglayici: 'gemini',
+          seciliModel: AI_PROVIDER_CATALOG.gemini.defaultModel,
+          maskeliAnahtar: 'Sunucu Anahtarı',
+          useServerKey: true,
+          aktifMi: true,
+        },
+      ]);
+    }
+  }, [apiConnections.length, authMode, autoSeededServerGemini, serverGeminiConfigured]);
+
   const saveProfileInfo = useCallback(
     async (updates: {
       adSoyad: string;
@@ -1206,7 +1227,17 @@ export function useTimeCoach() {
             body: JSON.stringify(updates),
           });
         }
-        setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
+        setProfile((prev) => {
+          const next = prev ? { ...prev, ...updates } : prev;
+          if (authMode === 'demo' && next) {
+            writeStoredDemoSession({
+              authMode: 'demo',
+              role: next.rol,
+              sinifDuzeyi: next.sinifDuzeyi,
+            });
+          }
+          return next;
+        });
         setStatusNotice('Profil bilgileri ve günlük çalışma hedeflerin kaydedildi.');
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Profil bilgileri kaydedilemedi.');
@@ -1227,14 +1258,24 @@ export function useTimeCoach() {
       oturumSuresiDk: number;
       molaSuresiDk: number;
       haftalikMusaitlik: WeeklyAvailability;
+      smartBalance?: boolean;
     }) => {
       setErrorMessage(null);
       setIsBusy(true);
       try {
+        const smartBalance = updates.smartBalance === true;
         if (authMode === 'supabase') {
           await authFetch('/api/me', {
             method: 'PUT',
-            body: JSON.stringify(updates),
+            body: JSON.stringify({
+              adSoyad: updates.adSoyad,
+              sinifDuzeyi: updates.sinifDuzeyi,
+              hedefSinav: updates.hedefSinav,
+              gunlukHedefDk: updates.gunlukHedefDk,
+              oturumSuresiDk: updates.oturumSuresiDk,
+              molaSuresiDk: updates.molaSuresiDk,
+              haftalikMusaitlik: updates.haftalikMusaitlik,
+            }),
           });
           const generated = await authFetch('/api/planner/generate', {
             method: 'POST',
@@ -1243,22 +1284,29 @@ export function useTimeCoach() {
               oturumSuresiDk: updates.oturumSuresiDk,
               molaSuresiDk: updates.molaSuresiDk,
               haftalikMusaitlik: updates.haftalikMusaitlik,
+              smartBalance,
             }),
           });
           setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
           setBlocks(generated.blocks ?? []);
           setStatusNotice(
-            `Yerel kural motoru ${generated.generatedCount} çalışma bloğu oluşturdu.`
+            smartBalance
+              ? `Akıllı dengeleme ile ${generated.generatedCount} çalışma bloğu oluşturuldu.`
+              : `Yerel kural motoru ${generated.generatedCount} çalışma bloğu oluşturdu.`
           );
           return;
         }
 
+        const smartBoost = smartBalance
+          ? buildSmartBoostFromAcademicState(academicState)
+          : undefined;
         const drafts = generateWeeklySchedule({
           availability: updates.haftalikMusaitlik,
           gunlukHedefDk: updates.gunlukHedefDk,
           oturumSuresiDk: updates.oturumSuresiDk,
           molaSuresiDk: updates.molaSuresiDk,
           includePastDays: false,
+          smartBoost,
         });
         const baseId = Date.now();
         const preserved = blocks.filter(
@@ -1269,10 +1317,24 @@ export function useTimeCoach() {
           userId: profile?.id ?? 1,
           ...d,
         }));
-        setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
-        setBlocks([...preserved, ...newBlocks]);
+        const mergedBlocks = [...preserved, ...newBlocks];
+
+        setProfile((prev) => {
+          const next = prev ? { ...prev, ...updates } : prev;
+          if (next) {
+            writeStoredDemoSession({
+              authMode: 'demo',
+              role: next.rol,
+              sinifDuzeyi: next.sinifDuzeyi,
+            });
+          }
+          return next;
+        });
+        setBlocks(mergedBlocks);
         setStatusNotice(
-          `Yerel kural motoru ${newBlocks.length} yeni çalışma bloğu oluşturdu.`
+          smartBalance
+            ? `Akıllı dengeleme ile ${newBlocks.length} yeni çalışma bloğu oluşturuldu.`
+            : `Yerel kural motoru ${newBlocks.length} yeni çalışma bloğu oluşturdu.`
         );
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Program oluşturulamadı.');
@@ -1281,7 +1343,7 @@ export function useTimeCoach() {
         setIsBusy(false);
       }
     },
-    [authFetch, authMode, blocks, profile?.id]
+    [academicState, authFetch, authMode, blocks, profile?.id]
   );
 
   // D3: Odak ses tercihini güncelle
@@ -1493,7 +1555,7 @@ export function useTimeCoach() {
     [authFetch, authMode, hasLinkedParent, profile?.adSoyad, profile?.id]
   );
 
-  // A3: Demo veya canlı ortamda veli onayını yanıtla
+  // A3: Demo veya canlı ortamda veli onayını atomik olarak yanıtla
   const resolveParentFocusApproval = useCallback(
     async (istekId: number, decision: 'onaylandi' | 'reddedildi', veliNotu?: string) => {
       setErrorMessage(null);
@@ -1503,43 +1565,49 @@ export function useTimeCoach() {
           body: JSON.stringify({ decision, veliNotu }),
         });
         setPendingFocusApprovals(res.requests ?? []);
+        if (Array.isArray(res.history)) setApprovalHistory(res.history);
         if (res.students) setLinkedStudents(res.students);
         setStatusNotice(
           decision === 'onaylandi'
-            ? 'Oturum kapatma isteği onaylandı ve kaydedildi.'
+            ? 'Oturum kapatma isteği onaylandı, blok tamamlandı ve odak süresi istatistiklere işlendi.'
             : 'İstek reddedildi; öğrenci çalışmaya devam edebilir.'
         );
         return;
       }
 
-      const target = pendingFocusApprovals.find((p) => p.istekId === istekId);
-      setPendingFocusApprovals((prev) => prev.filter((p) => p.istekId !== istekId));
-      if (decision === 'onaylandi' && target) {
-        const newSess: FocusSession = {
-          sessionId: Date.now(),
-          blockId: target.blockId,
-          userId: target.ogrenciUserId,
-          hedefSureDk: target.hedefSureDk,
-          gerceklesenSure: target.gerceklesenSure,
-          gerceklesenSaniye: target.gerceklesenSaniye,
-          engellenenUygulamaSayisi: target.engellenenUygulamaSayisi,
-          kesintiNedeni: target.kesintiNedeni,
-          veliOnayDurumu: 'onaylandi',
-          baslangicZamani: new Date(Date.now() - target.gerceklesenSaniye * 1000).toISOString(),
-          bitisZamani: new Date().toISOString(),
-        };
-        setSessions((prev) => [newSess, ...prev]);
-        if (target.markCompleted) {
-          setBlocks((prev) =>
-            prev.map((b) => (b.blockId === target.blockId ? { ...b, durum: 'tamamlandi' } : b))
-          );
-        }
-        setStatusNotice('Demo veli onayı verildi, oturum kapatılıp kaydedildi.');
+      const atomic = applyFocusApprovalAtomic({
+        pendingApprovals: pendingFocusApprovals,
+        blocks,
+        sessions,
+        linkedStudents,
+        istekId,
+        decision,
+        veliNotu,
+      });
+
+      if (!atomic.found) return;
+
+      setPendingFocusApprovals(atomic.nextPendingApprovals);
+      if (atomic.resolvedRequest) {
+        const resolvedItem = atomic.resolvedRequest;
+        setApprovalHistory((prev) => [
+          resolvedItem,
+          ...prev.filter((r) => r.istekId !== istekId),
+        ]);
+      }
+      setBlocks(atomic.nextBlocks);
+      setSessions(atomic.nextSessions);
+      setLinkedStudents(atomic.nextLinkedStudents);
+
+      if (decision === 'onaylandi') {
+        setStatusNotice(
+          'Veli onayı verildi: blok tamamlandı olarak işaretlendi ve odak süresi istatistiklere eklendi.'
+        );
       } else {
-        setStatusNotice('Demo veli onayı reddedildi; öğrenci oturuma devam ediyor.');
+        setStatusNotice('Veli onayı reddedildi; öğrenci oturuma devam ediyor.');
       }
     },
-    [authFetch, authMode, pendingFocusApprovals]
+    [authFetch, authMode, blocks, linkedStudents, pendingFocusApprovals, sessions, setErrorMessage, setStatusNotice]
   );
 
   // B1: Minimum token bağlantı testi
@@ -1547,12 +1615,18 @@ export function useTimeCoach() {
     async (
       saglayici: AiProviderName,
       rawApiKey: string,
-      model?: string | null
+      model?: string | null,
+      useServerKey?: boolean
     ): Promise<{ ok: boolean; message: string; detail?: string }> => {
       const res = await fetch('/api/ai-connections/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ saglayici, apiKey: rawApiKey, model }),
+        body: JSON.stringify({
+          saglayici,
+          apiKey: rawApiKey,
+          model,
+          useServerKey: Boolean(useServerKey),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       return {
@@ -1589,6 +1663,7 @@ export function useTimeCoach() {
       setErrorMessage(null);
       setIsBusy(true);
       const chosenModel = seciliModel || AI_PROVIDER_CATALOG[saglayici].defaultModel;
+      setLastModelUsed(null);
       try {
         if (authMode === 'supabase') {
           const res = await authFetch('/api/ai-connections', {
@@ -1611,6 +1686,7 @@ export function useTimeCoach() {
             saglayici,
             seciliModel: chosenModel,
             maskeliAnahtar: masked,
+            useServerKey: false,
             aktifMi: true,
           };
           if (existingIdx >= 0) {
@@ -1630,9 +1706,61 @@ export function useTimeCoach() {
     [authFetch, authMode]
   );
 
+  const connectServerGemini = useCallback(
+    async (seciliModel?: string | null) => {
+      if (!serverGeminiConfigured) return;
+      setErrorMessage(null);
+      setIsBusy(true);
+      const chosenModel = seciliModel || AI_PROVIDER_CATALOG.gemini.defaultModel;
+      setLastModelUsed(null);
+      try {
+        if (authMode === 'supabase') {
+          const res = await authFetch('/api/ai-connections', {
+            method: 'POST',
+            body: JSON.stringify({
+              saglayici: 'gemini',
+              useServerKey: true,
+              seciliModel: chosenModel,
+            }),
+          });
+          setApiConnections(res.connections ?? []);
+          setStatusNotice(`Sistem Gemini bağlantısı (${chosenModel}) etkinleştirildi.`);
+          return;
+        }
+
+        setDemoRawApiKey(null);
+        setApiConnections((prev) => {
+          const inactivePrev = prev.map((c) => ({ ...c, aktifMi: false }));
+          const existingIdx = inactivePrev.findIndex((c) => c.saglayici === 'gemini');
+          const entry: ApiConnectionInfo = {
+            baglantiId: existingIdx >= 0 ? inactivePrev[existingIdx].baglantiId : Date.now(),
+            saglayici: 'gemini',
+            seciliModel: chosenModel,
+            maskeliAnahtar: 'Sunucu Anahtarı',
+            useServerKey: true,
+            aktifMi: true,
+          };
+          if (existingIdx >= 0) {
+            inactivePrev[existingIdx] = entry;
+            return inactivePrev;
+          }
+          return [entry, ...inactivePrev];
+        });
+        setStatusNotice(`Sistem Gemini bağlantısı (${chosenModel}) etkinleştirildi.`);
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Sistem Gemini bağlantısı kurulamadı.');
+        throw err;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [authFetch, authMode, serverGeminiConfigured]
+  );
+
   const updateAiConnectionModel = useCallback(
     async (baglantiId: number, seciliModel: string) => {
       setErrorMessage(null);
+      setLastModelUsed(null);
       if (authMode === 'supabase') {
         const res = await authFetch(`/api/ai-connections/${baglantiId}/model`, {
           method: 'PATCH',
@@ -1653,6 +1781,7 @@ export function useTimeCoach() {
   const activateAiConnection = useCallback(
     async (baglantiId: number) => {
       setErrorMessage(null);
+      setLastModelUsed(null);
       if (authMode === 'supabase') {
         const res = await authFetch(`/api/ai-connections/${baglantiId}/activate`, {
           method: 'PATCH',
@@ -1670,6 +1799,7 @@ export function useTimeCoach() {
   const removeAiConnection = useCallback(
     async (baglantiId: number) => {
       setErrorMessage(null);
+      setLastModelUsed(null);
       if (authMode === 'supabase') {
         const res = await authFetch(`/api/ai-connections/${baglantiId}`, {
           method: 'DELETE',
@@ -1696,8 +1826,13 @@ export function useTimeCoach() {
         if (authMode === 'supabase') {
           const res = await authFetch('/api/coach/generate', {
             method: 'POST',
-            body: JSON.stringify({ mode }),
+            body: JSON.stringify({
+              mode,
+              model: activeAiConnection.seciliModel,
+              useServerKey: Boolean(activeAiConnection.useServerKey),
+            }),
           });
+          setLastModelUsed(res.modelUsed ?? activeAiConnection.seciliModel ?? null);
           setCoachLogs((prev) => [res.log, ...prev]);
           setStatusNotice('AI Koç önerisi oluşturuldu.');
           return res.log as CoachLog;
@@ -1709,7 +1844,8 @@ export function useTimeCoach() {
           body: JSON.stringify({
             provider: activeAiConnection.saglayici,
             model: activeAiConnection.seciliModel,
-            apiKey: demoRawApiKey,
+            apiKey: activeAiConnection.useServerKey ? undefined : demoRawApiKey,
+            useServerKey: Boolean(activeAiConnection.useServerKey),
             analysis,
             user: profile ?? {
               adSoyad: 'Deniz Yılmaz',
@@ -1725,6 +1861,7 @@ export function useTimeCoach() {
           throw new Error(data.error || 'AI Koç yanıt üretemedi.');
         }
 
+        setLastModelUsed(data.modelUsed ?? activeAiConnection.seciliModel ?? null);
         const newLog: CoachLog = {
           logId: Date.now(),
           userId: profile?.id ?? 1,
@@ -1815,8 +1952,13 @@ export function useTimeCoach() {
         if (authMode === 'supabase') {
           const res = await authFetch('/api/coach/chat', {
             method: 'POST',
-            body: JSON.stringify({ message: text }),
+            body: JSON.stringify({
+              message: text,
+              model: activeAiConnection.seciliModel,
+              useServerKey: Boolean(activeAiConnection.useServerKey),
+            }),
           });
+          setLastModelUsed(res.modelUsed ?? activeAiConnection.seciliModel ?? null);
           setBlocks(res.blocks ?? []);
           setGuideMessages((prev) => [
             ...prev,
@@ -1840,7 +1982,8 @@ export function useTimeCoach() {
           body: JSON.stringify({
             provider: activeAiConnection.saglayici,
             model: activeAiConnection.seciliModel,
-            apiKey: demoRawApiKey,
+            apiKey: activeAiConnection.useServerKey ? undefined : demoRawApiKey,
+            useServerKey: Boolean(activeAiConnection.useServerKey),
             message: text,
             blocks,
           }),
@@ -1850,6 +1993,7 @@ export function useTimeCoach() {
           throw new Error(data.error || 'AI yanıtı üretilemedi.');
         }
 
+        setLastModelUsed(data.modelUsed ?? activeAiConnection.seciliModel ?? null);
         const operations = (data.operations ?? []) as ScheduleOperation[];
         const mutation = applyScheduleOperations(blocks, operations);
         const hasChanges =
@@ -1911,8 +2055,13 @@ export function useTimeCoach() {
       if (authMode === 'supabase') {
         const res = await authFetch('/api/coach/ask', {
           method: 'POST',
-          body: JSON.stringify(params),
+          body: JSON.stringify({
+            ...params,
+            model: activeAiConnection.seciliModel,
+            useServerKey: Boolean(activeAiConnection.useServerKey),
+          }),
         });
+        setLastModelUsed(res.modelUsed ?? activeAiConnection.seciliModel ?? null);
         return res.answer as string;
       }
 
@@ -1922,7 +2071,8 @@ export function useTimeCoach() {
         body: JSON.stringify({
           provider: activeAiConnection.saglayici,
           model: activeAiConnection.seciliModel,
-          apiKey: demoRawApiKey,
+          apiKey: activeAiConnection.useServerKey ? undefined : demoRawApiKey,
+          useServerKey: Boolean(activeAiConnection.useServerKey),
           ...params,
         }),
       });
@@ -1930,9 +2080,179 @@ export function useTimeCoach() {
       if (!res.ok) {
         throw new Error(data.error || 'Soru yanıtlanamadı.');
       }
+      setLastModelUsed(data.modelUsed ?? activeAiConnection.seciliModel ?? null);
       return data.answer as string;
     },
     [activeAiConnection, authFetch, authMode, demoRawApiKey]
+  );
+
+  // Madde 5: Aktif Geri Çağırma & Konu Pekiştirme Mini Quizi
+  const generateMiniQuiz = useCallback(
+    async (params: {
+      dersAdi: string;
+      konu: string;
+      notMetni?: string;
+      hataNedeni?: MistakeReason;
+      useAi?: boolean;
+    }): Promise<MiniQuizResult> => {
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/coach/mini-quiz', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...params,
+            useAi: Boolean(params.useAi && activeAiConnection),
+            model: activeAiConnection?.seciliModel,
+            useServerKey: Boolean(activeAiConnection?.useServerKey),
+          }),
+        });
+        if (res.modelUsed) {
+          setLastModelUsed(res.modelUsed);
+        }
+        return res as MiniQuizResult;
+      }
+
+      const res = await fetch('/api/coach/mini-quiz-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...params,
+          useAi: Boolean(params.useAi && activeAiConnection),
+          provider: activeAiConnection?.saglayici,
+          model: activeAiConnection?.seciliModel,
+          apiKey: activeAiConnection?.useServerKey ? undefined : demoRawApiKey,
+          useServerKey: Boolean(activeAiConnection?.useServerKey),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Mini quiz oluşturulamadı.');
+      }
+      if (data.modelUsed) {
+        setLastModelUsed(data.modelUsed);
+      }
+      return data as MiniQuizResult;
+    },
+    [activeAiConnection, authFetch, authMode, demoRawApiKey]
+  );
+
+  // Madde 9: Öğretmen İçin AI Ödev Ön Değerlendirme & Grup Zayıf Konu Haritası
+  const analyzeAssignmentWithAi = useCallback(
+    async (params: {
+      odevId: number;
+      baslik: string;
+      aciklama?: string | null;
+      submissions: ClassAssignmentSubmission[];
+      useAi?: boolean;
+    }): Promise<AssignmentAiReviewResult> => {
+      if (authMode === 'supabase') {
+        const res = await authFetch(
+          `/api/class-groups/assignments/${params.odevId}/ai-review`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              useAi: Boolean(params.useAi && activeAiConnection),
+              model: activeAiConnection?.seciliModel,
+              useServerKey: Boolean(activeAiConnection?.useServerKey),
+            }),
+          }
+        );
+        return res.review as AssignmentAiReviewResult;
+      }
+
+      const res = await fetch('/api/class-groups/ai-review-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          odevId: params.odevId,
+          baslik: params.baslik,
+          aciklama: params.aciklama ?? null,
+          submissions: params.submissions,
+          useAi: Boolean(params.useAi && activeAiConnection),
+          provider: activeAiConnection?.saglayici,
+          model: activeAiConnection?.seciliModel,
+          apiKey: activeAiConnection?.useServerKey ? undefined : demoRawApiKey,
+          useServerKey: Boolean(activeAiConnection?.useServerKey),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'AI ödev ön değerlendirmesi yapılamadı.');
+      }
+      return data.review as AssignmentAiReviewResult;
+    },
+    [activeAiConnection, authFetch, authMode, demoRawApiKey]
+  );
+
+  // Madde 10: Veli-Öğrenci Haftalık Hedef Sözleşmesi
+  const saveGoalContract = useCallback(
+    async (input: {
+      ogrenciUserId: number;
+      haftalikOdakHedefDk?: number;
+      haftalikBlokHedef?: number;
+      ogrenciNotu?: string;
+      veliNotu?: string;
+      ogrenciOnayi?: boolean;
+      veliOnayi?: boolean;
+    }): Promise<ParentGoalContract> => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/goal-contracts', {
+          method: 'PUT',
+          body: JSON.stringify(input),
+        });
+        const contract = res.contract as ParentGoalContract;
+        if (profile?.rol === 'ogrenci') {
+          setGoalContract(contract);
+        } else {
+          setLinkedStudents((prev) =>
+            prev.map((s) =>
+              s.ogrenciUserId === input.ogrenciUserId ? { ...s, goalContract: contract } : s
+            )
+          );
+        }
+        setStatusNotice('Haftalık hedef sözleşmesi kaydedildi.');
+        return contract;
+      }
+
+      const existing =
+        profile?.rol === 'ogrenci'
+          ? goalContract
+          : linkedStudents.find((s) => s.ogrenciUserId === input.ogrenciUserId)?.goalContract ?? null;
+
+      const updated: ParentGoalContract = {
+        sozlesmeId: existing?.sozlesmeId ?? Date.now(),
+        ogrenciUserId: input.ogrenciUserId,
+        veliUserId: existing?.veliUserId ?? (profile?.rol === 'veli' ? profile.id : null),
+        haftalikOdakHedefDk:
+          input.haftalikOdakHedefDk ?? existing?.haftalikOdakHedefDk ?? 600,
+        haftalikBlokHedef:
+          input.haftalikBlokHedef ?? existing?.haftalikBlokHedef ?? 12,
+        ogrenciNotu:
+          input.ogrenciNotu !== undefined ? input.ogrenciNotu : existing?.ogrenciNotu ?? '',
+        veliNotu:
+          input.veliNotu !== undefined ? input.veliNotu : existing?.veliNotu ?? '',
+        ogrenciOnayi:
+          input.ogrenciOnayi !== undefined
+            ? input.ogrenciOnayi
+            : existing?.ogrenciOnayi ?? true,
+        veliOnayi:
+          input.veliOnayi !== undefined ? input.veliOnayi : existing?.veliOnayi ?? false,
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (profile?.rol === 'ogrenci') {
+        setGoalContract(updated);
+      } else {
+        setLinkedStudents((prev) =>
+          prev.map((s) =>
+            s.ogrenciUserId === input.ogrenciUserId ? { ...s, goalContract: updated } : s
+          )
+        );
+      }
+      setStatusNotice('Haftalık hedef sözleşmesi kaydedildi.');
+      return updated;
+    },
+    [authFetch, authMode, goalContract, linkedStudents, profile?.id, profile?.rol, setErrorMessage, setStatusNotice]
   );
 
   // Veli-Öğrenci Bağlantı Kodu İşlemleri
@@ -1944,15 +2264,36 @@ export function useTimeCoach() {
       setStatusNotice('15 dakika geçerli 6 haneli veli bağlantı kodu üretildi.');
       return;
     }
-    const demoCode = String(Math.floor(100000 + Math.random() * 900000));
+    const record = createDemoParentInviteRecord({
+      student: {
+        id: profile?.id ?? 1,
+        adSoyad: profile?.adSoyad ?? 'Deniz Yılmaz',
+        sinifDuzeyi: profile?.sinifDuzeyi ?? '11. Sınıf',
+        hedefSinav: profile?.hedefSinav ?? 'YKS (TYT + AYT)',
+        gunlukHedefDk: profile?.gunlukHedefDk ?? 150,
+      },
+    });
+    saveDemoParentInvite(record);
     setParentInvite({
-      baglantiId: Date.now(),
-      davetKodu: demoCode,
-      kodSonGecerlilik: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      baglantiId: record.baglantiId,
+      davetKodu: record.davetKodu,
+      kodSonGecerlilik: record.kodSonGecerlilik,
       onayDurumu: 'bekliyor',
     });
-    setStatusNotice('Demo modunda 15 dakika geçerli veli bağlantı kodu üretildi.');
-  }, [authFetch, authMode]);
+    setStatusNotice(
+      `15 dakika geçerli 6 haneli veli bağlantı kodu üretildi: ${record.davetKodu}`
+    );
+  }, [
+    authFetch,
+    authMode,
+    profile?.adSoyad,
+    profile?.gunlukHedefDk,
+    profile?.hedefSinav,
+    profile?.id,
+    profile?.sinifDuzeyi,
+    setErrorMessage,
+    setStatusNotice,
+  ]);
 
   const revokeParentLink = useCallback(
     async (baglantiId: number) => {
@@ -1973,7 +2314,47 @@ export function useTimeCoach() {
         return next;
       });
     },
-    [authFetch, authMode]
+    [authFetch, authMode, setErrorMessage]
+  );
+
+  const unlinkStudentFromParent = useCallback(
+    async (baglantiId: number) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/parent/students/${baglantiId}`, {
+          method: 'DELETE',
+        });
+        setLinkedStudents(res.students ?? []);
+        if (Array.isArray(res.requests)) {
+          setPendingFocusApprovals(res.requests);
+        }
+        if (Array.isArray(res.history)) {
+          setApprovalHistory(res.history);
+        }
+        setStatusNotice('Öğrenci bağlantısı kaldırıldı.');
+        return;
+      }
+
+      const unlinked = unlinkStudentFromParentState({
+        linkedStudents,
+        pendingApprovals: pendingFocusApprovals,
+        baglantiId,
+      });
+      setLinkedStudents(unlinked.nextLinkedStudents);
+      setPendingFocusApprovals(unlinked.nextPendingApprovals);
+      if (unlinked.removedStudent) {
+        const stillLinkedSame = unlinked.nextLinkedStudents.some(
+          (s) => s.ogrenciUserId === unlinked.removedStudent!.ogrenciUserId
+        );
+        if (!stillLinkedSame) {
+          setApprovalHistory((prev) =>
+            prev.filter((r) => r.ogrenciUserId !== unlinked.removedStudent!.ogrenciUserId)
+          );
+        }
+        setStatusNotice(`${unlinked.removedStudent.adSoyad} bağlantısı kaldırıldı.`);
+      }
+    },
+    [authFetch, authMode, linkedStudents, pendingFocusApprovals, setErrorMessage, setStatusNotice]
   );
 
   const redeemParentCode = useCallback(
@@ -1990,19 +2371,46 @@ export function useTimeCoach() {
           setStatusNotice('Öğrenci hesabı başarıyla bağlandı.');
           return;
         }
-        if (!/^\d{6}$/.test(code.trim())) {
-          throw new Error('Lütfen 6 haneli sayısal bağlantı kodunu girin.');
+
+        const records = loadDemoParentInvites();
+        const outcome = redeemDemoParentInviteRecord({
+          records,
+          code,
+        });
+        if (!outcome.ok) {
+          throw new Error(outcome.error);
         }
-        const demoStudent = createDemoState(new Date(), 'veli').linkedStudents[0];
-        setLinkedStudents((prev) => [
-          {
-            ...demoStudent,
-            baglantiId: Date.now(),
-            adSoyad: `Bağlanan Öğrenci (Kod: ${code.trim()})`,
-          },
-          ...prev.filter((s) => s.baglantiId !== demoStudent.baglantiId),
-        ]);
-        setStatusNotice('Demo veli bağlantısı kuruldu.');
+        writeDemoParentInvites(outcome.updatedRecords);
+
+        const templateStudent = createDemoState(new Date(), 'veli').linkedStudents[0];
+        setLinkedStudents((prev) => {
+          const sameIdDifferentName = prev.some(
+            (s) =>
+              s.ogrenciUserId === outcome.record.ogrenciUserId &&
+              s.adSoyad !== outcome.record.adSoyad
+          );
+          const resolvedStudentId = sameIdDifferentName
+            ? outcome.record.baglantiId
+            : outcome.record.ogrenciUserId;
+
+          const newStudentSummary: ParentStudentSummary = {
+            ...templateStudent,
+            baglantiId: outcome.record.baglantiId,
+            ogrenciUserId: resolvedStudentId,
+            adSoyad: outcome.record.adSoyad,
+            sinifDuzeyi: outcome.record.sinifDuzeyi,
+            hedefSinav: outcome.record.hedefSinav,
+            gunlukHedefDk: outcome.record.gunlukHedefDk,
+            haftalikHedefDk: Math.max(60, outcome.record.gunlukHedefDk * 7),
+            goalContract: templateStudent.goalContract
+              ? { ...templateStudent.goalContract, ogrenciUserId: resolvedStudentId }
+              : null,
+          };
+
+          const remaining = prev.filter((s) => s.ogrenciUserId !== resolvedStudentId);
+          return [newStudentSummary, ...remaining];
+        });
+        setStatusNotice(`${outcome.record.adSoyad} veli paneline başarıyla bağlandı.`);
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : 'Kod doğrulanamadı.');
         throw err;
@@ -2010,7 +2418,7 @@ export function useTimeCoach() {
         setIsBusy(false);
       }
     },
-    [authFetch, authMode]
+    [authFetch, authMode, setErrorMessage, setStatusNotice]
   );
 
   // D1: Sosyal Odak Odaları
@@ -2162,7 +2570,7 @@ export function useTimeCoach() {
       if (askAi || icerik.trim().toLowerCase().startsWith('@ai')) {
         let aiText =
           'AI katılımcının canlı yanıt verebilmesi için Profilim ayarlarından bir AI sağlayıcısı bağlayabilirsin.';
-        if (activeAiConnection && demoRawApiKey) {
+        if (activeAiConnection && (demoRawApiKey || activeAiConnection.useServerKey)) {
           try {
             aiText = await askFocusCoachQuestion({
               question: icerik.replace(/^@ai\s*/i, '').trim() || icerik,
@@ -2230,14 +2638,94 @@ export function useTimeCoach() {
         ogretmenAdSoyad: profile?.adSoyad ?? 'Öğretmen',
         grupAdi: grupAdi.trim(),
         davetKodu: `SNF-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
-        uyeSayisi: 1,
+        uyeSayisi: 0,
+        uyeler: [],
         createdAt: new Date().toISOString(),
+        announcements: [],
         assignments: [],
       };
       setClassGroups((prev) => [newGrp, ...prev]);
       setStatusNotice(`"${grupAdi}" sınıf grubu oluşturuldu.`);
     },
     [authFetch, authMode, profile?.adSoyad, profile?.id]
+  );
+
+  const updateGroup = useCallback(
+    async (grupId: number, grupAdi: string) => {
+      setErrorMessage(null);
+      const cleanName = grupAdi.trim();
+      if (!cleanName) {
+        throw new Error('Sınıf grubu adı zorunludur.');
+      }
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/groups/${grupId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ grupAdi: cleanName }),
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice(`Sınıf adı "${cleanName}" olarak güncellendi.`);
+        return;
+      }
+      setClassGroups((prev) =>
+        prev.map((g) => (g.grupId === grupId ? { ...g, grupAdi: cleanName } : g))
+      );
+      setStatusNotice(`Sınıf adı "${cleanName}" olarak güncellendi.`);
+    },
+    [authFetch, authMode, setErrorMessage, setStatusNotice]
+  );
+
+  const deleteGroup = useCallback(
+    async (grupId: number) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/groups/${grupId}`, {
+          method: 'DELETE',
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice('Sınıf grubu ve bağlı kayıtlar silindi.');
+        return;
+      }
+      setClassGroups((prev) => prev.filter((g) => g.grupId !== grupId));
+      setStatusNotice('Sınıf grubu silindi.');
+    },
+    [authFetch, authMode, setErrorMessage, setStatusNotice]
+  );
+
+  const removeStudentFromGroup = useCallback(
+    async (grupId: number, ogrenciUserId: number) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/groups/${grupId}/members/${ogrenciUserId}`, {
+          method: 'DELETE',
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice('Öğrenci sınıf listesinden çıkarıldı.');
+        return;
+      }
+      setClassGroups((prev) =>
+        prev.map((g) => {
+          if (g.grupId !== grupId) return g;
+          const nextMembers = (g.uyeler ?? []).filter((m) => m.userId !== ogrenciUserId);
+          return {
+            ...g,
+            uyeler: nextMembers,
+            uyeSayisi: g.uyeler ? nextMembers.length : Math.max(0, g.uyeSayisi - 1),
+          };
+        })
+      );
+      setStatusNotice('Öğrenci sınıf listesinden çıkarıldı.');
+    },
+    [authFetch, authMode, setErrorMessage, setStatusNotice]
+  );
+
+  const fetchTeacherPilotStatsForGroup = useCallback(
+    async (grupId?: number | 'all') => {
+      if (authMode !== 'supabase') return;
+      const query = typeof grupId === 'number' ? `?grupId=${grupId}` : '';
+      const res = await authFetch(`/api/teacher/pilot-stats${query}`);
+      setTeacherStats(res.stats ?? null);
+    },
+    [authFetch, authMode]
   );
 
   const joinGroupByCode = useCallback(
@@ -2304,6 +2792,73 @@ export function useTimeCoach() {
     [authFetch, authMode]
   );
 
+  const updateAssignment = useCallback(
+    async (params: {
+      odevId: number;
+      baslik: string;
+      aciklama?: string | null;
+      sonTarih?: string | null;
+    }) => {
+      setErrorMessage(null);
+      const cleanTitle = params.baslik.trim();
+      if (!cleanTitle) {
+        throw new Error('Ödev başlığı zorunludur.');
+      }
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/assignments/${params.odevId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            baslik: cleanTitle,
+            aciklama: params.aciklama?.trim() || null,
+            sonTarih: params.sonTarih ?? null,
+          }),
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice('Ödev bilgileri güncellendi.');
+        return;
+      }
+      setClassGroups((prev) =>
+        prev.map((g) => ({
+          ...g,
+          assignments: g.assignments.map((a) =>
+            a.odevId === params.odevId
+              ? {
+                  ...a,
+                  baslik: cleanTitle,
+                  aciklama: params.aciklama?.trim() || null,
+                  sonTarih: params.sonTarih ?? null,
+                }
+              : a
+          ),
+        }))
+      );
+      setStatusNotice('Ödev bilgileri güncellendi.');
+    },
+    [authFetch, authMode, setErrorMessage, setStatusNotice]
+  );
+
+  const deleteAssignment = useCallback(
+    async (odevId: number) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/assignments/${odevId}`, {
+          method: 'DELETE',
+        });
+        setClassGroups(res.groups ?? []);
+        setStatusNotice('Ödev silindi.');
+        return;
+      }
+      setClassGroups((prev) =>
+        prev.map((g) => ({
+          ...g,
+          assignments: g.assignments.filter((a) => a.odevId !== odevId),
+        }))
+      );
+      setStatusNotice('Ödev silindi.');
+    },
+    [authFetch, authMode, setErrorMessage, setStatusNotice]
+  );
+
   const submitAssignment = useCallback(
     async (params: {
       odevId: number;
@@ -2349,10 +2904,19 @@ export function useTimeCoach() {
   const gradeSubmission = useCallback(
     async (cevapId: number, notPuan: string, ogretmenGeriBildirimi: string) => {
       setErrorMessage(null);
+      const validation = validateTeacherGradeInput(notPuan, ogretmenGeriBildirimi);
+      if (!validation.ok) {
+        setErrorMessage(validation.error);
+        throw new Error(validation.error);
+      }
+
       if (authMode === 'supabase') {
         const res = await authFetch(`/api/submissions/${cevapId}/grade`, {
           method: 'POST',
-          body: JSON.stringify({ notPuan, ogretmenGeriBildirimi }),
+          body: JSON.stringify({
+            notPuan: validation.notPuan,
+            ogretmenGeriBildirimi: validation.ogretmenGeriBildirimi,
+          }),
         });
         setClassGroups(res.groups ?? []);
         setStatusNotice('Not ve geri bildirim kaydedildi.');
@@ -2365,7 +2929,11 @@ export function useTimeCoach() {
             ...a,
             submissions: a.submissions?.map((s) =>
               s.cevapId === cevapId
-                ? { ...s, notPuan, ogretmenGeriBildirimi }
+                ? {
+                    ...s,
+                    notPuan: validation.notPuan,
+                    ogretmenGeriBildirimi: validation.ogretmenGeriBildirimi,
+                  }
                 : s
             ),
           })),
@@ -2373,7 +2941,7 @@ export function useTimeCoach() {
       );
       setStatusNotice('Not ve geri bildirim kaydedildi.');
     },
-    [authFetch, authMode]
+    [authFetch, authMode, setErrorMessage, setStatusNotice]
   );
 
   const controlRoomTimer = useCallback(
@@ -2579,6 +3147,25 @@ export function useTimeCoach() {
     [persistAcademicState]
   );
 
+  const updateTargetNet = useCallback(
+    (hedefNet: number | null) => {
+      const normalized =
+        hedefNet !== null && Number.isFinite(hedefNet)
+          ? Math.max(0, Math.min(160, Math.round(hedefNet * 100) / 100))
+          : null;
+      persistAcademicState((prev) => ({
+        ...prev,
+        hedefNet: normalized,
+      }));
+      setStatusNotice(
+        normalized !== null
+          ? `Hedef net ${normalized} olarak güncellendi.`
+          : 'Hedef net kaldırıldı.'
+      );
+    },
+    [persistAcademicState, setStatusNotice]
+  );
+
   const addMistakeCard = useCallback(
     (input: {
       dersAdi: string;
@@ -2701,9 +3288,12 @@ export function useTimeCoach() {
     coachLogs,
     apiConnections,
     activeAiConnection,
+    serverGeminiConfigured,
+    lastModelUsed,
     nvidiaModels,
     hasLinkedParent,
     pendingFocusApprovals,
+    approvalHistory,
     parentInvite,
     approvedParents,
     linkedStudents,
@@ -2713,6 +3303,7 @@ export function useTimeCoach() {
     focusRooms,
     classGroups,
     academicState,
+    goalContract,
     showOnboardingWizard,
     setShowOnboardingWizard,
     analysis,
@@ -2743,6 +3334,7 @@ export function useTimeCoach() {
     testAiConnection,
     loadNvidiaModels,
     saveAiConnection,
+    connectServerGemini,
     updateAiConnectionModel,
     activateAiConnection,
     removeAiConnection,
@@ -2750,12 +3342,18 @@ export function useTimeCoach() {
     respondToCoachLog,
     sendGuideCommand,
     askFocusCoachQuestion,
+    generateMiniQuiz,
+    analyzeAssignmentWithAi,
+    saveGoalContract,
     applyLiveCoachSync,
     accessToken: supabaseSession?.access_token ?? null,
     demoGeminiApiKey:
-      activeAiConnection?.saglayici === 'gemini' ? demoRawApiKey : null,
+      activeAiConnection?.saglayici === 'gemini' && !activeAiConnection.useServerKey
+        ? demoRawApiKey
+        : null,
     generateParentCode,
     revokeParentLink,
+    unlinkStudentFromParent,
     redeemParentCode,
     createRoom,
     joinRoomByCode,
@@ -2764,14 +3362,21 @@ export function useTimeCoach() {
     reportRoomMember,
     controlRoomTimer,
     createGroup,
+    updateGroup,
+    deleteGroup,
+    removeStudentFromGroup,
+    fetchTeacherPilotStatsForGroup,
     joinGroupByCode,
     createAssignment,
+    updateAssignment,
+    deleteAssignment,
     submitAssignment,
     gradeSubmission,
     createClassAnnouncement,
     deleteClassAnnouncement,
     addTrialExam,
     deleteTrialExam,
+    updateTargetNet,
     addMistakeCard,
     advanceMistakeCard,
     deleteMistakeCard,

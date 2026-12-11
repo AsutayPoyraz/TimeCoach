@@ -47,34 +47,106 @@ export function getStartOfWeekMonday(referenceDate: Date): Date {
   return d;
 }
 
-/**
- * Öncelik puanına göre dersleri sıralar ve haftalık hedef dakika kotası çıkarır.
- */
-function buildSubjectQuotaPool(dersler: SubjectPreference[], totalAvailableMinutes: number): Array<{
+export interface SmartScheduleBoost {
+  enabled?: boolean;
+  weakestSubject?: string | null;
+  dueMistakeCountsBySubject?: Record<string, number>;
+  upcomingExamSubjects?: string[];
+}
+
+interface QuotaPoolEntry {
   dersAdi: string;
   remainingMinutes: number;
   priorityWeight: number;
-}> {
-  const activeSubjects = dersler.filter((d) => d.dersAdi.trim().length > 0 && d.haftalikSaatHedefi > 0);
-  if (activeSubjects.length === 0) {
-    return [
-      { dersAdi: 'Matematik', remainingMinutes: totalAvailableMinutes, priorityWeight: 3 },
-    ];
+  boostReason?: string;
+}
+
+function normalizeSubjectKey(raw: string): string {
+  return raw.trim().toLocaleLowerCase('tr-TR');
+}
+
+/**
+ * Öncelik puanına göre dersleri sıralar ve haftalık hedef dakika kotası çıkarır.
+ */
+function buildSubjectQuotaPool(
+  dersler: SubjectPreference[],
+  totalAvailableMinutes: number,
+  smartBoost?: SmartScheduleBoost
+): QuotaPoolEntry[] {
+  const activeSubjects = dersler.filter(
+    (d) => d.dersAdi.trim().length > 0 && d.haftalikSaatHedefi > 0
+  );
+  const basePool: QuotaPoolEntry[] =
+    activeSubjects.length === 0
+      ? [{ dersAdi: 'Matematik', remainingMinutes: totalAvailableMinutes, priorityWeight: 3 }]
+      : activeSubjects.map((subject) => ({
+          dersAdi: subject.dersAdi.trim(),
+          remainingMinutes: Math.max(25, Math.round(subject.haftalikSaatHedefi * 60)),
+          priorityWeight: { yuksek: 3, orta: 2, normal: 1 }[subject.oncelik],
+        }));
+
+  if (!smartBoost?.enabled) {
+    return basePool.sort(
+      (a, b) => b.priorityWeight - a.priorityWeight || b.remainingMinutes - a.remainingMinutes
+    );
   }
 
-  const weightMap: Record<SubjectPreference['oncelik'], number> = {
-    yuksek: 3,
-    orta: 2,
-    normal: 1,
-  };
+  const weakKey = smartBoost.weakestSubject ? normalizeSubjectKey(smartBoost.weakestSubject) : '';
+  const dueMap = new Map<string, number>();
+  for (const [sub, count] of Object.entries(smartBoost.dueMistakeCountsBySubject ?? {})) {
+    if (count > 0) dueMap.set(normalizeSubjectKey(sub), count);
+  }
+  const examSet = new Set(
+    (smartBoost.upcomingExamSubjects ?? [])
+      .map(normalizeSubjectKey)
+      .filter((k) => k.length > 0 && k !== 'genel')
+  );
 
-  return activeSubjects
-    .map((subject) => ({
-      dersAdi: subject.dersAdi.trim(),
-      remainingMinutes: Math.max(25, Math.round(subject.haftalikSaatHedefi * 60)),
-      priorityWeight: weightMap[subject.oncelik],
-    }))
-    .sort((a, b) => b.priorityWeight - a.priorityWeight || b.remainingMinutes - a.remainingMinutes);
+  // Yaklaşan sınav dersi öğrencinin ders listesinde yoksa akıllı havuza ekle
+  for (const rawExamSub of smartBoost.upcomingExamSubjects ?? []) {
+    const key = normalizeSubjectKey(rawExamSub);
+    if (!key || key === 'genel') continue;
+    const exists = basePool.some((p) => normalizeSubjectKey(p.dersAdi) === key);
+    if (!exists) {
+      basePool.push({
+        dersAdi: rawExamSub.trim(),
+        remainingMinutes: 60,
+        priorityWeight: 2,
+      });
+    }
+  }
+
+  for (const entry of basePool) {
+    const key = normalizeSubjectKey(entry.dersAdi);
+    const reasons: string[] = [];
+
+    if (weakKey && (key === weakKey || key.includes(weakKey) || weakKey.includes(key))) {
+      entry.priorityWeight += 2;
+      entry.remainingMinutes += 60;
+      reasons.push('Zayıf deneme dersi telafisi');
+    }
+
+    const dueCount = dueMap.get(key) ?? 0;
+    if (dueCount > 0) {
+      entry.priorityWeight += Math.min(2, dueCount);
+      entry.remainingMinutes += Math.min(60, dueCount * 30);
+      reasons.push(`Yanlış Kutusu (${dueCount} tekrar)`);
+    }
+
+    if (examSet.has(key)) {
+      entry.priorityWeight += 1;
+      entry.remainingMinutes += 45;
+      reasons.push('Yaklaşan sınav hazırlığı');
+    }
+
+    if (reasons.length > 0) {
+      entry.boostReason = reasons.join(' · ');
+    }
+  }
+
+  return basePool.sort(
+    (a, b) => b.priorityWeight - a.priorityWeight || b.remainingMinutes - a.remainingMinutes
+  );
 }
 
 /**
@@ -83,6 +155,7 @@ function buildSubjectQuotaPool(dersler: SubjectPreference[], totalAvailableMinut
  * 2. Günlük çalışma süresini `gunlukHedefDk` ile sınırlar (gerçekçi olmayan aşırı yüklemeyi engeller).
  * 3. Varsayılan olarak 50 dk çalışma + 10 dk mola (veya kullanıcı tercihi) bloklar üretir.
  * 4. Aynı gün içinde dersleri çeşitlendirerek zihinsel yorgunluğu azaltır.
+ * 5. Akıllı dengeleme açıksa zayıf deneme dersini, vadesi gelen yanlış kartlarını ve yakın sınavları öne alır.
  */
 export function generateWeeklySchedule(params: {
   availability: WeeklyAvailability;
@@ -91,6 +164,7 @@ export function generateWeeklySchedule(params: {
   molaSuresiDk: number;
   weekStartDate?: Date;
   includePastDays?: boolean;
+  smartBoost?: SmartScheduleBoost;
 }): GeneratedBlockDraft[] {
   const {
     availability,
@@ -99,6 +173,7 @@ export function generateWeeklySchedule(params: {
     molaSuresiDk,
     weekStartDate = new Date(),
     includePastDays = false,
+    smartBoost,
   } = params;
 
   const sessionLen = Math.max(15, Math.min(90, Math.round(oturumSuresiDk || 50)));
@@ -107,7 +182,10 @@ export function generateWeeklySchedule(params: {
 
   const startMins = parseTimeToMinutes(availability.baslangicSaati || '16:00');
   const rawEndMins = parseTimeToMinutes(availability.bitisSaati || '21:00');
-  const endMins = rawEndMins > startMins ? rawEndMins : Math.min(23 * 60 + 30, startMins + dailyCap + breakLen * 2);
+  const endMins =
+    rawEndMins > startMins
+      ? rawEndMins
+      : Math.min(23 * 60 + 30, startMins + dailyCap + breakLen * 2);
 
   const selectedDays = Array.from(new Set(availability.musaitGunler))
     .filter((d) => d >= 0 && d <= 6)
@@ -142,13 +220,12 @@ export function generateWeeklySchedule(params: {
   }
 
   const estimatedWeeklyCap = targetDates.length * dailyCap;
-  const pool = buildSubjectQuotaPool(availability.dersler, estimatedWeeklyCap);
+  const pool = buildSubjectQuotaPool(availability.dersler, estimatedWeeklyCap, smartBoost);
 
   const blocks: GeneratedBlockDraft[] = [];
   let rotationIndex = 0;
 
   for (const dayDate of targetDates) {
-
     let currentMinuteOfDay = startMins;
     let dayStudyAccumulated = 0;
     let lastSubjectForDay = '';
@@ -192,10 +269,12 @@ export function generateWeeklySchedule(params: {
         'Test pratiği ve yanlış analizi',
         'Özet çıkarma ve kavram pekiştirme',
       ];
+      const baseNote = noteOptions[blockCounterInDay % noteOptions.length];
+      const konuNotu = chosen.boostReason ? `${chosen.boostReason} · ${baseNote}` : baseNote;
 
       blocks.push({
         dersAdi: chosen.dersAdi,
-        konuNotu: noteOptions[blockCounterInDay % noteOptions.length],
+        konuNotu,
         baslangicZamani: startAt.toISOString(),
         sureDk: blockDuration,
         molaDk: breakLen,

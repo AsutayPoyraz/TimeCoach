@@ -4,6 +4,7 @@
 // C4 (7 günlük yönetilen deneme kredisi) ve F1 (yalnızca Gemini sesli koçluk) için kullanılır.
 
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { AI_PROVIDER_CATALOG } from '../utils/aiCatalog.ts';
 import {
   classifyProviderFailure,
   executeWithRetry,
@@ -72,7 +73,7 @@ export async function generateManagedTrialText(params: {
 
   const { result } = await executeWithRetry(async () => {
     try {
-      const targetModel = params.model || 'gemini-2.5-flash';
+      const targetModel = params.model?.trim() || AI_PROVIDER_CATALOG.gemini.defaultModel;
       const response = await ai.models.generateContent({
         model: targetModel,
         contents: params.userPrompt,
@@ -105,6 +106,7 @@ export async function generateManagedTrialText(params: {
 // F1: Yalnızca Google Gemini ile çalışan düşük gecikmeli sesli koçluk (ses dosyası → metin yanıt)
 export async function generateGeminiVoiceCoachReply(params: {
   apiKey?: string;
+  model?: string;
   audioBase64: string;
   audioMimeType: string;
   studentContext: string;
@@ -114,8 +116,9 @@ export async function generateGeminiVoiceCoachReply(params: {
 
   const { result } = await executeWithRetry(async () => {
     try {
+      const targetModel = params.model?.trim() || 'gemini-3.8-flash';
       const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
+        model: targetModel,
         contents: [
           {
             role: 'user',

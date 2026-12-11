@@ -2,13 +2,20 @@
 // Öğretmen rolü ana ekranı: Anonimleştirilmiş toplu pilot istatistikleri ve
 // D4 Sınıf / Dershane Grupları + Ödev Değerlendirme yönetimi.
 
-import { useMemo } from 'react';
-import { Download, Printer, ShieldCheck } from 'lucide-react';
-import type { ClassGroupSummary, TeacherPilotStats, UserProfile } from '../types/timecoach';
+import { useEffect, useMemo, useState } from 'react';
+import { Download, Filter, Printer, ShieldCheck } from 'lucide-react';
+import type {
+  AssignmentAiReviewResult,
+  ClassAssignmentSubmission,
+  ClassGroupSummary,
+  TeacherPilotStats,
+  UserProfile,
+} from '../types/timecoach';
 import {
   buildWeeklyProgressReportHtml,
   toYmdLocal,
 } from '../utils/academicFeatures';
+import { computeGroupFilteredTeacherStats } from '../utils/phase3Features';
 import { ClassGroupsView } from './ClassGroupsView';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 
@@ -18,7 +25,11 @@ interface TeacherDashboardViewProps {
   isBusy: boolean;
   stats: TeacherPilotStats | null;
   classGroups: ClassGroupSummary[];
+  onSelectPilotGroupFilter?: (grupId?: number | 'all') => Promise<void>;
   onCreateGroup: (grupAdi: string) => Promise<void>;
+  onUpdateGroup?: (grupId: number, grupAdi: string) => Promise<void>;
+  onDeleteGroup?: (grupId: number) => Promise<void>;
+  onRemoveStudentFromGroup?: (grupId: number, ogrenciUserId: number) => Promise<void>;
   onJoinGroup: (davetKodu: string) => Promise<void>;
   onCreateAssignment: (params: {
     grupId: number;
@@ -28,6 +39,13 @@ interface TeacherDashboardViewProps {
     dosyaAdi?: string | null;
     sonTarih?: string | null;
   }) => Promise<void>;
+  onUpdateAssignment?: (params: {
+    odevId: number;
+    baslik: string;
+    aciklama?: string;
+    sonTarih?: string | null;
+  }) => Promise<void>;
+  onDeleteAssignment?: (odevId: number) => Promise<void>;
   onSubmitAssignment: (params: {
     odevId: number;
     cevapMetni?: string;
@@ -48,6 +66,14 @@ interface TeacherDashboardViewProps {
   onDeleteAnnouncement?: (grupId: number, duyuruId: number) => Promise<void>;
   onExportData: () => Promise<void>;
   onDeleteAccount: () => Promise<void>;
+  hasActiveAiProvider?: boolean;
+  onAnalyzeAssignment?: (params: {
+    odevId: number;
+    baslik: string;
+    aciklama?: string | null;
+    submissions: ClassAssignmentSubmission[];
+    useAi?: boolean;
+  }) => Promise<AssignmentAiReviewResult>;
 }
 
 export function TeacherDashboardView({
@@ -56,34 +82,78 @@ export function TeacherDashboardView({
   isBusy,
   stats,
   classGroups,
+  onSelectPilotGroupFilter,
   onCreateGroup,
+  onUpdateGroup,
+  onDeleteGroup,
+  onRemoveStudentFromGroup,
   onJoinGroup,
   onCreateAssignment,
+  onUpdateAssignment,
+  onDeleteAssignment,
   onSubmitAssignment,
   onGradeSubmission,
   onCreateAnnouncement,
   onDeleteAnnouncement,
   onExportData,
   onDeleteAccount,
+  hasActiveAiProvider = false,
+  onAnalyzeAssignment,
 }: TeacherDashboardViewProps) {
+  const [selectedGroupId, setSelectedGroupId] = useState<number | 'all'>('all');
+
+  useEffect(() => {
+    if (
+      selectedGroupId !== 'all' &&
+      !classGroups.some((g) => g.grupId === selectedGroupId)
+    ) {
+      setSelectedGroupId('all');
+      void onSelectPilotGroupFilter?.('all');
+    }
+  }, [classGroups, onSelectPilotGroupFilter, selectedGroupId]);
+
+  const filteredStats = useMemo(
+    () =>
+      computeGroupFilteredTeacherStats({
+        overallStats: stats,
+        selectedGroupId,
+        groups: classGroups,
+        perGroupStatsMap: stats?.sinifBazliIstatistikler,
+      }),
+    [stats, selectedGroupId, classGroups]
+  );
+
   const reconciledStats = useMemo(() => {
-    if (!stats) return null;
-    const totalFromSubjects = stats.dersDagilimi.reduce(
+    if (!filteredStats) return null;
+    const totalFromSubjects = filteredStats.dersDagilimi.reduce(
       (acc, row) => acc + row.tamamlananSayisi,
       0
     );
     const totalSessions =
-      stats.dersDagilimi.length > 0 ? totalFromSubjects : stats.toplamTamamlananOturum;
+      filteredStats.dersDagilimi.length > 0
+        ? totalFromSubjects
+        : filteredStats.toplamTamamlananOturum;
     return {
-      ...stats,
+      ...filteredStats,
       toplamTamamlananOturum: totalSessions,
     };
-  }, [stats]);
+  }, [filteredStats]);
+
+  const selectedGroupName = useMemo(() => {
+    if (selectedGroupId === 'all') return 'Tüm Sınıflar (Pilot Geneli)';
+    return classGroups.find((g) => g.grupId === selectedGroupId)?.grupAdi ?? 'Seçili Sınıf';
+  }, [classGroups, selectedGroupId]);
+
+  const handleGroupFilterChange = (nextValue: string) => {
+    const nextId: number | 'all' = nextValue === 'all' ? 'all' : Number(nextValue);
+    setSelectedGroupId(nextId);
+    void onSelectPilotGroupFilter?.(nextId);
+  };
 
   const handleDownloadClassReport = () => {
     const html = buildWeeklyProgressReportHtml({
       title: 'TimeCoach AI · Sınıf & Pilot Haftalık Raporu',
-      subtitle: `${profile.adSoyad} · ${classGroups.length} Sınıf Grubu`,
+      subtitle: `${profile.adSoyad} · ${selectedGroupName} · ${classGroups.length} Sınıf Grubu`,
       teacherStats: reconciledStats,
     });
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
@@ -110,6 +180,33 @@ export function TeacherDashboardView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 print:hidden">
+          <div className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 dark:border-[#252d3d] dark:bg-[#11161f] min-h-[40px]">
+            <Filter className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400 shrink-0" aria-hidden="true" />
+            <label htmlFor="teacher-pilot-group-filter" className="sr-only">
+              Pilot metrik sınıf filtresi
+            </label>
+            <select
+              id="teacher-pilot-group-filter"
+              aria-label="Pilot metrik sınıf filtresi"
+              value={selectedGroupId === 'all' ? 'all' : String(selectedGroupId)}
+              onChange={(e) => handleGroupFilterChange(e.target.value)}
+              className="bg-transparent pr-2 text-xs font-semibold text-slate-800 focus:outline-none dark:text-slate-100 min-h-[32px]"
+            >
+              <option value="all" className="bg-white text-slate-900 dark:bg-[#11161f] dark:text-slate-100">
+                Tüm Sınıflar (Pilot Geneli)
+              </option>
+              {classGroups.map((g) => (
+                <option
+                  key={g.grupId}
+                  value={String(g.grupId)}
+                  className="bg-white text-slate-900 dark:bg-[#11161f] dark:text-slate-100"
+                >
+                  {g.grupAdi}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <button
             type="button"
             onClick={handleDownloadClassReport}
@@ -132,7 +229,8 @@ export function TeacherDashboardView({
       <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-5 py-4 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-300">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
         <span>
-          Öğrenci gizliliği kapsamında genel pilot metrikleri anonim olarak sunulur; bireysel ödev yanıtları ise yalnızca kendi davet kodunuzla katılan sınıf grubunuz içinde görünür.
+          Öğrenci gizliliği kapsamında genel pilot metrikleri anonim olarak sunulur; bireysel ödev yanıtları ise yalnızca kendi davet kodunuzla katılan sınıf grubunuz içinde görünür. Şu an görüntülenen kapsam:{' '}
+          <strong className="font-semibold text-slate-900 dark:text-white">{selectedGroupName}</strong>.
         </span>
       </div>
 
@@ -215,12 +313,19 @@ export function TeacherDashboardView({
         role="ogretmen"
         groups={classGroups}
         onCreateGroup={onCreateGroup}
+        onUpdateGroup={onUpdateGroup}
+        onDeleteGroup={onDeleteGroup}
+        onRemoveStudentFromGroup={onRemoveStudentFromGroup}
         onJoinGroup={onJoinGroup}
         onCreateAssignment={onCreateAssignment}
+        onUpdateAssignment={onUpdateAssignment}
+        onDeleteAssignment={onDeleteAssignment}
         onSubmitAssignment={onSubmitAssignment}
         onGradeSubmission={onGradeSubmission}
         onCreateAnnouncement={onCreateAnnouncement}
         onDeleteAnnouncement={onDeleteAnnouncement}
+        hasActiveAiProvider={hasActiveAiProvider}
+        onAnalyzeAssignment={onAnalyzeAssignment}
       />
 
       <KvkkRightsPanel

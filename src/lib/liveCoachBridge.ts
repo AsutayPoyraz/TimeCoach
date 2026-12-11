@@ -1,13 +1,13 @@
 // src/lib/liveCoachBridge.ts
-// Sunucu tarafı Gemini Live (gemini-2.5-flash-native-audio-preview-12-2025) WebSocket sesli koç köprüsü.
-// @google/genai >= 3.x SDK'sında BidiGenerateContent için apiVersion: "v1beta" kullanan
-// modül düzeyi liveAi istemcisi ile gerçek zamanlı ses akışı ve araç çağrılarını yönetir.
+// Sunucu tarafı Canlı Sesli Koç WebSocket köprüsü (Gemma 4 + gemini-3.8-flash-lite-tts ve Gemini 4 Live).
+// @google/genai >= 3.x SDK'sında v1beta üzerinden seçilen canlı ses modelini doğrudan çalıştırır.
 
 import {
   Behavior,
   GoogleGenAI,
   InteractionStatus,
   Modality,
+  ThinkingLevel,
   Type,
   type FunctionDeclaration,
   type LiveServerMessage,
@@ -27,13 +27,28 @@ import { verifySupabaseAccessToken } from './supabase-admin.ts';
 import { checkAndIncrementDailyLimit } from './aiProviders.ts';
 import { DEFAULT_AVAILABILITY, createDemoState } from '../utils/demoSeed.ts';
 import {
+  buildGemmaVoiceSystemInstruction,
   buildLiveCoachSystemInstruction,
   executeLiveToolAction,
+  parseGemmaVoiceResponse,
+  sanitizeLiveModel,
   sanitizeVoiceName,
   type LiveCoachSnapshot,
 } from '../utils/liveCoachTools.ts';
 import { sanitizePublicErrorMessage } from '../utils/security.ts';
 import type { FocusSession, StudyBlock, UserProfile } from '../types/timecoach.ts';
+
+export function extractPcm24kFromWavBase64(wavBase64: string): string {
+  const buf = Buffer.from(wavBase64, 'base64');
+  if (buf.length > 44 && buf.subarray(0, 4).toString('ascii') === 'RIFF') {
+    const dataMarker = buf.indexOf(Buffer.from('data'), 12);
+    if (dataMarker !== -1 && dataMarker + 8 <= buf.length) {
+      return buf.subarray(dataMarker + 8).toString('base64');
+    }
+    return buf.subarray(44).toString('base64');
+  }
+  return wavBase64;
+}
 
 function getConfiguredServerGeminiKey(): string | null {
   const raw = process.env.GEMINI_API_KEY?.trim();
@@ -293,6 +308,10 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
 
   wss.on('connection', async (clientWs: WebSocket, req) => {
     let liveSession: Session | null = null;
+    let gemmaVoiceClient: GoogleGenAI | null = null;
+    let gemmaVoiceModel: string | null = null;
+    let gemmaVoiceName = 'Zephyr';
+    let gemmaHistory: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
     let isClosed = false;
     let authUser: { id: number; uid: string; email: string } | null = null;
     let isDemo = false;
@@ -352,6 +371,9 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
     const closeAll = () => {
       if (isClosed) return;
       isClosed = true;
+      gemmaVoiceClient = null;
+      gemmaVoiceModel = null;
+      gemmaHistory = [];
       if (liveSession) {
         try {
           liveSession.close();
@@ -445,11 +467,123 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
       };
     };
 
+    const runGemmaVoiceTurn = async (userText: string) => {
+      if (!gemmaVoiceClient || !gemmaVoiceModel || isClosed) return;
+      const clean = userText.trim();
+      if (!clean) return;
+
+      sendJson(clientWs, { type: 'live:status', status: 'in_progress' });
+      try {
+        const turns: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [
+          ...gemmaHistory.slice(-10),
+          { role: 'user' as const, parts: [{ text: clean }] },
+        ];
+
+        const response = await gemmaVoiceClient.models.generateContent({
+          model: gemmaVoiceModel,
+          contents: turns,
+          config: {
+            systemInstruction: buildGemmaVoiceSystemInstruction(activeSnapshot),
+            maxOutputTokens: 1024,
+            thinkingConfig: {
+              thinkingLevel: ThinkingLevel.MINIMAL,
+            },
+          },
+        });
+
+        if (isClosed) return;
+
+        const rawText = response.text?.trim() || '';
+        const parsed = parseGemmaVoiceResponse(rawText);
+
+        for (const call of parsed.toolCalls) {
+          try {
+            const outcome = executeLiveToolAction({
+              name: call.name,
+              args: call.args,
+              snapshot: activeSnapshot,
+            });
+            const synced = await persistAndBuildSync(call.name, outcome);
+            if (outcome.mutatedBlocks || outcome.mutatedProfile || outcome.focusBlock) {
+              sendJson(clientWs, {
+                type: 'live:state_sync',
+                toolName: call.name,
+                summary: outcome.summary,
+                blocks: outcome.mutatedBlocks ? synced.blocks : undefined,
+                profile: outcome.mutatedProfile ? synced.profile : undefined,
+                focusBlock: synced.focusBlock,
+              });
+            }
+          } catch {
+            // Araç çağrısı başarısız olsa bile sesli yanıtı sürdür
+          }
+        }
+
+        gemmaHistory = [
+          ...turns,
+          { role: 'model' as const, parts: [{ text: parsed.reply }] },
+        ].slice(-12);
+
+        sendJson(clientWs, {
+          type: 'live:transcript',
+          role: 'assistant',
+          text: parsed.reply,
+        });
+
+        try {
+          const ttsRes = await gemmaVoiceClient.models.generateContent({
+            model: 'gemini-3.8-flash-lite-tts',
+            contents: [{ parts: [{ text: parsed.reply }] }],
+            config: {
+              responseModalities: [Modality.AUDIO],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: gemmaVoiceName,
+                  },
+                },
+              },
+            },
+          });
+          const audioData = ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+          if (audioData && !isClosed) {
+            const pcmBase64 = extractPcm24kFromWavBase64(audioData);
+            const pcmBuf = Buffer.from(pcmBase64, 'base64');
+            const chunkSize = 16384;
+            for (let offset = 0; offset < pcmBuf.length; offset += chunkSize) {
+              sendJson(clientWs, {
+                type: 'live:audio',
+                data: pcmBuf.subarray(offset, offset + chunkSize).toString('base64'),
+              });
+            }
+          }
+        } catch {
+          // TTS geçici hata verirse yazılı döküm korunur
+        }
+      } catch (err) {
+        sendJson(clientWs, {
+          type: 'live:error',
+          message: sanitizePublicErrorMessage(
+            err,
+            `${gemmaVoiceModel} canlı ses yanıtı üretemedi.`
+          ),
+        });
+      } finally {
+        if (!isClosed) {
+          sendJson(clientWs, { type: 'live:status', status: 'idle' });
+        }
+      }
+    };
+
     const startGeminiLiveSession = async (params: {
+      liveModel?: string;
       voiceName?: string;
       demoApiKey?: string;
       snapshot?: Partial<LiveCoachSnapshot>;
     }) => {
+      gemmaVoiceClient = null;
+      gemmaVoiceModel = null;
+      gemmaHistory = [];
       if (liveSession) {
         try {
           liveSession.close();
@@ -489,7 +623,11 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
         if (authUser) {
           try {
             const conn = await getActiveDecryptedApiConnection(authUser.id);
-            if (conn?.saglayici === 'gemini' && conn.apiKey.trim().length > 10) {
+            if (
+              conn?.saglayici === 'gemini' &&
+              conn.apiKey !== '__MANAGED_SERVER_GEMINI__' &&
+              conn.apiKey.trim().length > 10
+            ) {
               fallbackUserKey = conn.apiKey.trim();
             }
           } catch {
@@ -504,7 +642,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
             type: 'live:error',
             code: 'NO_GEMINI_KEY',
             message:
-              'Gemini Live sesli oturum için sunucuda GEMINI_API_KEY tanımlı olmalı veya Profilim bölümünden geçerli bir Google Gemini API anahtarı bağlamalısın.',
+              'Canlı sesli koç oturumu için sunucuda GEMINI_API_KEY tanımlı olmalı veya Profilim bölümünden geçerli bir Google Gemini API anahtarı bağlamalısın.',
           });
           return;
         }
@@ -521,12 +659,27 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
       }
 
       const chosenVoice = sanitizeVoiceName(params.voiceName);
+      const chosenLiveModel = sanitizeLiveModel(params.liveModel);
+
+      if (chosenLiveModel.startsWith('gemma-4-')) {
+        gemmaVoiceClient = clientToUse;
+        gemmaVoiceModel = chosenLiveModel;
+        gemmaVoiceName = chosenVoice;
+        gemmaHistory = [];
+        sendJson(clientWs, {
+          type: 'live:ready',
+          model: chosenLiveModel,
+          voiceName: chosenVoice,
+          mode: 'gemma_voice',
+        });
+        return;
+      }
+
       const systemInstruction = buildLiveCoachSystemInstruction(activeSnapshot);
 
       try {
-        const liveModel = 'gemini-2.5-flash-native-audio-preview-12-2025';
         const session = await clientToUse.live.connect({
-          model: liveModel,
+          model: chosenLiveModel,
           config: {
             responseModalities: [Modality.AUDIO],
             inputAudioTranscription: {},
@@ -545,8 +698,9 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
             onopen: () => {
               sendJson(clientWs, {
                 type: 'live:ready',
-                model: liveModel,
+                model: chosenLiveModel,
                 voiceName: chosenVoice,
+                mode: 'gemini_live',
               });
             },
             onmessage: (message: LiveServerMessage) => {
@@ -695,6 +849,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
           type: string;
           data?: string;
           text?: string;
+          liveModel?: string;
           voiceName?: string;
           demoApiKey?: string;
           snapshot?: Partial<LiveCoachSnapshot>;
@@ -702,6 +857,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
 
         if (msg.type === 'session:start') {
           void startGeminiLiveSession({
+            liveModel: msg.liveModel,
             voiceName: msg.voiceName,
             demoApiKey: msg.demoApiKey,
             snapshot: msg.snapshot,
@@ -724,23 +880,31 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
           return;
         }
 
-        if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim() && liveSession) {
-          liveSession.sendClientContent({
-            turns: [{ role: 'user', parts: [{ text: msg.text.trim() }] }],
-            turnComplete: true,
-          });
+        if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
+          if (gemmaVoiceModel && gemmaVoiceClient) {
+            void runGemmaVoiceTurn(msg.text.trim());
+            return;
+          }
+          if (liveSession) {
+            liveSession.sendClientContent({
+              turns: [{ role: 'user', parts: [{ text: msg.text.trim() }] }],
+              turnComplete: true,
+            });
+          }
           return;
         }
 
-        if (msg.type === 'context:sync' && msg.snapshot && liveSession) {
+        if (msg.type === 'context:sync' && msg.snapshot) {
           if (isDemo) {
             if (msg.snapshot.profile) activeSnapshot.profile = msg.snapshot.profile;
             if (Array.isArray(msg.snapshot.blocks)) activeSnapshot.blocks = msg.snapshot.blocks;
             if (Array.isArray(msg.snapshot.sessions)) activeSnapshot.sessions = msg.snapshot.sessions;
           }
-          liveSession.sendContextUpdate({
-            systemInstruction: buildLiveCoachSystemInstruction(activeSnapshot),
-          });
+          if (liveSession) {
+            liveSession.sendContextUpdate({
+              systemInstruction: buildLiveCoachSystemInstruction(activeSnapshot),
+            });
+          }
         }
       } catch {
         // geçersiz client frame yoksay

@@ -19,6 +19,11 @@ import {
   getMondayBasedDayIndex,
   type GeneratedBlockDraft,
 } from './planner.ts';
+export {
+  DEFAULT_LIVE_MODEL,
+  LIVE_COACH_MODELS,
+  sanitizeLiveModel,
+} from './aiCatalog.ts';
 
 export interface LiveVoiceOption {
   id: string;
@@ -195,6 +200,79 @@ Görevlerin:
 3. Öğrenci sohbet etmek, motivasyon desteği almak, ders sorusu sormak veya sınav stratejisi danışmak isterse sesli olarak doğrudan yardımcı ol.
 4. Öğrenci "odak modunu aç", "şimdi Matematik çalışayım" gibi bir istek söylediğinde start_focus_block aracını çağır.
 5. Yanıtlarını konuşma diline uygun, net ve motive edici tut (gereksiz uzun listeler okuma).`;
+}
+
+export function buildGemmaVoiceSystemInstruction(snapshot: LiveCoachSnapshot): string {
+  return `${buildLiveCoachSystemInstruction(snapshot)}
+
+Çıktı Biçimi (Gemma 4 Sesli Koç):
+Yalnızca geçerli JSON döndür, başka hiçbir açıklama veya markdown dışı metin yazma:
+{
+  "reply": "Öğrenciye doğrudan sesli okunacak, sıcak ve net 1-3 cümlelik Türkçe yanıt",
+  "toolCalls": [
+    {
+      "name": "generate_weekly_plan | modify_schedule | add_study_block | delete_study_block | update_study_profile | get_current_schedule | start_focus_block",
+      "args": {}
+    }
+  ]
+}
+
+Araç Şemaları:
+- generate_weekly_plan args: { musaitGunler?: number[], baslangicSaati?: "HH:mm", bitisSaati?: "HH:mm", gunlukHedefDk?: number, oturumSuresiDk?: number, molaSuresiDk?: number, dersler?: [{ dersAdi: string, haftalikSaatHedefi: number, oncelik?: "yuksek"|"orta"|"normal" }] }
+- modify_schedule args: { operations: [{ type: "lighten_day"|"move_subject_time"|"add_block"|"update_subject_duration", dayIndex?: number, targetDurationDk?: number, maxBlocks?: number, dersAdi?: string, hour?: number, minute?: number, dayOffsetFromToday?: number, sureDk?: number, konuNotu?: string }] }
+- add_study_block args: { dersAdi: string, konuNotu?: string, dayIndex?: number, dayOffsetFromToday?: number, hour?: number, minute?: number, sureDk?: number }
+- delete_study_block args: { blockId?: number, dersAdi?: string, dayIndex?: number }
+- update_study_profile args: { adSoyad?: string, sinifDuzeyi?: string, hedefSinav?: string, gunlukHedefDk?: number, oturumSuresiDk?: number, molaSuresiDk?: number, odakSesiTercihi?: "sessiz"|"yagmur"|"kafe"|"sinav_ortami" }
+- start_focus_block args: { blockId?: number, dersAdi?: string, sureDk?: number }
+- Takvim veya profil değişikliği gerekmiyorsa "toolCalls": [] döndür.`;
+}
+
+export function parseGemmaVoiceResponse(rawText: string): {
+  reply: string;
+  toolCalls: Array<{ name: string; args: Record<string, unknown> }>;
+} {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  const jsonSlice =
+    firstBrace !== -1 && lastBrace > firstBrace
+      ? cleaned.slice(firstBrace, lastBrace + 1)
+      : cleaned;
+
+  try {
+    const parsed = JSON.parse(jsonSlice) as {
+      reply?: unknown;
+      toolCalls?: unknown;
+    };
+    const reply =
+      typeof parsed.reply === 'string' && parsed.reply.trim()
+        ? parsed.reply.trim()
+        : 'Tamamdır, isteğini değerlendirdim.';
+    const toolCalls = Array.isArray(parsed.toolCalls)
+      ? parsed.toolCalls
+          .filter(
+            (tc): tc is { name: string; args?: Record<string, unknown> } =>
+              Boolean(tc) &&
+              typeof tc === 'object' &&
+              typeof (tc as { name?: unknown }).name === 'string'
+          )
+          .map((tc) => ({
+            name: tc.name,
+            args: tc.args && typeof tc.args === 'object' ? tc.args : {},
+          }))
+      : [];
+    return { reply, toolCalls };
+  } catch {
+    return {
+      reply: cleaned.slice(0, 600) || 'Seni dinliyorum, devam edebilirsin.',
+      toolCalls: [],
+    };
+  }
 }
 
 function buildDateForDayIndex(dayIndex: number, hour: number, minute: number, now: Date): Date {

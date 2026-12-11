@@ -13,6 +13,7 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core';
+import type { AcademicToolkitState } from '../types/timecoach.ts';
 
 // Öğrencinin haftalık müsaitlik ve ders tercihleri JSON yapısı
 export interface WeeklyAvailability {
@@ -253,6 +254,64 @@ export const odevCevaplari = pgTable('odev_cevaplari', {
   notPuan: text('not_puan'),
   ogretmenGeriBildirimi: text('ogretmen_geri_bildirimi'),
   createdAt: timestamp('created_at').defaultNow(),
+});
+
+// 10. Öğrenci Akademik Araç Takımı (Deneme Netleri, Yanlış Kutusu, Müfredat İlerlemesi, Sınav Takvimi, Hedef Net)
+export const academicToolkits = pgTable('academic_toolkits', {
+  id: serial('id').primaryKey(),
+  userId: integer('user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  payload: jsonb('payload').$type<AcademicToolkitState>().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+// 11. Sosyal Odak Odası Senkron Zamanlayıcı Durumu
+export const roomTimerStates = pgTable('room_timer_states', {
+  odaId: integer('oda_id')
+    .references(() => odakOdalari.odaId, { onDelete: 'cascade' })
+    .primaryKey(),
+  status: text('status').notNull().default('idle'),
+  phase: text('phase').notNull().default('odak'),
+  focusMinutes: integer('focus_minutes').notNull().default(50),
+  breakMinutes: integer('break_minutes').notNull().default(10),
+  remainingSecondsOnPause: integer('remaining_seconds_on_pause').notNull().default(3000),
+  phaseEndsAt: text('phase_ends_at'),
+  startedByName: text('started_by_name'),
+  activeParticipantCount: integer('active_participant_count').notNull().default(1),
+  updatedAt: text('updated_at').notNull(),
+});
+
+// 12. Sınıf Duyuruları
+export const sinifDuyurulari = pgTable('sinif_duyurulari', {
+  duyuruId: serial('duyuru_id').primaryKey(),
+  grupId: integer('grup_id')
+    .references(() => sinifGruplari.grupId, { onDelete: 'cascade' })
+    .notNull(),
+  yazarAdSoyad: text('yazar_ad_soyad').notNull(),
+  baslik: text('baslik').notNull(),
+  icerik: text('icerik').notNull(),
+  oncelik: text('oncelik').notNull().default('normal'),
+  pinned: boolean('pinned').notNull().default(true),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+// 13. Veli–Öğrenci Haftalık Hedef Sözleşmesi
+export const veliHedefSozlesmeleri = pgTable('veli_hedef_sozlesmeleri', {
+  sozlesmeId: serial('sozlesme_id').primaryKey(),
+  ogrenciUserId: integer('ogrenci_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  veliUserId: integer('veli_user_id').references(() => users.id, { onDelete: 'set null' }),
+  haftalikOdakHedefDk: integer('haftalik_odak_hedef_dk').notNull().default(600),
+  haftalikBlokHedef: integer('haftalik_blok_hedef').notNull().default(10),
+  ogrenciNotu: text('ogrenci_notu').notNull().default(''),
+  veliNotu: text('veli_notu').notNull().default(''),
+  ogrenciOnayi: boolean('ogrenci_onayi').notNull().default(false),
+  veliOnayi: boolean('veli_onayi').notNull().default(false),
+  updatedAt: timestamp('updated_at').defaultNow(),
 });
 
 // Drizzle ilişkileri (Relations)

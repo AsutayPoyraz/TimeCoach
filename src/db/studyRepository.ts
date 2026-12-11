@@ -6,26 +6,39 @@ import { randomInt } from 'node:crypto';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
+  academicToolkits,
   apiBaglantilari,
   coachLogs,
   focusSessions,
   grupUyeleri,
+  sinifDuyurulari,
   sinifGruplari,
   studyBlocks,
   users,
+  veliHedefSozlesmeleri,
   veliOgrenciBaglantilari,
 } from './schema.ts';
 import type { GeneratedBlockDraft } from '../utils/planner.ts';
 import { decryptApiKey, encryptApiKey, maskApiKey } from '../lib/crypto.ts';
 import { computeParentSummaryFromData } from '../utils/guide.ts';
+import {
+  computeParentWeeklyMetrics,
+  summarizeTrialExams,
+} from '../utils/academicFeatures.ts';
+import {
+  buildParentBlocksWithActualDuration,
+  buildParentDailyFocusTrend,
+} from '../utils/phase3Features.ts';
 import { maskEmailAddress } from '../utils/security.ts';
 import type {
+  AcademicToolkitState,
   AiProviderName,
   ApiConnectionInfo,
   BlockStatus,
   CoachFeedback,
   CoachTrigger,
   FocusSession,
+  ParentGoalContract,
   ParentStudentSummary,
   StudyBlock,
   TeacherPilotStats,
@@ -374,7 +387,8 @@ export async function listUserApiConnections(userId: number): Promise<ApiConnect
       baglantiId: r.baglantiId,
       saglayici: r.saglayici as AiProviderName,
       seciliModel: r.seciliModel ?? null,
-      maskeliAnahtar: r.anahtarSon4,
+      maskeliAnahtar: r.anahtarSon4 === 'Sunucu' ? 'Sunucu Anahtarı' : r.anahtarSon4,
+      useServerKey: r.anahtarSon4 === 'Sunucu',
       aktifMi: r.aktifMi,
     }));
   } catch (error) {
@@ -390,8 +404,9 @@ export async function saveUserApiConnection(params: {
   seciliModel?: string | null;
 }): Promise<ApiConnectionInfo> {
   try {
+    const isServerManaged = params.rawApiKey === '__MANAGED_SERVER_GEMINI__';
     const encrypted = encryptApiKey(params.rawApiKey);
-    const masked = maskApiKey(params.rawApiKey);
+    const masked = isServerManaged ? 'Sunucu' : maskApiKey(params.rawApiKey);
 
     return await db.transaction(async (tx) => {
       await tx
@@ -426,7 +441,8 @@ export async function saveUserApiConnection(params: {
           baglantiId: updated[0].baglantiId,
           saglayici: updated[0].saglayici as AiProviderName,
           seciliModel: updated[0].seciliModel ?? null,
-          maskeliAnahtar: updated[0].anahtarSon4,
+          maskeliAnahtar: updated[0].anahtarSon4 === 'Sunucu' ? 'Sunucu Anahtarı' : updated[0].anahtarSon4,
+          useServerKey: updated[0].anahtarSon4 === 'Sunucu',
           aktifMi: updated[0].aktifMi,
         };
       }
@@ -447,7 +463,8 @@ export async function saveUserApiConnection(params: {
         baglantiId: inserted[0].baglantiId,
         saglayici: inserted[0].saglayici as AiProviderName,
         seciliModel: inserted[0].seciliModel ?? null,
-        maskeliAnahtar: inserted[0].anahtarSon4,
+        maskeliAnahtar: inserted[0].anahtarSon4 === 'Sunucu' ? 'Sunucu Anahtarı' : inserted[0].anahtarSon4,
+        useServerKey: inserted[0].anahtarSon4 === 'Sunucu',
         aktifMi: inserted[0].aktifMi,
       };
     });
@@ -687,6 +704,24 @@ export async function deleteParentLinkForStudent(studentUserId: number, baglanti
   }
 }
 
+export async function deleteParentLinkForParent(parentUserId: number, baglantiId: number) {
+  try {
+    const deleted = await db
+      .delete(veliOgrenciBaglantilari)
+      .where(
+        and(
+          eq(veliOgrenciBaglantilari.baglantiId, baglantiId),
+          eq(veliOgrenciBaglantilari.veliUserId, parentUserId)
+        )
+      )
+      .returning();
+    return deleted[0] ?? null;
+  } catch (error) {
+    console.error('Database error in deleteParentLinkForParent:', error);
+    throw new Error('Öğrenci bağlantısı kaldırılamadı.', { cause: error });
+  }
+}
+
 export async function redeemParentInviteCode(parentUserId: number, code: string) {
   try {
     const cleanCode = code.trim();
@@ -786,8 +821,8 @@ export async function getLinkedStudentsForParent(
       if (studentRows.length === 0) continue;
       const student = studentRows[0];
 
-      // Gizlilik kuralı: Yalnızca çalışma blokları ve odak oturumu sayıları alınır; coach_logs asla okunmaz.
-      const [rawBlocks, rawSessions] = await Promise.all([
+      // Gizlilik kuralı: Yalnızca çalışma blokları, odak oturumu sayıları ve akademik sınav/duyuru özetleri alınır; coach_logs asla okunmaz.
+      const [rawBlocks, rawSessions, toolkit, memberships, goalContract] = await Promise.all([
         db
           .select()
           .from(studyBlocks)
@@ -797,7 +832,24 @@ export async function getLinkedStudentsForParent(
           .select()
           .from(focusSessions)
           .where(eq(focusSessions.userId, student.id)),
+        getUserAcademicToolkit(student.id),
+        db
+          .select({ grupId: grupUyeleri.grupId })
+          .from(grupUyeleri)
+          .where(eq(grupUyeleri.ogrenciUserId, student.id)),
+        getGoalContractByStudent(student.id),
       ]);
+
+      const groupIds = memberships.map((m) => m.grupId);
+      const rawAnnouncements =
+        groupIds.length > 0
+          ? await db
+              .select()
+              .from(sinifDuyurulari)
+              .where(inArray(sinifDuyurulari.grupId, groupIds))
+              .orderBy(desc(sinifDuyurulari.createdAt))
+              .limit(3)
+          : [];
 
       const blocks: StudyBlock[] = rawBlocks.map((b) => ({
         blockId: b.blockId,
@@ -827,6 +879,12 @@ export async function getLinkedStudentsForParent(
 
       const visibleBlocks = blocks.slice(-12);
       const stats = computeParentSummaryFromData({ blocks: visibleBlocks, sessions });
+      const weeklyMetrics = computeParentWeeklyMetrics({
+        gunlukHedefDk: student.gunlukHedefDk,
+        sessions,
+        blocks,
+      });
+      const examSummary = toolkit ? summarizeTrialExams(toolkit.trialExams) : null;
 
       summaries.push({
         baglantiId: link.baglantiId,
@@ -836,13 +894,34 @@ export async function getLinkedStudentsForParent(
         hedefSinav: student.hedefSinav,
         gunlukHedefDk: student.gunlukHedefDk,
         ...stats,
-        haftalikBloklar: visibleBlocks.map((b) => ({
-          blockId: b.blockId,
-          dersAdi: b.dersAdi,
-          baslangicZamani: b.baslangicZamani,
-          sureDk: b.sureDk,
-          durum: b.durum,
+        ...weeklyMetrics,
+        sonDenemeOzeti:
+          examSummary && examSummary.latestExam
+            ? {
+                sinavAdi: examSummary.latestExam.sinavAdi,
+                sinavTipi: examSummary.latestExam.sinavTipi,
+                tarih: examSummary.latestExam.tarih,
+                toplamNet: examSummary.latestTotalNet,
+                zayifDers: examSummary.weakestSubject,
+                hedefNet: toolkit?.hedefNet ?? null,
+              }
+            : null,
+        sinifDuyuruOzetleri: rawAnnouncements.map((a) => ({
+          baslik: a.baslik,
+          icerik: a.icerik,
+          oncelik: a.oncelik,
+          createdAt: (a.createdAt ?? new Date()).toISOString(),
         })),
+        goalContract,
+        gunlukOdakTrendi: buildParentDailyFocusTrend({
+          gunlukHedefDk: student.gunlukHedefDk,
+          blocks,
+          sessions,
+        }),
+        haftalikBloklar: buildParentBlocksWithActualDuration({
+          blocks: visibleBlocks,
+          sessions,
+        }),
       });
     }
 
@@ -858,13 +937,19 @@ export async function getLinkedStudentsForParent(
 // ==========================================
 
 export async function getTeacherPilotStats(
-  teacherUserId: number
+  teacherUserId: number,
+  grupId?: number
 ): Promise<TeacherPilotStats> {
   try {
-    const ownedGroups = await db
+    const allOwnedGroups = await db
       .select({ grupId: sinifGruplari.grupId })
       .from(sinifGruplari)
       .where(eq(sinifGruplari.ogretmenUserId, teacherUserId));
+
+    const ownedGroups =
+      typeof grupId === 'number' && Number.isInteger(grupId)
+        ? allOwnedGroups.filter((g) => g.grupId === grupId)
+        : allOwnedGroups;
 
     if (ownedGroups.length === 0) {
       return {
@@ -959,3 +1044,195 @@ export async function getTeacherPilotStats(
     throw new Error('Sınıf pilot istatistikleri alınamadı.', { cause: error });
   }
 }
+
+// ==========================================
+// AKADEMİK ARAÇ TAKIMI & VELİ HEDEF SÖZLEŞMESİ
+// ==========================================
+
+export function normalizeAcademicToolkitPayload(raw: unknown): AcademicToolkitState {
+  const input = (raw && typeof raw === 'object' ? raw : {}) as Partial<AcademicToolkitState>;
+  const rawHedef = input.hedefNet;
+  return {
+    trialExams: Array.isArray(input.trialExams) ? input.trialExams.slice(0, 60) : [],
+    mistakeCards: Array.isArray(input.mistakeCards) ? input.mistakeCards.slice(0, 120) : [],
+    curriculumStatus:
+      input.curriculumStatus && typeof input.curriculumStatus === 'object'
+        ? input.curriculumStatus
+        : {},
+    examEvents: Array.isArray(input.examEvents) ? input.examEvents.slice(0, 60) : [],
+    hedefNet:
+      rawHedef !== undefined && rawHedef !== null && Number.isFinite(Number(rawHedef))
+        ? Math.max(0, Math.min(120, Math.round(Number(rawHedef) * 100) / 100))
+        : null,
+  };
+}
+
+export async function getUserAcademicToolkit(
+  userId: number
+): Promise<AcademicToolkitState | null> {
+  try {
+    const rows = await db
+      .select()
+      .from(academicToolkits)
+      .where(eq(academicToolkits.userId, userId))
+      .limit(1);
+    if (rows.length === 0) return null;
+    return normalizeAcademicToolkitPayload(rows[0].payload);
+  } catch (error) {
+    console.error('Database error in getUserAcademicToolkit:', error);
+    return null;
+  }
+}
+
+export async function upsertUserAcademicToolkit(
+  userId: number,
+  payload: unknown
+): Promise<AcademicToolkitState> {
+  const normalized = normalizeAcademicToolkitPayload(payload);
+  try {
+    await db
+      .insert(academicToolkits)
+      .values({
+        userId,
+        payload: normalized,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: academicToolkits.userId,
+        set: {
+          payload: normalized,
+          updatedAt: new Date(),
+        },
+      });
+    return normalized;
+  } catch (error) {
+    console.error('Database error in upsertUserAcademicToolkit:', error);
+    throw new Error('Akademik araç verileri kaydedilemedi.', { cause: error });
+  }
+}
+
+export async function isParentLinkedToStudent(
+  parentUserId: number,
+  studentUserId: number
+): Promise<boolean> {
+  const rows = await db
+    .select({ baglantiId: veliOgrenciBaglantilari.baglantiId })
+    .from(veliOgrenciBaglantilari)
+    .where(
+      and(
+        eq(veliOgrenciBaglantilari.veliUserId, parentUserId),
+        eq(veliOgrenciBaglantilari.ogrenciUserId, studentUserId),
+        eq(veliOgrenciBaglantilari.onayDurumu, 'onaylandi')
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+export async function getGoalContractByStudent(
+  studentUserId: number
+): Promise<ParentGoalContract | null> {
+  try {
+    const rows = await db
+      .select()
+      .from(veliHedefSozlesmeleri)
+      .where(eq(veliHedefSozlesmeleri.ogrenciUserId, studentUserId))
+      .limit(1);
+    if (rows.length === 0) return null;
+    const row = rows[0];
+    return {
+      sozlesmeId: row.sozlesmeId,
+      ogrenciUserId: row.ogrenciUserId,
+      haftalikOdakHedefDk: row.haftalikOdakHedefDk,
+      haftalikBlokHedef: row.haftalikBlokHedef,
+      ogrenciNotu: row.ogrenciNotu,
+      veliNotu: row.veliNotu,
+      ogrenciOnayi: row.ogrenciOnayi,
+      veliOnayi: row.veliOnayi,
+      updatedAt: (row.updatedAt ?? new Date()).toISOString(),
+    };
+  } catch (error) {
+    console.error('Database error in getGoalContractByStudent:', error);
+    return null;
+  }
+}
+
+export async function upsertGoalContract(params: {
+  ogrenciUserId: number;
+  veliUserId?: number | null;
+  haftalikOdakHedefDk?: number;
+  haftalikBlokHedef?: number;
+  ogrenciNotu?: string;
+  veliNotu?: string;
+  ogrenciOnayi?: boolean;
+  veliOnayi?: boolean;
+}): Promise<ParentGoalContract> {
+  const existing = await getGoalContractByStudent(params.ogrenciUserId);
+  const nextMinutes =
+    typeof params.haftalikOdakHedefDk === 'number' && Number.isFinite(params.haftalikOdakHedefDk)
+      ? Math.max(60, Math.min(3500, Math.round(params.haftalikOdakHedefDk)))
+      : existing?.haftalikOdakHedefDk ?? 600;
+  const nextBlocks =
+    typeof params.haftalikBlokHedef === 'number' && Number.isFinite(params.haftalikBlokHedef)
+      ? Math.max(1, Math.min(70, Math.round(params.haftalikBlokHedef)))
+      : existing?.haftalikBlokHedef ?? 10;
+  const nextStudentNote =
+    typeof params.ogrenciNotu === 'string'
+      ? params.ogrenciNotu.trim().slice(0, 400)
+      : existing?.ogrenciNotu ?? '';
+  const nextParentNote =
+    typeof params.veliNotu === 'string'
+      ? params.veliNotu.trim().slice(0, 400)
+      : existing?.veliNotu ?? '';
+  const nextStudentApproved =
+    typeof params.ogrenciOnayi === 'boolean'
+      ? params.ogrenciOnayi
+      : existing?.ogrenciOnayi ?? false;
+  const nextParentApproved =
+    typeof params.veliOnayi === 'boolean'
+      ? params.veliOnayi
+      : existing?.veliOnayi ?? false;
+  const now = new Date();
+
+  const saved = await db
+    .insert(veliHedefSozlesmeleri)
+    .values({
+      ogrenciUserId: params.ogrenciUserId,
+      veliUserId: params.veliUserId ?? null,
+      haftalikOdakHedefDk: nextMinutes,
+      haftalikBlokHedef: nextBlocks,
+      ogrenciNotu: nextStudentNote,
+      veliNotu: nextParentNote,
+      ogrenciOnayi: nextStudentApproved,
+      veliOnayi: nextParentApproved,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: veliHedefSozlesmeleri.ogrenciUserId,
+      set: {
+        ...(params.veliUserId !== undefined ? { veliUserId: params.veliUserId } : {}),
+        haftalikOdakHedefDk: nextMinutes,
+        haftalikBlokHedef: nextBlocks,
+        ogrenciNotu: nextStudentNote,
+        veliNotu: nextParentNote,
+        ogrenciOnayi: nextStudentApproved,
+        veliOnayi: nextParentApproved,
+        updatedAt: now,
+      },
+    })
+    .returning();
+
+  const row = saved[0];
+  return {
+    sozlesmeId: row.sozlesmeId,
+    ogrenciUserId: row.ogrenciUserId,
+    haftalikOdakHedefDk: row.haftalikOdakHedefDk,
+    haftalikBlokHedef: row.haftalikBlokHedef,
+    ogrenciNotu: row.ogrenciNotu,
+    veliNotu: row.veliNotu,
+    ogrenciOnayi: row.ogrenciOnayi,
+    veliOnayi: row.veliOnayi,
+    updatedAt: (row.updatedAt ?? now).toISOString(),
+  };
+}
+

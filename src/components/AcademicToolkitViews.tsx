@@ -14,11 +14,14 @@ import {
   Loader2,
   Plus,
   RotateCcw,
+  Sparkles,
+  Target,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
 import type {
   CurriculumTopicStatus,
+  MiniQuizResult,
   MistakeCard,
   MistakeReason,
   TrialExamRecord,
@@ -26,17 +29,24 @@ import type {
 } from '../types/timecoach';
 import {
   CURRICULUM_CATALOG,
+  EXAM_ROW_TEMPLATES,
   MISTAKE_REASON_LABELS,
   calculateSubjectNet,
   computeCurriculumProgress,
+  computeExamTrendAndTarget,
+  getCurriculumCatalogForProfile,
   getMistakeStageLabel,
   isMistakeReviewDue,
   summarizeTrialExams,
   toYmdLocal,
 } from '../utils/academicFeatures';
+import { simulateWhatIfExamOutcome } from '../utils/phase4Features';
+import { MiniQuizPanel } from './MiniQuizPanel';
 
 interface TrialExamsSectionProps {
   exams: TrialExamRecord[];
+  hedefNet?: number | null;
+  onUpdateTargetNet?: (hedefNet: number | null) => void;
   onAddExam: (input: {
     sinavAdi: string;
     sinavTipi: TrialExamType;
@@ -56,6 +66,8 @@ const DEFAULT_ROWS_BY_TYPE: Record<TrialExamType, string[]> = {
 
 export function TrialExamsSection({
   exams,
+  hedefNet,
+  onUpdateTargetNet,
   onAddExam,
   onDeleteExam,
   onBoostSubjectBlock,
@@ -74,19 +86,49 @@ export function TrialExamsSection({
       bos: 2,
     }))
   );
+  const [targetInput, setTargetInput] = useState<string>(() =>
+    hedefNet !== null && hedefNet !== undefined ? String(hedefNet) : ''
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmittingExam, setIsSubmittingExam] = useState(false);
   const [isBoosting, setIsBoosting] = useState(false);
+  const [simDeltas, setSimDeltas] = useState<Record<string, number>>({});
   const examLockRef = useRef(false);
   const boostLockRef = useRef(false);
 
   const summary = useMemo(() => summarizeTrialExams(exams), [exams]);
+  const trend = useMemo(
+    () => computeExamTrendAndTarget(exams, hedefNet),
+    [exams, hedefNet]
+  );
   const sortedExams = useMemo(
     () =>
       [...exams].sort(
         (a, b) => b.tarih.localeCompare(a.tarih) || b.createdAt.localeCompare(a.createdAt)
       ),
     [exams]
+  );
+
+  const simulatorBaseExamType: TrialExamType = sortedExams[0]?.sinavTipi ?? sinavTipi;
+  const simulatorBaseSubjects = useMemo(() => {
+    const latest = sortedExams[0];
+    if (latest && latest.dersSonuclari.length > 0) {
+      return latest.dersSonuclari.map((s) => ({ dersAdi: s.dersAdi, net: s.net }));
+    }
+    return DEFAULT_ROWS_BY_TYPE[simulatorBaseExamType].map((dersAdi) => ({
+      dersAdi,
+      net: 15,
+    }));
+  }, [sortedExams, simulatorBaseExamType]);
+
+  const whatIfOutcome = useMemo(
+    () =>
+      simulateWhatIfExamOutcome({
+        examType: simulatorBaseExamType,
+        baseSubjectNets: simulatorBaseSubjects,
+        netDeltas: simDeltas,
+      }),
+    [simulatorBaseExamType, simulatorBaseSubjects, simDeltas]
   );
 
   const handleExamTypeChange = (nextType: TrialExamType) => {
@@ -99,6 +141,36 @@ export function TrialExamsSection({
         bos: 3,
       }))
     );
+  };
+
+  const applyExamTemplate = (templateKey: (typeof EXAM_ROW_TEMPLATES)[number]['key']) => {
+    const tpl = EXAM_ROW_TEMPLATES.find((t) => t.key === templateKey);
+    if (!tpl) return;
+    setSinavTipi(tpl.sinavTipi);
+    if (!sinavAdi.trim()) {
+      setSinavAdi(`${tpl.shortLabel} Denemesi`);
+    }
+    setRows(
+      tpl.rows.map((r) => ({
+        dersAdi: r.dersAdi,
+        dogru: Math.round(r.maxSoru * 0.65),
+        yanlis: Math.max(1, Math.round(r.maxSoru * 0.1)),
+        bos: Math.max(0, r.maxSoru - Math.round(r.maxSoru * 0.65) - Math.max(1, Math.round(r.maxSoru * 0.1))),
+      }))
+    );
+  };
+
+  const handleSaveTarget = (e: FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateTargetNet) return;
+    const raw = targetInput.trim();
+    if (!raw) {
+      onUpdateTargetNet(null);
+      return;
+    }
+    const parsed = Number(raw.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 160) return;
+    onUpdateTargetNet(parsed);
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -243,6 +315,364 @@ export function TrialExamsSection({
         </div>
       </div>
 
+      {/* Hedef Net & Net Gelişim Trend Grafiği */}
+      <section
+        aria-label="Hedef net ve gelişim trend grafiği"
+        className="rounded-xl border border-slate-200 bg-white p-5 space-y-5 dark:border-[#1f2633] dark:bg-[#11161f]"
+      >
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+              <Target className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+              Net Gelişim Grafiği &amp; Hedef Tahmini
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              {trend.targetNet !== null
+                ? trend.targetGap !== null && trend.targetGap <= 0
+                  ? `Hedefin (${trend.targetNet} Net) aşıldı (${Math.abs(trend.targetGap)} net fazlan var).`
+                  : `${trend.targetNet} net hedefi için kalan fark: ${trend.targetGap} net (%${trend.targetReachedPct ?? 0} tamamlandı).`
+                : 'Hedef toplam netini belirleyerek denemeler arası gelişimini grafikte takip edebilirsin.'}
+            </p>
+          </div>
+
+          {onUpdateTargetNet && (
+            <form noValidate onSubmit={handleSaveTarget} className="flex flex-wrap items-center gap-2">
+              <label htmlFor="target-net-input" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                Hedef Net:
+              </label>
+              <input
+                id="target-net-input"
+                type="number"
+                min={0}
+                max={160}
+                step="0.25"
+                value={targetInput}
+                onChange={(e) => setTargetInput(e.target.value)}
+                placeholder="Örn: 85"
+                className="w-24 min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs font-semibold text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+              />
+              <button
+                type="submit"
+                className="min-h-[40px] rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-900"
+              >
+                Hedefi Kaydet
+              </button>
+            </form>
+          )}
+        </div>
+
+        {trend.targetNet !== null && trend.targetReachedPct !== null && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-mono-tabular text-slate-600 dark:text-slate-300">
+              <span>Son Toplam Net: {trend.latestTotalNet}</span>
+              <span>Hedef: {trend.targetNet} Net (%{trend.targetReachedPct})</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#1f2633]">
+              <div
+                className="h-full rounded-full bg-sky-600 transition-all"
+                style={{ width: `${trend.targetReachedPct}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {trend.points.length > 0 && (() => {
+          const chartW = 640;
+          const chartH = 190;
+          const padL = 42;
+          const padR = 24;
+          const padT = 22;
+          const padB = 34;
+          const innerW = chartW - padL - padR;
+          const innerH = chartH - padT - padB;
+          const maxVal = Math.max(
+            20,
+            trend.targetNet ?? 0,
+            ...trend.points.map((p) => p.toplamNet)
+          );
+          const minVal = Math.min(0, ...trend.points.map((p) => p.toplamNet));
+          const span = Math.max(10, maxVal - minVal);
+          const toY = (val: number) =>
+            padT + innerH - ((val - minVal) / span) * innerH;
+          const toX = (idx: number) =>
+            trend.points.length === 1
+              ? padL + innerW / 2
+              : padL + (idx / (trend.points.length - 1)) * innerW;
+
+          const polyPoints = trend.points
+            .map((p, idx) => `${toX(idx).toFixed(1)},${toY(p.toplamNet).toFixed(1)}`)
+            .join(' ');
+          const targetY =
+            trend.targetNet !== null ? toY(trend.targetNet) : null;
+
+          return (
+            <div className="overflow-x-auto">
+              <svg
+                viewBox={`0 0 ${chartW} ${chartH}`}
+                className="w-full min-w-[320px] h-48"
+                role="img"
+                aria-label="Deneme toplam net trend çizgi grafiği"
+              >
+                {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
+                  const val = Math.round((minVal + span * ratio) * 10) / 10;
+                  const y = toY(val);
+                  return (
+                    <g key={ratio}>
+                      <line
+                        x1={padL}
+                        x2={chartW - padR}
+                        y1={y}
+                        y2={y}
+                        className="stroke-slate-200 dark:stroke-[#1f2633]"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={padL - 6}
+                        y={y + 3}
+                        textAnchor="end"
+                        className="fill-slate-500 dark:fill-slate-400 text-[10px]"
+                      >
+                        {val}
+                      </text>
+                    </g>
+                  );
+                })}
+
+                {targetY !== null && (
+                  <g>
+                    <line
+                      x1={padL}
+                      x2={chartW - padR}
+                      y1={targetY}
+                      y2={targetY}
+                      stroke="#10b981"
+                      strokeWidth="1.5"
+                      strokeDasharray="5 4"
+                    />
+                    <text
+                      x={chartW - padR}
+                      y={Math.max(12, targetY - 5)}
+                      textAnchor="end"
+                      className="fill-emerald-700 dark:fill-emerald-400 text-[10px] font-semibold"
+                    >
+                      Hedef: {trend.targetNet}
+                    </text>
+                  </g>
+                )}
+
+                {trend.points.length > 1 && (
+                  <polyline
+                    fill="none"
+                    stroke="#0284c7"
+                    strokeWidth="2.5"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    points={polyPoints}
+                  />
+                )}
+
+                {trend.points.map((pt, idx) => {
+                  const cx = toX(idx);
+                  const cy = toY(pt.toplamNet);
+                  return (
+                    <g key={pt.id}>
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r="5"
+                        fill="#0284c7"
+                        stroke="#ffffff"
+                        strokeWidth="2"
+                      />
+                      <text
+                        x={cx}
+                        y={Math.max(12, cy - 10)}
+                        textAnchor="middle"
+                        className="fill-slate-900 dark:fill-slate-100 text-[10px] font-bold"
+                      >
+                        {pt.toplamNet}
+                      </text>
+                      <text
+                        x={cx}
+                        y={chartH - 10}
+                        textAnchor="middle"
+                        className="fill-slate-500 dark:fill-slate-400 text-[9px]"
+                      >
+                        {pt.tarih.slice(5)}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          );
+        })()}
+
+        {trend.subjectStats.length > 0 && (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {trend.subjectStats.map((st) => (
+              <div
+                key={st.dersAdi}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-[#1f2633] dark:bg-[#07090d]"
+              >
+                <div className="flex items-center justify-between font-semibold text-slate-900 dark:text-white">
+                  <span>{st.dersAdi}</span>
+                  <span className="font-mono-tabular text-sky-800 dark:text-sky-300">
+                    Son: {st.lastNet}
+                  </span>
+                </div>
+                <p className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                  Ort: {st.avgNet} · En Yüksek: {st.bestNet}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 5.3 Akıllı Sınav Koçluğu "Net Simülatörü" (What-If Analizi) */}
+      <section
+        aria-label="Akıllı Sınav Koçluğu Net Simülatörü"
+        className="rounded-xl border border-slate-200 bg-white p-5 space-y-5 dark:border-[#1f2633] dark:bg-[#11161f]"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+              <Sparkles className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+              Net Simülatörü (What-If Analizi · {whatIfOutcome.examType})
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              Ders bazlı net artış veya düşüşlerini kaydırarak tahmini puan ve sıralama değişimini anlık gör.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSimDeltas({})}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            Simülasyonu Sıfırla
+          </button>
+        </div>
+
+        {/* Simülasyon KPI Özeti */}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#1f2633] dark:bg-[#07090d]">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Simüle Toplam Net
+            </p>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                {whatIfOutcome.projectedTotalNet}
+              </span>
+              <span
+                className={`font-mono-tabular text-xs font-semibold ${
+                  whatIfOutcome.netDelta > 0
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : whatIfOutcome.netDelta < 0
+                    ? 'text-red-700 dark:text-red-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {whatIfOutcome.netDelta >= 0 ? `+${whatIfOutcome.netDelta}` : whatIfOutcome.netDelta} Net
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#1f2633] dark:bg-[#07090d]">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Tahmini Puan (/{whatIfOutcome.maxTotalScore})
+            </p>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="font-mono-tabular text-xl font-bold text-sky-800 dark:text-sky-300">
+                {whatIfOutcome.projectedScore}
+              </span>
+              <span
+                className={`font-mono-tabular text-xs font-semibold ${
+                  whatIfOutcome.scoreDelta > 0
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : whatIfOutcome.scoreDelta < 0
+                    ? 'text-red-700 dark:text-red-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {whatIfOutcome.scoreDelta >= 0 ? `+${whatIfOutcome.scoreDelta}` : whatIfOutcome.scoreDelta} Puan
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#1f2633] dark:bg-[#07090d]">
+            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Tahmini Sıralama Yaklaşımı
+            </p>
+            <div className="mt-1 flex flex-wrap items-baseline gap-2">
+              <span className="font-mono-tabular text-xl font-bold text-emerald-700 dark:text-emerald-400">
+                {whatIfOutcome.projectedRank.toLocaleString('tr-TR')}.
+              </span>
+              {whatIfOutcome.rankImprovement > 0 && (
+                <span className="font-mono-tabular text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  +{whatIfOutcome.rankImprovement.toLocaleString('tr-TR')} sıra kazanç
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Ders Bazlı Kaydırma Çubukları */}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {whatIfOutcome.subjects.map((sub) => {
+            const sliderId = `sim-slider-${sub.dersAdi.replace(/\s+/g, '-').toLowerCase()}`;
+            const minDelta = -Math.min(10, Math.floor(sub.baseNet));
+            const maxDelta = Math.max(0, Math.round((sub.maxQuestions - sub.baseNet) * 2) / 2);
+            const rawDelta = simDeltas[sub.dersAdi] ?? 0;
+
+            return (
+              <div
+                key={sub.dersAdi}
+                className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2 dark:border-[#1f2633] dark:bg-[#07090d]"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <label htmlFor={sliderId} className="font-semibold text-slate-900 dark:text-white">
+                    {sub.dersAdi}
+                  </label>
+                  <span className="font-mono-tabular text-slate-700 dark:text-slate-300">
+                    {sub.baseNet} →{' '}
+                    <strong className="text-sky-800 dark:text-sky-300">{sub.projectedNet} Net</strong>{' '}
+                    <span className={sub.deltaNet >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}>
+                      ({sub.deltaNet >= 0 ? `+${sub.deltaNet}` : sub.deltaNet})
+                    </span>
+                  </span>
+                </div>
+                <input
+                  id={sliderId}
+                  type="range"
+                  min={minDelta}
+                  max={Math.max(1, maxDelta)}
+                  step={0.5}
+                  value={rawDelta}
+                  onChange={(e) =>
+                    setSimDeltas((prev) => ({
+                      ...prev,
+                      [sub.dersAdi]: Number(e.target.value),
+                    }))
+                  }
+                  className="w-full accent-sky-700 cursor-pointer"
+                />
+                <div className="flex justify-between font-mono-tabular text-[10px] text-slate-500 dark:text-slate-400">
+                  <span>{minDelta} net</span>
+                  <span>Mevcut: {sub.baseNet}</span>
+                  <span>Tavan: {sub.maxQuestions} soru</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          Not: Bu hesaplama geçmiş ÖSYM/MEB katsayılarına dayalı tahmini bir What-If simülasyonudur; resmî yerleştirme sıralamaları yılın standart sapmasına göre farklılık gösterebilir.
+        </p>
+      </section>
+
       {/* Yeni Deneme Formu */}
       {showForm && (
         <form
@@ -252,6 +682,23 @@ export function TrialExamsSection({
         >
           <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
           <div className="p-5 space-y-4">
+            <div>
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Hazır Sınav Şablonu Uygula
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {EXAM_ROW_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.key}
+                    type="button"
+                    onClick={() => applyExamTemplate(tpl.key)}
+                    className="min-h-[36px] rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-sky-50 hover:border-sky-400 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
+                  >
+                    {tpl.shortLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <div>
                 <label
@@ -516,6 +963,7 @@ export function TrialExamsSection({
 
 interface MistakeBoxSectionProps {
   cards: MistakeCard[];
+  hasActiveAiProvider?: boolean;
   onAddCard: (input: {
     dersAdi: string;
     konu: string;
@@ -526,14 +974,23 @@ interface MistakeBoxSectionProps {
   onAdvanceStage: (cardId: string) => void;
   onDeleteCard: (cardId: string) => void;
   onScheduleReview: (cardId: string) => Promise<void>;
+  onGenerateMiniQuiz?: (params: {
+    dersAdi: string;
+    konu: string;
+    notMetni?: string;
+    hataNedeni?: MistakeReason;
+    useAi?: boolean;
+  }) => Promise<MiniQuizResult>;
 }
 
 export function MistakeBoxSection({
   cards,
+  hasActiveAiProvider = false,
   onAddCard,
   onAdvanceStage,
   onDeleteCard,
   onScheduleReview,
+  onGenerateMiniQuiz,
 }: MistakeBoxSectionProps) {
   const [showForm, setShowForm] = useState(false);
   const [dersAdi, setDersAdi] = useState('Matematik');
@@ -544,6 +1001,7 @@ export function MistakeBoxSection({
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmittingCard, setIsSubmittingCard] = useState(false);
   const [schedulingCardId, setSchedulingCardId] = useState<string | null>(null);
+  const [activeQuizCard, setActiveQuizCard] = useState<MistakeCard | null>(null);
   const cardLockRef = useRef(false);
   const scheduleLockRef = useRef(false);
 
@@ -838,6 +1296,16 @@ export function MistakeBoxSection({
                   </span>
 
                   <div className="flex flex-wrap gap-2">
+                    {onGenerateMiniQuiz && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveQuizCard(card)}
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-300"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        Flashcard &amp; Mini Quiz
+                      </button>
+                    )}
                     {card.stage < 3 && (
                       <>
                         <button
@@ -870,38 +1338,67 @@ export function MistakeBoxSection({
           })}
         </div>
       )}
+
+      {onGenerateMiniQuiz && activeQuizCard && (
+        <MiniQuizPanel
+          isOpen={true}
+          dersAdi={activeQuizCard.dersAdi}
+          konu={activeQuizCard.konu}
+          notMetni={activeQuizCard.notMetni}
+          hataNedeni={activeQuizCard.hataNedeni}
+          gorselUrl={activeQuizCard.gorselUrl}
+          hasActiveAiProvider={hasActiveAiProvider}
+          canAdvanceStage={activeQuizCard.stage < 3}
+          stageLabel={getMistakeStageLabel(activeQuizCard.stage)}
+          onGenerateMiniQuiz={onGenerateMiniQuiz}
+          onAdvanceStage={() => onAdvanceStage(activeQuizCard.id)}
+          onClose={() => setActiveQuizCard(null)}
+        />
+      )}
     </div>
   );
 }
 
 interface CurriculumProgressSectionProps {
   statusMap: Record<string, CurriculumTopicStatus>;
+  sinifDuzeyi?: string;
+  hedefSinav?: string;
   onUpdateStatus: (topicId: string, status: CurriculumTopicStatus) => void;
   onAddTopicBlock: (dersAdi: string, konu: string) => Promise<void>;
 }
 
 export function CurriculumProgressSection({
   statusMap,
+  sinifDuzeyi,
+  hedefSinav,
   onUpdateStatus,
   onAddTopicBlock,
 }: CurriculumProgressSectionProps) {
   const [subjectFilter, setSubjectFilter] = useState<string>('Tümü');
+  const [showAllTracks, setShowAllTracks] = useState(false);
+
+  const track = useMemo(
+    () => getCurriculumCatalogForProfile(sinifDuzeyi, hedefSinav),
+    [hedefSinav, sinifDuzeyi]
+  );
+
+  const activeCatalog = showAllTracks ? CURRICULUM_CATALOG : track.topics;
 
   const subjects = useMemo(
-    () => ['Tümü', ...Array.from(new Set(CURRICULUM_CATALOG.map((t) => t.dersAdi)))],
-    []
+    () => ['Tümü', ...Array.from(new Set(activeCatalog.map((t) => t.dersAdi)))],
+    [activeCatalog]
   );
   const progress = useMemo(
-    () => computeCurriculumProgress(CURRICULUM_CATALOG, statusMap),
-    [statusMap]
+    () => computeCurriculumProgress(activeCatalog, statusMap),
+    [activeCatalog, statusMap]
   );
 
   const visibleTopics = useMemo(
     () =>
       subjectFilter === 'Tümü'
-        ? CURRICULUM_CATALOG
-        : CURRICULUM_CATALOG.filter((t) => t.dersAdi === subjectFilter),
-    [subjectFilter]
+        ? activeCatalog
+        : activeCatalog.filter((t) => t.dersAdi === subjectFilter),
+    [activeCatalog, subjectFilter]
   );
 
   return (
@@ -909,14 +1406,49 @@ export function CurriculumProgressSection({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-            YKS / AYT / LGS Müfredat Konu İlerleme Haritası
+            Müfredat Konu İlerleme Haritası · {showAllTracks ? 'Tüm Gruplar' : track.trackLabel}
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-300">
-            Konuları ilerleme durumuna göre işaretle ve eksik konular için doğrudan programa odak bloğu ekle.
+            Profiline uygun sınav grubundaki konuları işaretle ve eksik konular için programa odak bloğu ekle.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Müfredat kapsamı"
+            className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-[#1f2633] dark:bg-[#0d1017]"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setShowAllTracks(false);
+                setSubjectFilter('Tümü');
+              }}
+              className={`min-h-[36px] rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                !showAllTracks
+                  ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Alanıma Uygun ({track.topics.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAllTracks(true);
+                setSubjectFilter('Tümü');
+              }}
+              className={`min-h-[36px] rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                showAllTracks
+                  ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Tüm Müfredat ({CURRICULUM_CATALOG.length})
+            </button>
+          </div>
+
           <label htmlFor="curriculum-filter" className="text-xs font-medium text-slate-600 dark:text-slate-300">
             Ders:
           </label>
@@ -924,7 +1456,7 @@ export function CurriculumProgressSection({
             id="curriculum-filter"
             value={subjectFilter}
             onChange={(e) => setSubjectFilter(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
           >
             {subjects.map((sub) => (
               <option key={sub} value={sub}>

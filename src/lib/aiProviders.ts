@@ -15,8 +15,26 @@ const usageCounters = new Map<string, { dateKey: string; count: number }>();
 export type ProviderErrorKind = 'AUTH_ERROR' | 'RATE_LIMIT' | 'OVERLOADED' | 'METHOD_NOT_ALLOWED' | 'BAD_REQUEST' | 'NETWORK' | 'UNKNOWN';
 
 export function supportsGeminiThinkingLevel(model?: string | null): boolean {
-  const target = (model || AI_PROVIDER_CATALOG.gemini.defaultModel).trim();
-  return /^gemini-3/i.test(target);
+  if (!model || !model.trim()) return false;
+  const target = model.trim();
+  if (/^gemma-/i.test(target)) return false;
+  if (/lite|tts|live/i.test(target)) return false;
+  return /^gemini-[34]/i.test(target);
+}
+
+/**
+ * Seçilen modeli asla rastgele başka bir modele düşürmeden döndürür.
+ * Yalnızca model parametresi boş/tanımsız geldiğinde sağlayıcının varsayılan modelini kullanır.
+ */
+export function resolveStrictProviderModel(
+  provider: AiProviderName,
+  requestedModel?: string | null
+): string {
+  const cleaned = typeof requestedModel === 'string' ? requestedModel.trim() : '';
+  if (cleaned) {
+    return cleaned;
+  }
+  return AI_PROVIDER_CATALOG[provider].defaultModel;
 }
 
 export class ProviderApiError extends Error {
@@ -75,23 +93,24 @@ export function resolveEvrenChatEndpoint(overrideBaseUrl?: string | null): strin
 }
 
 function getOpenAiCompatibleConfig(provider: Exclude<AiProviderName, 'gemini'>, modelOverride?: string | null) {
+  const strictModel = resolveStrictProviderModel(provider, modelOverride);
   if (provider === 'groq') {
     return {
       endpoint: 'https://api.groq.com/openai/v1/chat/completions',
-      model: modelOverride?.trim() || AI_PROVIDER_CATALOG.groq.defaultModel,
+      model: strictModel,
       label: 'Groq API',
     };
   }
   if (provider === 'evren') {
     return {
       endpoint: resolveEvrenChatEndpoint(),
-      model: modelOverride?.trim() || AI_PROVIDER_CATALOG.evren.defaultModel,
+      model: strictModel,
       label: 'EVREN API',
     };
   }
   return {
     endpoint: 'https://integrate.api.nvidia.com/v1/chat/completions',
-    model: modelOverride?.trim() || AI_PROVIDER_CATALOG.nvidia.defaultModel,
+    model: strictModel,
     label: 'NVIDIA Build (NIM)',
   };
 }
@@ -235,11 +254,15 @@ async function runSingleProviderAttempt(params: {
     mimeType: string;
     base64Data: string;
   } | null;
-}): Promise<string> {
+}): Promise<{ text: string; modelUsed: string }> {
   const { provider, apiKey, model, systemInstruction, userPrompt, maxTokens, media } = params;
 
   if (provider === 'gemini') {
+    const chosenModel = resolveStrictProviderModel('gemini', model);
     try {
+      const useThinking = supportsGeminiThinkingLevel(chosenModel);
+      const isGemma = /^gemma-/i.test(chosenModel);
+      const effectiveMaxTokens = useThinking ? Math.max(maxTokens, 256) : isGemma ? Math.max(maxTokens, 512) : maxTokens;
       const ai = new GoogleGenAI({
         apiKey: apiKey.trim(),
         httpOptions: {
@@ -248,7 +271,6 @@ async function runSingleProviderAttempt(params: {
           },
         },
       });
-      const chosenModel = model?.trim() || AI_PROVIDER_CATALOG.gemini.defaultModel;
       const contents = media
         ? [
             {
@@ -271,8 +293,8 @@ async function runSingleProviderAttempt(params: {
         contents,
         config: {
           systemInstruction,
-          maxOutputTokens: maxTokens,
-          ...(supportsGeminiThinkingLevel(chosenModel)
+          maxOutputTokens: effectiveMaxTokens,
+          ...(useThinking
             ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
             : {}),
         },
@@ -280,13 +302,16 @@ async function runSingleProviderAttempt(params: {
       const text = response.text?.trim();
       if (!text) {
         throw new ProviderApiError({
-          message: 'Gemini API boş yanıt döndürdü.',
+          message: `${chosenModel} modeli boş yanıt döndürdü.`,
           status: 502,
           kind: 'UNKNOWN',
           retryable: false,
         });
       }
-      return text;
+      return {
+        text,
+        modelUsed: response.modelVersion?.trim() || chosenModel,
+      };
     } catch (err) {
       if (err instanceof ProviderApiError) throw err;
       const rawMsg = err instanceof Error ? err.message : 'Bilinmeyen hata';
@@ -294,7 +319,7 @@ async function runSingleProviderAttempt(params: {
       const classified = classifyProviderFailure({
         status: statusCandidate,
         rawMessage: rawMsg,
-        providerLabel: 'Google Gemini',
+        providerLabel: `Google Gemini (${chosenModel})`,
       });
       throw new ProviderApiError({
         message: classified.userMessage,
@@ -378,10 +403,13 @@ async function runSingleProviderAttempt(params: {
       retryable: false,
     });
   }
-  return content;
+  return {
+    text: content,
+    modelUsed: cfg.model,
+  };
 }
 
-export async function generateWithUserProvider(params: {
+export async function generateWithUserProviderDetailed(params: {
   provider: AiProviderName;
   apiKey: string;
   model?: string | null;
@@ -392,8 +420,9 @@ export async function generateWithUserProvider(params: {
     mimeType: string;
     base64Data: string;
   } | null;
-}): Promise<string> {
+}): Promise<{ text: string; modelUsed: string }> {
   const { provider, apiKey, model, systemInstruction, userPrompt, maxTokens = 600, media } = params;
+  const chosenModel = resolveStrictProviderModel(provider, model);
 
   if (!apiKey || apiKey.trim().length < 6) {
     throw new ProviderApiError({
@@ -420,7 +449,7 @@ export async function generateWithUserProvider(params: {
         runSingleProviderAttempt({
           provider,
           apiKey,
-          model,
+          model: chosenModel,
           systemInstruction,
           userPrompt,
           maxTokens,
@@ -432,8 +461,7 @@ export async function generateWithUserProvider(params: {
   } catch (err) {
     if (err instanceof ProviderApiError && err.kind === 'OVERLOADED') {
       throw new ProviderApiError({
-        message:
-          'Model şu anda yoğun (503). Otomatik tekrar denemeler tamamlandı ancak yoğunluk sürüyor; lütfen kısa süre sonra tekrar deneyin veya başka bir model seçin.',
+        message: `Seçili model (${chosenModel}) şu anda yoğun (503). Başka modele geçilmedi; lütfen kısa süre sonra tekrar deneyin veya ayarlardan farklı bir model seçin.`,
         status: 503,
         kind: 'OVERLOADED',
         retryable: true,
@@ -444,9 +472,25 @@ export async function generateWithUserProvider(params: {
   }
 }
 
+export async function generateWithUserProvider(params: {
+  provider: AiProviderName;
+  apiKey: string;
+  model?: string | null;
+  systemInstruction: string;
+  userPrompt: string;
+  maxTokens?: number;
+  media?: {
+    mimeType: string;
+    base64Data: string;
+  } | null;
+}): Promise<string> {
+  const detailed = await generateWithUserProviderDetailed(params);
+  return detailed.text;
+}
+
 /**
  * B1 + E2: Minimum token'lık ("ping") bağlantı doğrulaması.
- * Artık 401/403, 429, 503 ve 405 hatalarını ayırıp doğru Türkçe mesaj döndürür.
+ * Artık 401/403, 429, 503 ve 405 hatalarını ayırıp seçilen modelin gerçek adını döndürür.
  */
 export async function testProviderConnection(params: {
   provider: AiProviderName;
@@ -456,26 +500,32 @@ export async function testProviderConnection(params: {
   ok: boolean;
   message: string;
   detail?: string;
+  modelUsed?: string;
   statusCode?: number;
   errorKind?: ProviderErrorKind;
   attempts?: number;
 }> {
+  const chosenModel = resolveStrictProviderModel(params.provider, params.model);
   try {
-    const { attempts } = await executeWithRetry(
+    const { result, attempts } = await executeWithRetry(
       () =>
         runSingleProviderAttempt({
           provider: params.provider,
           apiKey: params.apiKey,
-          model: params.model,
-          systemInstruction: 'Reply with a single word: ok',
-          userPrompt: 'ping',
-          maxTokens: params.provider === 'gemini' ? 64 : 16,
+          model: chosenModel,
+          systemInstruction: 'Reply with a single word: OK',
+          userPrompt: 'Say OK',
+          maxTokens: params.provider === 'gemini' ? 256 : 16,
         }),
       { maxRetries: 2, baseDelayMs: 700 }
     );
     return {
       ok: true,
-      message: attempts > 1 ? `Bağlantı başarılı (${attempts}. denemede yanıt alındı) ✅` : 'Bağlantı başarılı ✅',
+      modelUsed: result.modelUsed,
+      message:
+        attempts > 1
+          ? `Bağlantı başarılı (${result.modelUsed} · ${attempts}. denemede yanıt alındı) ✅`
+          : `Bağlantı başarılı (${result.modelUsed}) ✅`,
       attempts,
     };
   } catch (err) {
@@ -486,12 +536,13 @@ export async function testProviderConnection(params: {
           : err.kind === 'RATE_LIMIT'
           ? 'Kota/hız sınırına ulaşıldı, birkaç dakika sonra tekrar deneyin'
           : err.kind === 'OVERLOADED'
-          ? 'Model şu anda yoğun (503). Otomatik tekrar denemeler sonrasında da yanıt alınamadı; lütfen biraz sonra tekrar deneyin.'
+          ? `Seçili model (${chosenModel}) şu anda yoğun (503). Başka modele yönlendirme yapılmadı; lütfen biraz sonra tekrar deneyin.`
           : err.message;
       return {
         ok: false,
+        modelUsed: chosenModel,
         message: headline,
-        detail: `HTTP ${err.status} (${err.attempts} deneme)`,
+        detail: `${chosenModel} · HTTP ${err.status} (${err.attempts} deneme)`,
         statusCode: err.status,
         errorKind: err.kind,
         attempts: err.attempts,
@@ -499,8 +550,9 @@ export async function testProviderConnection(params: {
     }
     return {
       ok: false,
+      modelUsed: chosenModel,
       message: err instanceof Error ? err.message : 'Bağlantı başarısız, lütfen tekrar deneyin',
-      detail: 'Doğrulama başarısız',
+      detail: `${chosenModel} · Doğrulama başarısız`,
       statusCode: 502,
       errorKind: 'UNKNOWN',
     };

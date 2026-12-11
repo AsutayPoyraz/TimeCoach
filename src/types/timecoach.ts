@@ -46,8 +46,9 @@ export interface ApiConnectionInfo {
   baglantiId: number;
   saglayici: AiProviderName;
   seciliModel: string | null;
-  maskeliAnahtar: string; // Yalnızca son 4 karakter (örn. "••••a9f2")
+  maskeliAnahtar: string; // Yalnızca son 4 karakter (örn. "••••a9f2") veya "Sunucu"
   aktifMi: boolean;
+  useServerKey?: boolean;
 }
 
 export type ModelTier = 'recommended' | 'balanced' | 'fast';
@@ -60,6 +61,14 @@ export interface AiModelOption {
   recommended?: boolean;
   supportsVision?: boolean;
   supportsPdf?: boolean;
+}
+
+export interface LiveModelOption {
+  id: string;
+  label: string;
+  mode: 'gemma_voice' | 'gemini_live';
+  description: string;
+  recommended?: boolean;
 }
 
 export interface AiProviderGuide {
@@ -105,6 +114,28 @@ export interface FocusApprovalRequest {
   durum: 'bekliyor' | 'onaylandi' | 'reddedildi';
   veliNotu: string | null;
   createdAt: string;
+  yanitlanmaZamani?: string | null;
+}
+
+export interface ParentDailyFocusPoint {
+  dateKey: string;
+  label: string;
+  plannedMinutes: number;
+  actualMinutes: number;
+  targetMinutes: number;
+}
+
+export interface ParentGoalContract {
+  sozlesmeId?: number;
+  ogrenciUserId: number;
+  veliUserId?: number | null;
+  haftalikOdakHedefDk: number;
+  haftalikBlokHedef: number;
+  ogrenciNotu: string;
+  veliNotu: string;
+  ogrenciOnayi: boolean;
+  veliOnayi: boolean;
+  updatedAt: string;
 }
 
 export interface ParentStudentSummary {
@@ -118,11 +149,32 @@ export interface ParentStudentSummary {
   kacirilanOturumSayisi: number;
   bekleyenBlokSayisi: number;
   toplamOdakDakika: number;
+  haftalikHedefDk?: number;
+  haftalikHedefTamamlanmaYuzdesi?: number;
+  toplamDikkatUyarisi?: number;
+  dikkatTrendi?: 'iyilesiyor' | 'stabil' | 'artiyor';
+  sonDenemeOzeti?: {
+    sinavAdi: string;
+    sinavTipi: TrialExamType;
+    tarih: string;
+    toplamNet: number;
+    zayifDers: string | null;
+    hedefNet?: number | null;
+  } | null;
+  sinifDuyuruOzetleri?: Array<{
+    baslik: string;
+    icerik: string;
+    oncelik: string;
+    createdAt: string;
+  }>;
+  goalContract?: ParentGoalContract | null;
+  gunlukOdakTrendi?: ParentDailyFocusPoint[];
   haftalikBloklar: Array<{
     blockId: number;
     dersAdi: string;
     baslangicZamani: string;
     sureDk: number;
+    gerceklesenSureDk?: number | null;
     durum: BlockStatus;
   }>;
 }
@@ -138,6 +190,7 @@ export interface TeacherPilotStats {
     blokSayisi: number;
     tamamlananSayisi: number;
   }>;
+  sinifBazliIstatistikler?: Record<number, Omit<TeacherPilotStats, 'sinifBazliIstatistikler'>>;
 }
 
 export interface StudyBlock {
@@ -317,6 +370,12 @@ export interface ClassAssignment {
   submissions?: ClassAssignmentSubmission[];
 }
 
+export interface ClassGroupMember {
+  userId: number;
+  adSoyad: string;
+  joinedAt?: string;
+}
+
 export interface ClassGroupSummary {
   grupId: number;
   ogretmenUserId: number;
@@ -324,9 +383,29 @@ export interface ClassGroupSummary {
   grupAdi: string;
   davetKodu: string;
   uyeSayisi: number;
+  uyeler?: ClassGroupMember[];
   createdAt: string;
   assignments: ClassAssignment[];
   announcements?: ClassAnnouncement[];
+}
+
+export interface AssignmentAiReviewResult {
+  odevId: number;
+  baslik: string;
+  genelOzet: string;
+  zayifKonular: Array<{
+    konu: string;
+    frekans: number;
+    oneri: string;
+  }>;
+  onerilenGeriBildirimler: Array<{
+    cevapId: number;
+    ogrenciAdSoyad: string;
+    onerilenPuan: string;
+    taslakGeriBildirim: string;
+  }>;
+  source: 'ai' | 'heuristic';
+  modelUsed?: string;
 }
 
 export type TrialExamType = 'TYT' | 'AYT' | 'LGS' | 'Okul Denemesi';
@@ -368,6 +447,22 @@ export interface MistakeCard {
   lastReviewedAt?: string | null;
 }
 
+export interface MiniQuizQuestion {
+  id: string;
+  soru: string;
+  secenekler: string[];
+  dogruIndex: number;
+  aciklama: string;
+}
+
+export interface MiniQuizResult {
+  topic: string;
+  dersAdi: string;
+  questions: MiniQuizQuestion[];
+  source: 'ai' | 'card_fallback';
+  modelUsed?: string;
+}
+
 export type CurriculumTopicStatus =
   | 'baslanmadi'
   | 'calisiliyor'
@@ -388,4 +483,6 @@ export interface AcademicToolkitState {
   mistakeCards: MistakeCard[];
   curriculumStatus: Record<string, CurriculumTopicStatus>;
   examEvents: ExamCalendarEvent[];
+  hedefNet?: number | null;
 }
+

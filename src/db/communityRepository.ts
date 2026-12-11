@@ -3,7 +3,7 @@
 // ve D4 (Sınıf/Dershane Grupları + Ödevler) için PostgreSQL veritabanı işlemleri.
 
 import { randomBytes } from 'node:crypto';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   grupUyeleri,
@@ -15,6 +15,7 @@ import {
   odakOnayIstekleri,
   odevCevaplari,
   odevler,
+  sinifDuyurulari,
   sinifGruplari,
   studyBlocks,
   users,
@@ -25,6 +26,7 @@ import { recordFocusSession } from './studyRepository.ts';
 import type {
   ClassAssignment,
   ClassAssignmentSubmission,
+  ClassGroupMember,
   ClassGroupSummary,
   FocusApprovalRequest,
   FocusRoomDetail,
@@ -278,6 +280,72 @@ export async function listPendingFocusApprovalsForParent(
     durum: row.durum as FocusApprovalRequest['durum'],
     veliNotu: row.veliNotu,
     createdAt: (row.createdAt ?? new Date()).toISOString(),
+    yanitlanmaZamani: row.yanitlanmaZamani ? row.yanitlanmaZamani.toISOString() : null,
+  }));
+}
+
+export async function listFocusApprovalHistoryForParent(
+  parentUserId: number
+): Promise<FocusApprovalRequest[]> {
+  const links = await db
+    .select({ ogrenciUserId: veliOgrenciBaglantilari.ogrenciUserId })
+    .from(veliOgrenciBaglantilari)
+    .where(
+      and(
+        eq(veliOgrenciBaglantilari.veliUserId, parentUserId),
+        eq(veliOgrenciBaglantilari.onayDurumu, 'onaylandi')
+      )
+    );
+
+  const studentIds = links.map((l) => l.ogrenciUserId);
+  if (studentIds.length === 0) return [];
+
+  const rows = await db
+    .select()
+    .from(odakOnayIstekleri)
+    .where(
+      and(
+        inArray(odakOnayIstekleri.ogrenciUserId, studentIds),
+        ne(odakOnayIstekleri.durum, 'bekliyor')
+      )
+    )
+    .orderBy(desc(odakOnayIstekleri.yanitlanmaZamani), desc(odakOnayIstekleri.istekId))
+    .limit(30);
+
+  if (rows.length === 0) return [];
+
+  const [studentUsers, blockRows] = await Promise.all([
+    db.select({ id: users.id, adSoyad: users.adSoyad }).from(users).where(inArray(users.id, studentIds)),
+    db
+      .select({ blockId: studyBlocks.blockId, dersAdi: studyBlocks.dersAdi })
+      .from(studyBlocks)
+      .where(
+        inArray(
+          studyBlocks.blockId,
+          rows.map((r) => r.blockId)
+        )
+      ),
+  ]);
+
+  const userMap = new Map(studentUsers.map((u) => [u.id, u.adSoyad]));
+  const blockMap = new Map(blockRows.map((b) => [b.blockId, b.dersAdi]));
+
+  return rows.map((row) => ({
+    istekId: row.istekId,
+    ogrenciUserId: row.ogrenciUserId,
+    ogrenciAdSoyad: userMap.get(row.ogrenciUserId) ?? 'Öğrenci',
+    blockId: row.blockId,
+    dersAdi: blockMap.get(row.blockId) ?? 'Çalışma Bloğu',
+    hedefSureDk: row.hedefSureDk,
+    gerceklesenSure: row.gerceklesenSure,
+    gerceklesenSaniye: row.gerceklesenSaniye,
+    engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
+    kesintiNedeni: row.kesintiNedeni,
+    markCompleted: row.markCompleted,
+    durum: row.durum as FocusApprovalRequest['durum'],
+    veliNotu: row.veliNotu,
+    createdAt: (row.createdAt ?? new Date()).toISOString(),
+    yanitlanmaZamani: row.yanitlanmaZamani ? row.yanitlanmaZamani.toISOString() : null,
   }));
 }
 
@@ -338,7 +406,7 @@ export async function resolveFocusApprovalRequest(params: {
       engellenenUygulamaSayisi: reqRow.engellenenUygulamaSayisi,
       kesintiNedeni: reqRow.kesintiNedeni,
       veliOnayDurumu: 'onaylandi',
-      markCompleted: reqRow.markCompleted,
+      markCompleted: true,
     });
   }
 
@@ -752,7 +820,12 @@ export async function listClassGroupsForUser(
           .orderBy(desc(odevCevaplari.createdAt))
       : [];
 
-  const subStudentIds = Array.from(new Set(subRows.map((s) => s.ogrenciUserId)));
+  const subStudentIds = Array.from(
+    new Set([
+      ...subRows.map((s) => s.ogrenciUserId),
+      ...memberRows.map((m) => m.ogrenciUserId),
+    ])
+  );
   const subStudentUsers =
     subStudentIds.length > 0
       ? await db
@@ -763,7 +836,15 @@ export async function listClassGroupsForUser(
   const subStudentMap = new Map(subStudentUsers.map((u) => [u.id, u.adSoyad]));
 
   return groupRows.map((g) => {
-    const memberCount = memberRows.filter((m) => m.grupId === g.grupId).length;
+    const groupMembers = memberRows.filter((m) => m.grupId === g.grupId);
+    const uyeler: ClassGroupMember[] | undefined =
+      role === 'ogretmen'
+        ? groupMembers.map((m) => ({
+            userId: m.ogrenciUserId,
+            adSoyad: subStudentMap.get(m.ogrenciUserId) ?? 'Öğrenci',
+            joinedAt: (m.createdAt ?? new Date()).toISOString(),
+          }))
+        : undefined;
     const gAssignments: ClassAssignment[] = assignmentRows
       .filter((a) => a.grupId === g.grupId)
       .map((a) => {
@@ -805,10 +886,189 @@ export async function listClassGroupsForUser(
       ogretmenAdSoyad: teacherMap.get(g.ogretmenUserId) ?? 'Öğretmen',
       grupAdi: g.grupAdi,
       davetKodu: g.davetKodu,
-      uyeSayisi: memberCount,
+      uyeSayisi: groupMembers.length,
+      ...(uyeler ? { uyeler } : {}),
       createdAt: (g.createdAt ?? new Date()).toISOString(),
       assignments: gAssignments,
     };
+  });
+}
+
+export async function updateClassGroupName(params: {
+  ogretmenUserId: number;
+  grupId: number;
+  grupAdi: string;
+}) {
+  const cleanName = params.grupAdi.trim().slice(0, 80);
+  if (!cleanName) {
+    throw new Error('Sınıf grubu adı boş bırakılamaz.');
+  }
+  const updated = await db
+    .update(sinifGruplari)
+    .set({ grupAdi: cleanName })
+    .where(
+      and(
+        eq(sinifGruplari.grupId, params.grupId),
+        eq(sinifGruplari.ogretmenUserId, params.ogretmenUserId)
+      )
+    )
+    .returning();
+  if (updated.length === 0) {
+    throw new Error('Bu sınıf grubunu düzenleme yetkiniz yok veya grup bulunamadı.');
+  }
+  return updated[0];
+}
+
+export async function deleteClassGroup(params: {
+  ogretmenUserId: number;
+  grupId: number;
+}) {
+  const grp = await db
+    .select()
+    .from(sinifGruplari)
+    .where(
+      and(
+        eq(sinifGruplari.grupId, params.grupId),
+        eq(sinifGruplari.ogretmenUserId, params.ogretmenUserId)
+      )
+    )
+    .limit(1);
+  if (grp.length === 0) {
+    throw new Error('Bu sınıf grubunu silme yetkiniz yok veya grup bulunamadı.');
+  }
+
+  await db.transaction(async (tx) => {
+    const odevRows = await tx
+      .select({ odevId: odevler.odevId })
+      .from(odevler)
+      .where(eq(odevler.grupId, params.grupId));
+    const odevIds = odevRows.map((o) => o.odevId);
+    if (odevIds.length > 0) {
+      await tx.delete(odevCevaplari).where(inArray(odevCevaplari.odevId, odevIds));
+    }
+    await tx.delete(odevler).where(eq(odevler.grupId, params.grupId));
+    await tx.delete(sinifDuyurulari).where(eq(sinifDuyurulari.grupId, params.grupId));
+    await tx.delete(grupUyeleri).where(eq(grupUyeleri.grupId, params.grupId));
+    await tx
+      .delete(sinifGruplari)
+      .where(
+        and(
+          eq(sinifGruplari.grupId, params.grupId),
+          eq(sinifGruplari.ogretmenUserId, params.ogretmenUserId)
+        )
+      );
+  });
+}
+
+export async function removeClassGroupMember(params: {
+  ogretmenUserId: number;
+  grupId: number;
+  ogrenciUserId: number;
+}) {
+  const grp = await db
+    .select()
+    .from(sinifGruplari)
+    .where(
+      and(
+        eq(sinifGruplari.grupId, params.grupId),
+        eq(sinifGruplari.ogretmenUserId, params.ogretmenUserId)
+      )
+    )
+    .limit(1);
+  if (grp.length === 0) {
+    throw new Error('Bu sınıf grubunun üyelerini yönetme yetkiniz yok.');
+  }
+
+  const deleted = await db
+    .delete(grupUyeleri)
+    .where(
+      and(
+        eq(grupUyeleri.grupId, params.grupId),
+        eq(grupUyeleri.ogrenciUserId, params.ogrenciUserId)
+      )
+    )
+    .returning();
+  if (deleted.length === 0) {
+    throw new Error('Öğrenci bu sınıf grubunda bulunamadı.');
+  }
+  return deleted[0];
+}
+
+export async function updateClassAssignment(params: {
+  ogretmenUserId: number;
+  odevId: number;
+  baslik: string;
+  aciklama?: string | null;
+  sonTarih?: string | null;
+}) {
+  const odevRows = await db.select().from(odevler).where(eq(odevler.odevId, params.odevId)).limit(1);
+  if (odevRows.length === 0) {
+    throw new Error('Güncellenecek ödev bulunamadı.');
+  }
+  const grp = await db
+    .select()
+    .from(sinifGruplari)
+    .where(
+      and(
+        eq(sinifGruplari.grupId, odevRows[0].grupId),
+        eq(sinifGruplari.ogretmenUserId, params.ogretmenUserId)
+      )
+    )
+    .limit(1);
+  if (grp.length === 0) {
+    throw new Error('Bu ödevi düzenleme yetkiniz yok.');
+  }
+  const cleanTitle = params.baslik.trim().slice(0, 120);
+  if (!cleanTitle) {
+    throw new Error('Ödev başlığı boş bırakılamaz.');
+  }
+
+  let parsedDueDate: Date | null = null;
+  if (params.sonTarih && params.sonTarih.trim()) {
+    const candidate = new Date(params.sonTarih);
+    if (Number.isNaN(candidate.getTime())) {
+      throw new Error('Geçersiz son teslim tarihi formatı.');
+    }
+    parsedDueDate = candidate;
+  }
+
+  const updated = await db
+    .update(odevler)
+    .set({
+      baslik: cleanTitle,
+      aciklama: params.aciklama?.trim() ? params.aciklama.trim().slice(0, 800) : null,
+      sonTarih: parsedDueDate,
+    })
+    .where(eq(odevler.odevId, params.odevId))
+    .returning();
+  return updated[0];
+}
+
+export async function deleteClassAssignment(params: {
+  ogretmenUserId: number;
+  odevId: number;
+}) {
+  const odevRows = await db.select().from(odevler).where(eq(odevler.odevId, params.odevId)).limit(1);
+  if (odevRows.length === 0) {
+    throw new Error('Silinecek ödev bulunamadı.');
+  }
+  const grp = await db
+    .select()
+    .from(sinifGruplari)
+    .where(
+      and(
+        eq(sinifGruplari.grupId, odevRows[0].grupId),
+        eq(sinifGruplari.ogretmenUserId, params.ogretmenUserId)
+      )
+    )
+    .limit(1);
+  if (grp.length === 0) {
+    throw new Error('Bu ödevi silme yetkiniz yok.');
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.delete(odevCevaplari).where(eq(odevCevaplari.odevId, params.odevId));
+    await tx.delete(odevler).where(eq(odevler.odevId, params.odevId));
   });
 }
 
@@ -979,3 +1239,72 @@ export async function gradeAssignmentSubmission(params: {
 
   return updated[0];
 }
+
+export async function getAssignmentWithSubmissionsForTeacher(
+  teacherUserId: number,
+  odevId: number
+): Promise<{
+  odevId: number;
+  grupId: number;
+  baslik: string;
+  aciklama: string | null;
+  submissions: ClassAssignmentSubmission[];
+} | null> {
+  const odevRows = await db
+    .select()
+    .from(odevler)
+    .where(eq(odevler.odevId, odevId))
+    .limit(1);
+  if (odevRows.length === 0) return null;
+  const odev = odevRows[0];
+
+  const grpRows = await db
+    .select()
+    .from(sinifGruplari)
+    .where(
+      and(
+        eq(sinifGruplari.grupId, odev.grupId),
+        eq(sinifGruplari.ogretmenUserId, teacherUserId)
+      )
+    )
+    .limit(1);
+  if (grpRows.length === 0) {
+    throw new Error('Bu ödevin teslimlerini inceleme yetkiniz yok.');
+  }
+
+  const subRows = await db
+    .select()
+    .from(odevCevaplari)
+    .where(eq(odevCevaplari.odevId, odevId))
+    .orderBy(desc(odevCevaplari.createdAt));
+
+  const studentIds = Array.from(new Set(subRows.map((s) => s.ogrenciUserId)));
+  const studentRows =
+    studentIds.length > 0
+      ? await db
+          .select({ id: users.id, adSoyad: users.adSoyad })
+          .from(users)
+          .where(inArray(users.id, studentIds))
+      : [];
+  const nameMap = new Map(studentRows.map((u) => [u.id, u.adSoyad]));
+
+  return {
+    odevId: odev.odevId,
+    grupId: odev.grupId,
+    baslik: odev.baslik,
+    aciklama: odev.aciklama,
+    submissions: subRows.map((s) => ({
+      cevapId: s.cevapId,
+      odevId: s.odevId,
+      ogrenciUserId: s.ogrenciUserId,
+      ogrenciAdSoyad: nameMap.get(s.ogrenciUserId) ?? 'Öğrenci',
+      cevapMetni: s.cevapMetni,
+      cevapDosyaUrl: s.cevapDosyaUrl,
+      cevapDosyaAdi: s.cevapDosyaAdi,
+      notPuan: s.notPuan,
+      ogretmenGeriBildirimi: s.ogretmenGeriBildirimi,
+      createdAt: (s.createdAt ?? new Date()).toISOString(),
+    })),
+  };
+}
+

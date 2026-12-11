@@ -10,6 +10,7 @@ import { useThemeA11y } from '../hooks/useThemeA11y';
 import { GRADE_OPTIONS } from '../utils/aiCatalog';
 import { KVKK_DISCLOSURE_ITEMS } from '../utils/security';
 import { type VisionModuleId } from '../utils/visionPreview';
+import { validateForgotPasswordPrefill } from '../utils/formValidation';
 import { LandingInteractiveShowcase } from './LandingInteractiveShowcase';
 import { ThemeA11yControls } from './ThemeA11yControls';
 
@@ -83,9 +84,11 @@ export function AuthScreen({
   const [kvkkAccepted, setKvkkAccepted] = useState(false);
   const [showKvkkModal, setShowKvkkModal] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [forgotEmailError, setForgotEmailError] = useState<string | null>(null);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
   const [localSubmitting, setLocalSubmitting] = useState(false);
   const submitLockRef = useRef(false);
+  const emailInputRef = useRef<HTMLInputElement>(null);
 
   const { isDark } = useThemeA11y();
   const [activeModule, setActiveModule] = useState<VisionModuleId>('planner');
@@ -103,6 +106,7 @@ export function AuthScreen({
 
   const clearAuthMessages = () => {
     if (localError) setLocalError(null);
+    if (forgotEmailError) setForgotEmailError(null);
     if (localSuccess) setLocalSuccess(null);
     if (errorMessage) onClearError?.();
   };
@@ -600,16 +604,34 @@ export function AuthScreen({
                         E-posta Adresi
                       </label>
                       <input
+                        ref={emailInputRef}
                         id="auth-email"
                         type="email"
                         value={email}
+                        aria-invalid={Boolean(forgotEmailError)}
+                        aria-describedby={forgotEmailError ? 'auth-email-forgot-error' : undefined}
                         onChange={(e) => {
                           setEmail(e.target.value);
                           clearAuthMessages();
                         }}
                         placeholder="ornek@okul.edu.tr"
-                        className={`mt-1 w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses}`}
+                        className={`mt-1 w-full min-h-[40px] rounded-lg border px-3 py-2 text-sm focus:outline-none ${inputClasses} ${
+                          forgotEmailError
+                            ? 'border-red-500 focus:border-red-500 dark:border-red-500 dark:focus:border-red-400'
+                            : ''
+                        }`}
                       />
+                      {forgotEmailError && (
+                        <p
+                          id="auth-email-forgot-error"
+                          role="alert"
+                          className={`mt-1.5 text-xs font-medium ${
+                            isDark ? 'text-red-300' : 'text-red-700'
+                          }`}
+                        >
+                          {forgotEmailError}
+                        </p>
+                      )}
                     </div>
 
                     <div>
@@ -621,6 +643,17 @@ export function AuthScreen({
                           <button
                             type="button"
                             onClick={() => {
+                              const check = validateForgotPasswordPrefill(email);
+                              if (!check.ok) {
+                                setLocalError(null);
+                                setLocalSuccess(null);
+                                setForgotEmailError(
+                                  check.error ?? 'Şifre sıfırlama için önce e-posta adresinizi girin.'
+                                );
+                                emailInputRef.current?.focus();
+                                return;
+                              }
+                              setForgotEmailError(null);
                               setResetEmail(email);
                               setShowResetBox(true);
                               clearAuthMessages();

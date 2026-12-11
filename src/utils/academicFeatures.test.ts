@@ -4,18 +4,26 @@ import {
   CURRICULUM_CATALOG,
   advanceMistakeReviewStage,
   build30DayHeatmap,
+  buildAssignmentAiReviewHeuristic,
+  buildDeterministicMiniQuiz,
   buildPrintableScheduleHtml,
+  buildSmartBoostFromAcademicState,
   buildSpacedReviewBlockDraft,
   buildTrialExamRecord,
   buildWeeklyProgressReportHtml,
   calculateSubjectNet,
   computeCurriculumProgress,
+  computeExamTrendAndTarget,
+  computeParentWeeklyMetrics,
   computeSyncedRoomRemainingSeconds,
   createMistakeCard,
+  getCurriculumCatalogForProfile,
   getUpcomingExamsWithCountdown,
   isMistakeReviewDue,
+  parseMiniQuizJsonResponse,
   summarizeTrialExams,
 } from './academicFeatures.ts';
+import { generateWeeklySchedule } from './planner.ts';
 
 test('calculateSubjectNet applies 4-wrong rule for TYT/AYT and 3-wrong rule for LGS', () => {
   assert.equal(calculateSubjectNet(28, 4, 'TYT'), 27);
@@ -192,3 +200,189 @@ test('Printable HTML exports escape special characters safely', () => {
   });
   assert.equal(report.includes('Veli Raporu'), true);
 });
+
+test('getCurriculumCatalogForProfile returns track-appropriate LGS, EA, and Sayisal topics', () => {
+  const lgs = getCurriculumCatalogForProfile('8. Sınıf', 'LGS');
+  assert.equal(lgs.trackKey, 'lgs');
+  assert.equal(lgs.topics.some((t) => t.sinavGrubu === 'LGS'), true);
+  assert.equal(lgs.topics.some((t) => t.sinavGrubu === 'AYT_Sayisal'), false);
+
+  const ea = getCurriculumCatalogForProfile('12. Sınıf', 'YKS (AYT Eşit Ağırlık)');
+  assert.equal(ea.trackKey, 'ayt_ea');
+  assert.equal(ea.topics.some((t) => t.sinavGrubu === 'AYT_EA'), true);
+  assert.equal(ea.topics.some((t) => t.sinavGrubu === 'AYT_Sayisal'), false);
+
+  const say = getCurriculumCatalogForProfile('12. Sınıf', 'YKS (TYT + AYT)');
+  assert.equal(say.trackKey, 'ayt_sayisal');
+  assert.equal(say.topics.some((t) => t.sinavGrubu === 'AYT_Sayisal'), true);
+});
+
+test('computeExamTrendAndTarget computes chronological deltas, subject stats, and target net gap', () => {
+  const e1 = buildTrialExamRecord({
+    id: 'ex-1',
+    sinavAdi: 'Deneme 1',
+    sinavTipi: 'TYT',
+    tarih: '2026-03-01',
+    rows: [
+      { dersAdi: 'Türkçe', dogru: 26, yanlis: 4, bos: 10 },
+      { dersAdi: 'Matematik', dogru: 18, yanlis: 4, bos: 18 },
+    ],
+  });
+  const e2 = buildTrialExamRecord({
+    id: 'ex-2',
+    sinavAdi: 'Deneme 2',
+    sinavTipi: 'TYT',
+    tarih: '2026-03-10',
+    rows: [
+      { dersAdi: 'Türkçe', dogru: 30, yanlis: 4, bos: 6 },
+      { dersAdi: 'Matematik', dogru: 22, yanlis: 4, bos: 14 },
+    ],
+  });
+  const trend = computeExamTrendAndTarget([e2, e1], 65);
+  assert.equal(trend.points[0].id, 'ex-1');
+  assert.equal(trend.points[1].deltaFromPrev, 8);
+  assert.equal(trend.latestTotalNet, 50);
+  assert.equal(trend.targetGap, 15);
+  assert.equal(trend.subjectStats[0].dersAdi, 'Matematik');
+});
+
+test('buildDeterministicMiniQuiz and parseMiniQuizJsonResponse return 3 active-recall questions', () => {
+  const q = buildDeterministicMiniQuiz({
+    dersAdi: 'Matematik',
+    konu: 'Türev',
+    notMetni: 'İşaret tablosu hatası',
+    hataNedeni: 'dikkat_hatasi',
+  });
+  assert.equal(q.length, 3);
+  assert.equal(q[0].secenekler.length, 4);
+
+  const parsed = parseMiniQuizJsonResponse(
+    '```json\n{"questions":[{"soru":"S1","secenekler":["A","B","C"],"dogruIndex":1,"aciklama":"Açık"},{"soru":"S2","secenekler":["X","Y"],"dogruIndex":0,"aciklama":"Tam"}]}\n```',
+    { dersAdi: 'Matematik', konu: 'Türev' }
+  );
+  assert.equal(parsed.usedFallback, false);
+  assert.equal(parsed.questions[0].dogruIndex, 1);
+
+  const invalid = parseMiniQuizJsonResponse('not json', { dersAdi: 'Fizik', konu: 'Optik' });
+  assert.equal(invalid.usedFallback, true);
+  assert.equal(invalid.questions.length, 3);
+});
+
+test('buildAssignmentAiReviewHeuristic clusters weak topics and prepares submission draft feedback', () => {
+  const result = buildAssignmentAiReviewHeuristic({
+    odevId: 77,
+    baslik: 'Türev Karma Testi',
+    aciklama: 'Ekstremum soruları',
+    submissions: [
+      {
+        cevapId: 1,
+        odevId: 77,
+        ogrenciUserId: 10,
+        ogrenciAdSoyad: 'Ali Yılmaz',
+        cevapMetni: 'Türev alırken işaret hatası yaptım ve son 3 soruda sürem yetişmedi.',
+        cevapDosyaUrl: null,
+        cevapDosyaAdi: null,
+        notPuan: null,
+        ogretmenGeriBildirimi: null,
+        createdAt: '2026-03-10T10:00:00.000Z',
+      },
+      {
+        cevapId: 2,
+        odevId: 77,
+        ogrenciUserId: 11,
+        ogrenciAdSoyad: 'Ayşe Demir',
+        cevapMetni: 'Ekstremum noktalarında tablo kurarken eksi işaretini unuttum.',
+        cevapDosyaUrl: null,
+        cevapDosyaAdi: null,
+        notPuan: null,
+        ogretmenGeriBildirimi: null,
+        createdAt: '2026-03-10T11:00:00.000Z',
+      },
+    ],
+  });
+
+  assert.equal(result.zayifKonular.length >= 1, true);
+  assert.equal(result.onerilenGeriBildirimler.length, 2);
+});
+
+test('computeParentWeeklyMetrics calculates weekly target completion and attention trend', () => {
+  const ref = new Date(2026, 2, 20, 12, 0, 0);
+  const metrics = computeParentWeeklyMetrics({
+    gunlukHedefDk: 60,
+    sessions: [
+      {
+        gerceklesenSure: 105,
+        engellenenUygulamaSayisi: 4,
+        baslangicZamani: '2026-03-15T16:00:00',
+        bitisZamani: '2026-03-15T17:45:00',
+      },
+      {
+        gerceklesenSure: 105,
+        engellenenUygulamaSayisi: 1,
+        baslangicZamani: '2026-03-19T16:00:00',
+        bitisZamani: '2026-03-19T17:45:00',
+      },
+    ],
+    blocks: [],
+    referenceDate: ref,
+  });
+
+  assert.equal(metrics.haftalikHedefDk, 420);
+  assert.equal(metrics.haftalikHedefTamamlanmaYuzdesi, 50);
+  assert.equal(metrics.toplamDikkatUyarisi, 5);
+  assert.equal(metrics.dikkatTrendi, 'iyilesiyor');
+});
+
+test('generateWeeklySchedule with smartBoost prioritizes weak trial subject and due mistake cards', () => {
+  const ref = new Date(2026, 2, 20, 10, 0, 0);
+  const dueCard = createMistakeCard({
+    id: 'm-due',
+    dersAdi: 'Kimya',
+    konu: 'Denge',
+    hataNedeni: 'bilgi_eksigi',
+    notMetni: 'Kp Kc ilişkisi',
+    referenceDate: new Date(2026, 2, 16, 10, 0, 0),
+  });
+  const boost = buildSmartBoostFromAcademicState(
+    {
+      trialExams: [
+        buildTrialExamRecord({
+          id: 'e-smart',
+          sinavAdi: 'TYT',
+          sinavTipi: 'TYT',
+          tarih: '2026-03-18',
+          rows: [
+            { dersAdi: 'Matematik', dogru: 30, yanlis: 0, bos: 10 },
+            { dersAdi: 'Kimya', dogru: 1, yanlis: 2, bos: 4 },
+          ],
+        }),
+      ],
+      mistakeCards: [dueCard],
+      curriculumStatus: {},
+      examEvents: [],
+    },
+    ref
+  );
+
+  const blocks = generateWeeklySchedule({
+    availability: {
+      musaitGunler: [0, 1, 2, 3, 4, 5, 6],
+      baslangicSaati: '16:00',
+      bitisSaati: '20:00',
+      dersler: [
+        { dersAdi: 'Matematik', haftalikSaatHedefi: 3, oncelik: 'normal' },
+        { dersAdi: 'Kimya', haftalikSaatHedefi: 2, oncelik: 'normal' },
+      ],
+      dikkatDagiticiSiteler: [],
+    },
+    gunlukHedefDk: 120,
+    oturumSuresiDk: 50,
+    molaSuresiDk: 10,
+    weekStartDate: ref,
+    smartBoost: boost,
+  });
+
+  assert.equal(blocks[0].dersAdi, 'Kimya');
+  assert.equal(blocks[0].konuNotu.includes('Zayıf deneme dersi'), true);
+});
+

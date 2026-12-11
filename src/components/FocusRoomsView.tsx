@@ -4,9 +4,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  Award,
   Check,
   Copy,
   Flag,
+  Flame,
   Loader2,
   MessageSquare,
   Pause,
@@ -16,6 +18,7 @@ import {
   RotateCcw,
   Send,
   Shield,
+  Sparkles,
   Timer,
   UserCheck,
   UserMinus,
@@ -24,7 +27,9 @@ import {
   X,
 } from 'lucide-react';
 import type { FocusRoomDetail, UserProfile } from '../types/timecoach';
+import { useThemeA11y } from '../hooks/useThemeA11y';
 import { computeSyncedRoomRemainingSeconds } from '../utils/academicFeatures';
+import { computeRoomSocialSyncState } from '../utils/phase4Features';
 import { formatTime24h } from '../utils/timeFormat';
 
 interface FocusRoomsViewProps {
@@ -64,6 +69,7 @@ export function FocusRoomsView({
   onReportMember,
   onControlRoomTimer,
 }: FocusRoomsViewProps) {
+  const { reduceMotion } = useThemeA11y();
   const [selectedRoomId, setSelectedRoomId] = useState<number>(rooms[0]?.odaId ?? 0);
   const [newRoomName, setNewRoomName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
@@ -469,20 +475,52 @@ export function FocusRoomsView({
                     Onaylı Oda Üyeleri ({approvedMembers.length})
                   </p>
                   <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
-                    {approvedMembers.map((member) => (
+                    {approvedMembers.map((member) => {
+                      const roomTimerForMember = activeRoom.timer ?? {
+                        odaId: activeRoom.odaId,
+                        phase: 'odak' as const,
+                        status: 'paused' as const,
+                        focusMinutes: 50,
+                        breakMinutes: 10,
+                        phaseEndsAt: null,
+                        remainingSecondsOnPause: 50 * 60,
+                        startedByName: null,
+                        activeParticipantCount: approvedMembers.length,
+                        updatedAt: new Date().toISOString(),
+                      };
+                      const memberSync = computeRoomSocialSyncState({
+                        timer: roomTimerForMember,
+                        approvedMembers,
+                        currentUserId: profile.id,
+                        messageCount: activeRoom.messages.length,
+                        nowMs,
+                      }).participants.find((p) => p.userId === member.userId);
+
+                      return (
                       <div
                         key={member.id}
                         className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs dark:bg-[#07090d]"
                       >
-                        <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium text-slate-900 dark:text-white">{member.adSoyad}</span>
                           {member.rol === 'kurucu' && (
-                            <span className="ml-1.5 text-[11px] font-semibold text-sky-700 dark:text-sky-400">
+                            <span className="text-[11px] font-semibold text-sky-700 dark:text-sky-400">
                               · Kurucu
                             </span>
                           )}
+                          {memberSync && (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                memberSync.isActiveFocus
+                                  ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'bg-slate-100 text-slate-700 dark:bg-[#11161f] dark:text-slate-300'
+                              }`}
+                            >
+                              {memberSync.badgeText}
+                            </span>
+                          )}
                           {member.susturulduMu && (
-                            <span className="ml-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                            <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
                               · Susturuldu
                             </span>
                           )}
@@ -533,7 +571,8 @@ export function FocusRoomsView({
                           </div>
                         )}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -622,9 +661,16 @@ export function FocusRoomsView({
                     const activeFocusUsers = isRunning
                       ? Math.max(roomTimer.activeParticipantCount, approvedMembers.length)
                       : 0;
+                    const socialSync = computeRoomSocialSyncState({
+                      timer: roomTimer,
+                      approvedMembers,
+                      currentUserId: profile.id,
+                      messageCount: activeRoom.messages.length,
+                      nowMs,
+                    });
 
                     return (
-                      <div className="border-b border-slate-200 bg-[#0F172A] px-5 py-4 text-white dark:border-[#1f2633]">
+                      <div className="border-b border-slate-200 bg-[#0F172A] px-5 py-4 text-white space-y-3 dark:border-[#1f2633]">
                         <div className="flex flex-wrap items-center justify-between gap-4">
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
@@ -708,6 +754,82 @@ export function FocusRoomsView({
                             )}
                           </div>
                         </div>
+
+                        {/* 5.4 Canlı Katılımcı İlerleme & Sosyal Senkronizasyon Rozetleri */}
+                        <div className="space-y-2 border-t border-slate-700/80 pt-3">
+                          {socialSync.participants.length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {socialSync.participants.map((p) => (
+                                <span
+                                  key={p.userId}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] text-slate-200"
+                                >
+                                  <Flame
+                                    className={`h-3 w-3 shrink-0 ${
+                                      p.isActiveFocus ? 'text-amber-400' : 'text-sky-400'
+                                    }`}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{p.liveActivityLabel}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {socialSync.earnedBadges.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mr-1">
+                                Sosyal Senkron Rozetleri:
+                              </span>
+                              {socialSync.earnedBadges.map((badge) => (
+                                <span
+                                  key={badge.id}
+                                  title={badge.description}
+                                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                                    badge.tone === 'emerald'
+                                      ? 'border-emerald-500/40 bg-emerald-950/60 text-emerald-200'
+                                      : badge.tone === 'amber'
+                                      ? 'border-amber-500/40 bg-amber-950/60 text-amber-200'
+                                      : 'border-sky-500/40 bg-sky-950/60 text-sky-200'
+                                  }`}
+                                >
+                                  <Award className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  {badge.title}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* 00:00 Ortak Odak Turu Kutlama Banner'ı (prefers-reduced-motion ve Hareketi Azalt uyumlu) */}
+                        {socialSync.isRoundCompleted && (
+                          <div
+                            role="status"
+                            aria-live="polite"
+                            className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-400/50 bg-emerald-950/80 px-4 py-3 text-xs text-emerald-100 ${
+                              reduceMotion ? '' : 'motion-safe:animate-pulse'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <Sparkles className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+                              <span>
+                                <strong>Tebrikler! 00:00 Ortak Odak Turu Tamamlandı.</strong> Tüm aktif katılımcılar {roomTimer.focusMinutes} dk odak hedefini birlikte bitirdi.
+                              </span>
+                            </div>
+                            {onControlRoomTimer && (
+                              <button
+                                type="button"
+                                disabled={controllingTimer}
+                                onClick={() =>
+                                  void handleRoomTimerAction(activeRoom.odaId, 'switch_phase')
+                                }
+                                className="min-h-[36px] rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600"
+                              >
+                                Ortak Molaya Geç
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })()}

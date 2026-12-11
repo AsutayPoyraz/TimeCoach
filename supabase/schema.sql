@@ -186,3 +186,48 @@ CREATE TABLE IF NOT EXISTS public.odev_teslimleri (
   ogretmen_geri_bildirimi TEXT,
   teslim_tarihi TIMESTAMPTZ DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS public.academic_toolkits (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES public.users(id) ON DELETE CASCADE,
+  payload JSONB NOT NULL,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.room_timer_states (
+  oda_id INTEGER PRIMARY KEY REFERENCES public.sosyal_odak_odalari(oda_id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'idle',
+  phase TEXT NOT NULL DEFAULT 'odak',
+  focus_minutes INTEGER NOT NULL DEFAULT 50,
+  break_minutes INTEGER NOT NULL DEFAULT 10,
+  remaining_seconds_on_pause INTEGER NOT NULL DEFAULT 3000,
+  phase_ends_at TEXT,
+  started_by_name TEXT,
+  active_participant_count INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.sinif_duyurulari (
+  duyuru_id SERIAL PRIMARY KEY,
+  grup_id INTEGER NOT NULL REFERENCES public.sinif_gruplari(grup_id) ON DELETE CASCADE,
+  yazar_ad_soyad TEXT NOT NULL,
+  baslik TEXT NOT NULL,
+  icerik TEXT NOT NULL,
+  oncelik TEXT NOT NULL DEFAULT 'normal',
+  pinned BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.veli_hedef_sozlesmeleri (
+  sozlesme_id SERIAL PRIMARY KEY,
+  ogrenci_user_id INTEGER NOT NULL UNIQUE REFERENCES public.users(id) ON DELETE CASCADE,
+  veli_user_id INTEGER REFERENCES public.users(id) ON DELETE SET NULL,
+  haftalik_odak_hedef_dk INTEGER NOT NULL DEFAULT 600,
+  haftalik_blok_hedef INTEGER NOT NULL DEFAULT 10,
+  ogrenci_notu TEXT NOT NULL DEFAULT '',
+  veli_notu TEXT NOT NULL DEFAULT '',
+  ogrenci_onayi BOOLEAN NOT NULL DEFAULT FALSE,
+  veli_onayi BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+

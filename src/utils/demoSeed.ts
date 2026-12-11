@@ -3,8 +3,15 @@
 // Öğrenci, Veli ve Öğretmen rollerinin her biri için örnek veri üretir.
 
 import type {
+  AcademicToolkitState,
+  ClassGroupSummary,
   CoachLog,
+  FocusApprovalRequest,
+  FocusRoomDetail,
   FocusSession,
+  GuideMessage,
+  ParentGoalContract,
+  ParentLinkInvite,
   ParentStudentSummary,
   StudyBlock,
   TeacherPilotStats,
@@ -14,9 +21,19 @@ import type {
 } from '../types/timecoach';
 import { computeParentSummaryFromData } from './guide.ts';
 import {
+  buildDemoAcademicState,
+  buildDemoClassAnnouncements,
+  buildDemoRoomTimer,
+} from './academicSeed.ts';
+import { computeParentWeeklyMetrics, summarizeTrialExams } from './academicFeatures.ts';
+import {
   computeTeacherStatsFromSessions,
   createDeterministicPilotCompletedSessions,
 } from './metrics.ts';
+import {
+  buildParentBlocksWithActualDuration,
+  buildParentDailyFocusTrend,
+} from './phase3Features.ts';
 
 export const DEFAULT_AVAILABILITY: WeeklyAvailability = {
   musaitGunler: [0, 1, 2, 3, 4, 5],
@@ -30,6 +47,30 @@ export const DEFAULT_AVAILABILITY: WeeklyAvailability = {
   ],
   dikkatDagiticiSiteler: ['instagram.com', 'tiktok.com', 'youtube.com', 'twitter.com', 'twitch.tv'],
 };
+
+export interface FullDemoStateSnapshot {
+  profile: UserProfile;
+  blocks: StudyBlock[];
+  sessions: FocusSession[];
+  coachLogs: CoachLog[];
+  linkedStudents: ParentStudentSummary[];
+  teacherStats: TeacherPilotStats;
+  pendingFocusApprovals: FocusApprovalRequest[];
+  approvalHistory: FocusApprovalRequest[];
+  focusRooms: FocusRoomDetail[];
+  classGroups: ClassGroupSummary[];
+  academicState: AcademicToolkitState;
+  parentInvite: ParentLinkInvite | null;
+  approvedParents: Array<{
+    baglantiId: number;
+    veliAdSoyad: string;
+    veliEmail: string;
+    olusturulmaTarihi: string;
+  }>;
+  hasLinkedParent: boolean;
+  goalContract: ParentGoalContract | null;
+  guideMessages: GuideMessage[];
+}
 
 export function createDemoState(
   referenceDate: Date = new Date(),
@@ -225,6 +266,16 @@ export function createDemoState(
   ];
 
   const parentStats = computeParentSummaryFromData({ blocks, sessions, referenceDate });
+  const weeklyMetrics = computeParentWeeklyMetrics({
+    gunlukHedefDk: 150,
+    sessions,
+    blocks,
+    referenceDate,
+  });
+  const demoAcademic = buildDemoAcademicState(referenceDate);
+  const examSummary = summarizeTrialExams(demoAcademic.trialExams);
+  const demoAnnouncements = buildDemoClassAnnouncements(601);
+
   const linkedStudents: ParentStudentSummary[] =
     role === 'veli'
       ? [
@@ -236,19 +287,50 @@ export function createDemoState(
             hedefSinav: 'YKS (TYT + AYT)',
             gunlukHedefDk: 150,
             ...parentStats,
-            haftalikBloklar: blocks.map((b) => ({
-              blockId: b.blockId,
-              dersAdi: b.dersAdi,
-              baslangicZamani: b.baslangicZamani,
-              sureDk: b.sureDk,
-              durum: b.durum,
+            ...weeklyMetrics,
+            sonDenemeOzeti: examSummary.latestExam
+              ? {
+                  sinavAdi: examSummary.latestExam.sinavAdi,
+                  sinavTipi: examSummary.latestExam.sinavTipi,
+                  tarih: examSummary.latestExam.tarih,
+                  toplamNet: examSummary.latestTotalNet,
+                  zayifDers: examSummary.weakestSubject,
+                  hedefNet: demoAcademic.hedefNet ?? 85,
+                }
+              : null,
+            sinifDuyuruOzetleri: demoAnnouncements.map((a) => ({
+              baslik: a.baslik,
+              icerik: a.icerik,
+              oncelik: a.oncelik,
+              createdAt: a.createdAt,
             })),
+            goalContract: {
+              sozlesmeId: 1,
+              ogrenciUserId: 1,
+              haftalikOdakHedefDk: weeklyMetrics.haftalikHedefDk,
+              haftalikBlokHedef: 12,
+              ogrenciNotu: 'Her gün en az 2 blok Matematik ve 1 blok Fizik tamamlayacağım.',
+              veliNotu: 'Akşam 16:30 sonrası çalışma düzeninde destek veriyoruz.',
+              ogrenciOnayi: true,
+              veliOnayi: true,
+              updatedAt: referenceDate.toISOString(),
+            },
+            gunlukOdakTrendi: buildParentDailyFocusTrend({
+              gunlukHedefDk: 150,
+              blocks,
+              sessions,
+              referenceDate,
+            }),
+            haftalikBloklar: buildParentBlocksWithActualDuration({
+              blocks,
+              sessions,
+            }),
           },
         ]
       : [];
 
   const pilotCompletedSessions = createDeterministicPilotCompletedSessions(referenceDate);
-  const teacherStats: TeacherPilotStats = computeTeacherStatsFromSessions({
+  const baseTeacherStats = computeTeacherStatsFromSessions({
     completedSessions: pilotCompletedSessions,
     plannedBlocksBySubject: {
       Matematik: 80,
@@ -260,5 +342,319 @@ export function createDemoState(
     averageDistractionWarnings: 2.3,
   });
 
+  const teacherStats: TeacherPilotStats = {
+    ...baseTeacherStats,
+    sinifBazliIstatistikler: {
+      801: {
+        toplamOgrenci: 5,
+        toplamTamamlananOturum: 96,
+        ortalamaTamamlanmaOrani: 82,
+        ortalamaHaftalikOdakDk: 215,
+        ortalamaDikkatUyarisi: 1.9,
+        dersDagilimi: [
+          { dersAdi: 'Matematik', blokSayisi: 46, tamamlananSayisi: 39 },
+          { dersAdi: 'Fizik', blokSayisi: 34, tamamlananSayisi: 28 },
+          { dersAdi: 'Türkçe', blokSayisi: 28, tamamlananSayisi: 21 },
+          { dersAdi: 'Kimya', blokSayisi: 14, tamamlananSayisi: 8 },
+        ],
+      },
+      802: {
+        toplamOgrenci: 4,
+        toplamTamamlananOturum: 68,
+        ortalamaTamamlanmaOrani: 71,
+        ortalamaHaftalikOdakDk: 172,
+        ortalamaDikkatUyarisi: 2.7,
+        dersDagilimi: [
+          { dersAdi: 'Matematik', blokSayisi: 34, tamamlananSayisi: 26 },
+          { dersAdi: 'Fizik', blokSayisi: 21, tamamlananSayisi: 16 },
+          { dersAdi: 'Türkçe', blokSayisi: 22, tamamlananSayisi: 15 },
+          { dersAdi: 'Kimya', blokSayisi: 22, tamamlananSayisi: 11 },
+        ],
+      },
+    },
+  };
+
   return { profile, blocks, sessions, coachLogs, linkedStudents, teacherStats };
 }
+
+function buildFullSnapshotForRole(
+  role: UserRole,
+  referenceDate: Date = new Date()
+): FullDemoStateSnapshot {
+  const base = createDemoState(referenceDate, role);
+  const nowIso = referenceDate.toISOString();
+
+  const pendingFocusApprovals: FocusApprovalRequest[] =
+    role === 'veli'
+      ? [
+          {
+            istekId: 501,
+            ogrenciUserId: 1,
+            ogrenciAdSoyad: 'Deniz Yılmaz',
+            blockId: 106,
+            dersAdi: 'Matematik',
+            hedefSureDk: 50,
+            gerceklesenSure: 22,
+            gerceklesenSaniye: 1320,
+            engellenenUygulamaSayisi: 1,
+            kesintiNedeni: 'Mola ihtiyacı nedeniyle kapatma isteği',
+            markCompleted: false,
+            durum: 'bekliyor',
+            veliNotu: null,
+            createdAt: nowIso,
+          },
+        ]
+      : [];
+
+  const approvalHistory: FocusApprovalRequest[] =
+    role === 'veli'
+      ? [
+          {
+            istekId: 498,
+            ogrenciUserId: 1,
+            ogrenciAdSoyad: 'Deniz Yılmaz',
+            blockId: 102,
+            dersAdi: 'Fizik',
+            hedefSureDk: 50,
+            gerceklesenSure: 45,
+            gerceklesenSaniye: 2700,
+            engellenenUygulamaSayisi: 2,
+            kesintiNedeni: 'Son 5 dk not özeti tamamlandı',
+            markCompleted: true,
+            durum: 'onaylandi',
+            veliNotu: 'Düzenli çalışmanı sürdürüp mola sonrası devam etmeni beğendim.',
+            createdAt: new Date(referenceDate.getTime() - 2 * 86400000).toISOString(),
+            yanitlanmaZamani: new Date(referenceDate.getTime() - 2 * 86400000 + 600000).toISOString(),
+          },
+          {
+            istekId: 497,
+            ogrenciUserId: 1,
+            ogrenciAdSoyad: 'Deniz Yılmaz',
+            blockId: 105,
+            dersAdi: 'Kimya',
+            hedefSureDk: 50,
+            gerceklesenSure: 14,
+            gerceklesenSaniye: 840,
+            engellenenUygulamaSayisi: 3,
+            kesintiNedeni: 'Dikkat dağılması nedeniyle erken kapatma',
+            markCompleted: false,
+            durum: 'reddedildi',
+            veliNotu: 'Telefonu uzaklaştırıp akşam tekrar 25 dk odak bloğu yapalım.',
+            createdAt: new Date(referenceDate.getTime() - 86400000).toISOString(),
+            yanitlanmaZamani: new Date(referenceDate.getTime() - 86400000 + 900000).toISOString(),
+          },
+        ]
+      : [];
+
+  const focusRooms: FocusRoomDetail[] = [
+    {
+      odaId: 701,
+      kurucuUserId: 1,
+      odaAdi: 'Emir ve Sami ile YKS Matematik',
+      davetKodu: 'ODA-DEMO26',
+      durum: 'aktif',
+      createdAt: nowIso,
+      myRole: 'kurucu',
+      myStatus: 'onaylandi',
+      members: [
+        {
+          id: 1,
+          odaId: 701,
+          userId: 1,
+          adSoyad: base.profile.adSoyad,
+          rol: 'kurucu',
+          onayDurumu: 'onaylandi',
+          susturulduMu: false,
+        },
+        {
+          id: 2,
+          odaId: 701,
+          userId: 2,
+          adSoyad: 'Emir Demir',
+          rol: 'uye',
+          onayDurumu: 'onaylandi',
+          susturulduMu: false,
+        },
+        {
+          id: 3,
+          odaId: 701,
+          userId: 3,
+          adSoyad: 'Sami Kaya',
+          rol: 'uye',
+          onayDurumu: 'bekliyor',
+          susturulduMu: false,
+        },
+      ],
+      messages: [
+        {
+          mesajId: 1,
+          odaId: 701,
+          userId: null,
+          gonderenTipi: 'sistem',
+          gonderenAd: 'TimeCoach AI Katılımcı',
+          icerik:
+            'Odak odası aktif. Davet kodu ile katılan üyeler kurucu onayından sonra sohbete katılabilir. @ai yazarak soru sorabilirsiniz.',
+          createdAt: nowIso,
+        },
+        {
+          mesajId: 2,
+          odaId: 701,
+          userId: 2,
+          gonderenTipi: 'kullanici',
+          gonderenAd: 'Emir Demir',
+          icerik: 'Selamlar, ben 50 dakikalık türev tekrarını başlatıyorum!',
+          createdAt: nowIso,
+        },
+      ],
+      timer: buildDemoRoomTimer(701),
+    },
+  ];
+
+  const classGroups: ClassGroupSummary[] = [
+    {
+      grupId: 801,
+      ogretmenUserId: role === 'ogretmen' ? 1 : 99,
+      ogretmenAdSoyad: 'Ahmet Kaya (Öğretmen)',
+      grupAdi: '11-A Sayısal YKS Grubu',
+      davetKodu: 'SNF-DEMO11',
+      uyeSayisi: 5,
+      uyeler: [
+        { userId: 1, adSoyad: 'Deniz Yılmaz', joinedAt: nowIso },
+        { userId: 2, adSoyad: 'Elif Aydın', joinedAt: nowIso },
+        { userId: 3, adSoyad: 'Emir Demir', joinedAt: nowIso },
+        { userId: 4, adSoyad: 'Sami Kaya', joinedAt: nowIso },
+        { userId: 5, adSoyad: 'Zeynep Arslan', joinedAt: nowIso },
+      ],
+      createdAt: nowIso,
+      announcements: buildDemoClassAnnouncements(801),
+      assignments: [
+        {
+          odevId: 901,
+          grupId: 801,
+          baslik: 'Türev ve Ekstremum 20 Soruluk Tarama',
+          aciklama:
+            'Soruları çözüp takıldığın adımların kısa açıklamasını veya fotoğrafını gönder.',
+          dosyaUrl: null,
+          dosyaAdi: null,
+          sonTarih: new Date(referenceDate.getTime() + 3 * 86400000).toISOString(),
+          createdAt: nowIso,
+          mySubmission: null,
+          submissions:
+            role === 'ogretmen'
+              ? [
+                  {
+                    cevapId: 1,
+                    odevId: 901,
+                    ogrenciUserId: 1,
+                    ogrenciAdSoyad: 'Deniz Yılmaz',
+                    cevapMetni:
+                      '18/20 doğru, 14. soruda yerel maksimum türev işaret tablosunda takıldım.',
+                    cevapDosyaUrl: null,
+                    cevapDosyaAdi: null,
+                    notPuan: null,
+                    ogretmenGeriBildirimi: null,
+                    createdAt: nowIso,
+                  },
+                  {
+                    cevapId: 2,
+                    odevId: 901,
+                    ogrenciUserId: 2,
+                    ogrenciAdSoyad: 'Elif Aydın',
+                    cevapMetni:
+                      '16/20 doğru, türev extremum işaret tablosunu karıştırdım ve son 3 soruda sürem yetmedi.',
+                    cevapDosyaUrl: null,
+                    cevapDosyaAdi: null,
+                    notPuan: null,
+                    ogretmenGeriBildirimi: null,
+                    createdAt: nowIso,
+                  },
+                ]
+              : undefined,
+        },
+      ],
+    },
+    ...(role === 'ogretmen'
+      ? [
+          {
+            grupId: 802,
+            ogretmenUserId: 1,
+            ogretmenAdSoyad: 'Ahmet Kaya (Öğretmen)',
+            grupAdi: '12-B AYT Matematik Grubu',
+            davetKodu: 'SNF-AYT12',
+            uyeSayisi: 4,
+            uyeler: [
+              { userId: 11, adSoyad: 'Mert Şahin', joinedAt: nowIso },
+              { userId: 12, adSoyad: 'Selin Aksoy', joinedAt: nowIso },
+              { userId: 13, adSoyad: 'Kaan Yıldız', joinedAt: nowIso },
+              { userId: 14, adSoyad: 'Ece Çelik', joinedAt: nowIso },
+            ],
+            createdAt: nowIso,
+            announcements: [
+              {
+                duyuruId: 80201,
+                grupId: 802,
+                yazarAdSoyad: 'Ahmet Kaya (Öğretmen)',
+                baslik: 'AYT İntegral Alan Tekrarı',
+                icerik: 'Hafta sonu denemesi öncesi integral alan testlerini tamamlamayı unutmayın.',
+                oncelik: 'normal' as const,
+                pinned: false,
+                createdAt: nowIso,
+              },
+            ],
+            assignments: [
+              {
+                odevId: 902,
+                grupId: 802,
+                baslik: 'Belirli İntegral ve Alan 15 Soru',
+                aciklama: 'Grafik altında kalan alan sorularında çözüm adımlarını paylaşın.',
+                dosyaUrl: null,
+                dosyaAdi: null,
+                sonTarih: new Date(referenceDate.getTime() + 5 * 86400000).toISOString(),
+                createdAt: nowIso,
+                mySubmission: null,
+                submissions: [
+                  {
+                    cevapId: 3,
+                    odevId: 902,
+                    ogrenciUserId: 11,
+                    ogrenciAdSoyad: 'Mert Şahin',
+                    cevapMetni: '14/15 doğru, mutlak değerli integral sınırlarında ufak işlem hatası yaptım.',
+                    cevapDosyaUrl: null,
+                    cevapDosyaAdi: null,
+                    notPuan: '90/100',
+                    ogretmenGeriBildirimi: 'Sınır değişimlerini ayrıca kontrol etmen çok iyi olmuş.',
+                    createdAt: nowIso,
+                  },
+                ],
+              },
+            ],
+          },
+        ]
+      : []),
+  ];
+
+  return {
+    ...base,
+    pendingFocusApprovals,
+    approvalHistory,
+    focusRooms,
+    classGroups,
+    academicState: buildDemoAcademicState(referenceDate),
+    parentInvite: null,
+    approvedParents: [],
+    hasLinkedParent: false,
+    goalContract: null,
+    guideMessages: [],
+  };
+}
+
+export const INITIAL_DEMO_STATE: Record<UserRole, FullDemoStateSnapshot> = {
+  ogrenci: buildFullSnapshotForRole('ogrenci'),
+  veli: buildFullSnapshotForRole('veli'),
+  ogretmen: buildFullSnapshotForRole('ogretmen'),
+};
+
+export function createInitialDemoSnapshot(role: UserRole = 'ogrenci'): FullDemoStateSnapshot {
+  return structuredClone(INITIAL_DEMO_STATE[role] ?? INITIAL_DEMO_STATE.ogrenci);
+}
+

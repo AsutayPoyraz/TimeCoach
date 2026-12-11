@@ -4,6 +4,8 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  Bell,
+  BellOff,
   Calendar,
   CalendarClock,
   CheckCircle2,
@@ -14,6 +16,7 @@ import {
   Play,
   Plus,
   Printer,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -23,6 +26,7 @@ import type {
   CoachLog,
   CurriculumTopicStatus,
   ExamCalendarEvent,
+  MiniQuizResult,
   MistakeReason,
   StudyBlock,
   SubjectPreference,
@@ -34,6 +38,7 @@ import type {
 import {
   CURRICULUM_CATALOG,
   buildPrintableScheduleHtml,
+  buildSmartBoostFromAcademicState,
   getUpcomingExamsWithCountdown,
   isMistakeReviewDue,
   toYmdLocal,
@@ -46,6 +51,8 @@ import {
   TrialExamsSection,
 } from './AcademicToolkitViews';
 import { TimePicker24h } from './TimePicker24h';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import type { NudgeCopyResult } from '../utils/phase4Features';
 
 type PlannerSectionTab = 'schedule' | 'exams' | 'mistakes' | 'curriculum';
 
@@ -76,7 +83,10 @@ interface WeeklyPlannerViewProps {
   ) => Promise<unknown>;
   onDeleteBlock: (blockId: number) => Promise<void>;
   onRespondCoach: (logId: number, feedback: CoachFeedback) => Promise<StudyBlock | null>;
-  onSaveAvailabilityAndGenerate: (haftalikMusaitlik: WeeklyAvailability) => Promise<void>;
+  onSaveAvailabilityAndGenerate: (
+    haftalikMusaitlik: WeeklyAvailability,
+    smartBalance?: boolean
+  ) => Promise<void>;
   onOpenCoachTab: () => void;
   onAddTrialExam: (input: {
     sinavAdi: string;
@@ -85,6 +95,7 @@ interface WeeklyPlannerViewProps {
     rows: Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>;
   }) => void;
   onDeleteTrialExam: (examId: string) => void;
+  onUpdateTargetNet?: (hedefNet: number | null) => void;
   onAddMistakeCard: (input: {
     dersAdi: string;
     konu: string;
@@ -95,9 +106,24 @@ interface WeeklyPlannerViewProps {
   onAdvanceMistakeCard: (cardId: string) => void;
   onDeleteMistakeCard: (cardId: string) => void;
   onScheduleMistakeReview: (cardId: string) => Promise<void>;
+  onGenerateMiniQuiz?: (params: {
+    dersAdi: string;
+    konu: string;
+    notMetni?: string;
+    hataNedeni?: MistakeReason;
+    useAi?: boolean;
+  }) => Promise<MiniQuizResult>;
+  hasActiveAiProvider?: boolean;
   onUpdateCurriculumStatus: (topicId: string, status: CurriculumTopicStatus) => void;
   onAddExamEvent: (input: Omit<ExamCalendarEvent, 'id'>) => void;
   onDeleteExamEvent: (eventId: string) => void;
+  remindersSupported?: boolean;
+  remindersEnabled?: boolean;
+  reminderPermission?: NotificationPermission;
+  reminderAlertsCount?: number;
+  nudgePreview?: NudgeCopyResult | null;
+  onToggleReminders?: () => Promise<{ ok: boolean; reason?: string }>;
+  onSendSampleNudge?: () => Promise<{ ok: boolean; message: string }>;
 }
 
 type FilterMode = 'today' | 'week' | 'completed';
@@ -134,16 +160,27 @@ export function WeeklyPlannerView({
   onOpenCoachTab,
   onAddTrialExam,
   onDeleteTrialExam,
+  onUpdateTargetNet,
   onAddMistakeCard,
   onAdvanceMistakeCard,
   onDeleteMistakeCard,
   onScheduleMistakeReview,
+  onGenerateMiniQuiz,
+  hasActiveAiProvider = false,
   onUpdateCurriculumStatus,
   onAddExamEvent,
   onDeleteExamEvent,
+  remindersSupported = false,
+  remindersEnabled = false,
+  reminderPermission = 'default',
+  reminderAlertsCount = 0,
+  nudgePreview = null,
+  onToggleReminders,
+  onSendSampleNudge,
 }: WeeklyPlannerViewProps) {
   const initialAvail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
   const configSectionRef = useRef<HTMLFormElement>(null);
+  const addBlockFormRef = useRef<HTMLFormElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
 
   const [sectionTab, setSectionTab] = useState<PlannerSectionTab>('schedule');
@@ -168,6 +205,7 @@ export function WeeklyPlannerView({
   const [isSubmittingBlock, setIsSubmittingBlock] = useState(false);
   const deleteBlockLockRef = useRef(false);
   const [deletingBlockId, setDeletingBlockId] = useState<number | null>(null);
+  const [pendingDeleteBlock, setPendingDeleteBlock] = useState<StudyBlock | null>(null);
   const configLockRef = useRef(false);
   const [isSubmittingConfig, setIsSubmittingConfig] = useState(false);
   const coachLockRef = useRef(false);
@@ -183,7 +221,7 @@ export function WeeklyPlannerView({
   const [editSureDk, setEditSureDk] = useState(50);
   const [editError, setEditError] = useState<string | null>(null);
 
-  // Haftalık Müsaitlik Penceresi & Dersler ve Haftalık Saat Hedefleri durumu
+  // Haftalık Program Oluşturucu & Akıllı Dengeleme durumu
   const [musaitGunler, setMusaitGunler] = useState<number[]>(initialAvail.musaitGunler);
   const [baslangicSaati, setBaslangicSaati] = useState(initialAvail.baslangicSaati);
   const [bitisSaati, setBitisSaati] = useState(initialAvail.bitisSaati);
@@ -191,6 +229,9 @@ export function WeeklyPlannerView({
   const [sitelerText, setSitelerText] = useState(
     initialAvail.dikkatDagiticiSiteler.join(', ')
   );
+  const [smartBalance, setSmartBalance] = useState(true);
+  const [reminderNotice, setReminderNotice] = useState<string | null>(null);
+  const [showReminderExplain, setShowReminderExplain] = useState(false);
   const [planConfigError, setPlanConfigError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -236,6 +277,17 @@ export function WeeklyPlannerView({
       configSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }, [scrollToConfigTrigger]);
+
+  // Faz 2.3: "Tek Blok Ekle" açıldığında formu görünüm merkezine kaydır
+  useEffect(() => {
+    if (!showAddForm) return;
+    const raf = window.requestAnimationFrame(() => {
+      addBlockFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const firstInput = document.getElementById('manual-ders');
+      firstInput?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [showAddForm]);
 
   const scrollToPlanConfig = () => {
     configSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -288,14 +340,17 @@ export function WeeklyPlannerView({
     configLockRef.current = true;
     setIsSubmittingConfig(true);
     try {
-      await onSaveAvailabilityAndGenerate({
-        musaitGunler,
-        baslangicSaati,
-        bitisSaati,
-        dersler: validSubjects,
-        dikkatDagiticiSiteler:
-          parsedSites.length > 0 ? parsedSites : DEFAULT_AVAILABILITY.dikkatDagiticiSiteler,
-      });
+      await onSaveAvailabilityAndGenerate(
+        {
+          musaitGunler,
+          baslangicSaati,
+          bitisSaati,
+          dersler: validSubjects,
+          dikkatDagiticiSiteler:
+            parsedSites.length > 0 ? parsedSites : DEFAULT_AVAILABILITY.dikkatDagiticiSiteler,
+        },
+        smartBalance
+      );
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       configLockRef.current = false;
@@ -430,6 +485,7 @@ export function WeeklyPlannerView({
     setDeletingBlockId(blockId);
     try {
       await onDeleteBlock(blockId);
+      setPendingDeleteBlock(null);
     } finally {
       deleteBlockLockRef.current = false;
       setDeletingBlockId(null);
@@ -470,6 +526,10 @@ export function WeeklyPlannerView({
   const dueMistakesCount = useMemo(
     () => academicState.mistakeCards.filter((c) => isMistakeReviewDue(c)).length,
     [academicState.mistakeCards]
+  );
+  const smartSignals = useMemo(
+    () => buildSmartBoostFromAcademicState(academicState),
+    [academicState]
   );
 
   const handleDownloadPrintableSchedule = () => {
@@ -611,7 +671,7 @@ export function WeeklyPlannerView({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
               >
                 <Calendar className="h-4 w-4" aria-hidden="true" />
-                Müsaitlik &amp; Program Oluştur
+                Haftalık Program Oluştur
               </button>
             </>
           )}
@@ -675,17 +735,112 @@ export function WeeklyPlannerView({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setShowExamForm((v) => !v);
-              setExamFormError(null);
-            }}
-            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
-          >
-            {showExamForm ? 'Vazgeç' : '+ Yazılı / Deneme Tarihi Ekle'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onToggleReminders && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReminderNotice(null);
+                  if (!remindersEnabled && remindersSupported && reminderPermission === 'default') {
+                    setShowReminderExplain((v) => !v);
+                    return;
+                  }
+                  void onToggleReminders().then((res) => {
+                    if (!res.ok && res.reason) {
+                      setReminderNotice(res.reason);
+                    }
+                  });
+                }}
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                  remindersEnabled
+                    ? 'border-emerald-700 bg-emerald-50 text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200'
+                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200'
+                }`}
+              >
+                {remindersEnabled ? (
+                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {remindersEnabled ? 'Hatırlatıcılar Açık' : 'Hatırlatıcıları Aç'}
+                {reminderAlertsCount > 0 && ` (${reminderAlertsCount})`}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowExamForm((v) => !v);
+                setExamFormError(null);
+              }}
+              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+            >
+              {showExamForm ? 'Vazgeç' : '+ Yazılı / Deneme Tarihi Ekle'}
+            </button>
+          </div>
         </div>
+        {showReminderExplain && !remindersEnabled && onToggleReminders && (
+          <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3.5 text-xs space-y-2 dark:border-sky-500/35 dark:bg-sky-950/25">
+            <p className="font-semibold text-sky-950 dark:text-sky-200">
+              Akıllı Nudge Bildirimleri Nasıl Çalışır?
+            </p>
+            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+              İzin verdiğinde tarayıcı ve PWA altyapısı üzerinden çalışma bloğundan 15 dakika önce enerji durumuna duyarlı, yargılamayan nazik hatırlatmalar alırsın. İstediğin an tek tıkla kapatabilirsin.
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowReminderExplain(false)}
+                className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowReminderExplain(false);
+                  void onToggleReminders().then((res) => {
+                    if (!res.ok && res.reason) {
+                      setReminderNotice(res.reason);
+                    }
+                  });
+                }}
+                className="min-h-[36px] rounded-lg bg-sky-800 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-900"
+              >
+                İzin Ver ve Hatırlatıcıları Aç
+              </button>
+            </div>
+          </div>
+        )}
+        {nudgePreview && (
+          <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between dark:border-[#1f2633] dark:bg-[#07090d]">
+            <div className="min-w-0">
+              <span className="font-semibold text-sky-800 dark:text-sky-300">
+                15 Dk Öncesi Akıllı Nudge:{' '}
+              </span>
+              <span className="text-slate-700 dark:text-slate-300">
+                {nudgePreview.body}
+              </span>
+            </div>
+            {onSendSampleNudge && (
+              <button
+                type="button"
+                onClick={() => {
+                  void onSendSampleNudge().then((res) => {
+                    setReminderNotice(res.message);
+                  });
+                }}
+                className="min-h-[36px] shrink-0 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200"
+              >
+                Hatırlatmayı Önizle
+              </button>
+            )}
+          </div>
+        )}
+        {reminderNotice && (
+          <p className="text-xs text-amber-800 dark:text-amber-300" role="status">
+            {reminderNotice}
+          </p>
+        )}
 
         {showExamForm && (
           <form
@@ -822,6 +977,8 @@ export function WeeklyPlannerView({
       {sectionTab === 'exams' && (
         <TrialExamsSection
           exams={academicState.trialExams}
+          hedefNet={academicState.hedefNet}
+          onUpdateTargetNet={onUpdateTargetNet}
           onAddExam={onAddTrialExam}
           onDeleteExam={onDeleteTrialExam}
           onBoostSubjectBlock={(sub) =>
@@ -833,6 +990,7 @@ export function WeeklyPlannerView({
       {sectionTab === 'mistakes' && (
         <MistakeBoxSection
           cards={academicState.mistakeCards}
+          hasActiveAiProvider={hasActiveAiProvider}
           onAddCard={onAddMistakeCard}
           onAdvanceStage={onAdvanceMistakeCard}
           onDeleteCard={onDeleteMistakeCard}
@@ -840,12 +998,15 @@ export function WeeklyPlannerView({
             await onScheduleMistakeReview(cardId);
             setSectionTab('schedule');
           }}
+          onGenerateMiniQuiz={onGenerateMiniQuiz}
         />
       )}
 
       {sectionTab === 'curriculum' && (
         <CurriculumProgressSection
           statusMap={academicState.curriculumStatus}
+          sinifDuzeyi={profile.sinifDuzeyi}
+          hedefSinav={profile.hedefSinav}
           onUpdateStatus={onUpdateCurriculumStatus}
           onAddTopicBlock={(sub, topic) => handleQuickSubjectBlock(sub, topic)}
         />
@@ -933,9 +1094,11 @@ export function WeeklyPlannerView({
       {/* Manuel tek blok ekleme formu */}
       {showAddForm && (
         <form
+          ref={addBlockFormRef}
+          id="manual-add-block-form"
           noValidate
           onSubmit={handleAddSubmit}
-          className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#11161f]"
+          className="scroll-mt-24 rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#11161f]"
         >
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
             Bugün İçin Yeni Çalışma Bloğu Ekle
@@ -1102,7 +1265,7 @@ export function WeeklyPlannerView({
             Bu görünümde henüz çalışma bloğu yok
           </h2>
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-            Aşağıdaki haftalık müsaitlik ve ders hedeflerinden yerel kural motoruyla otomatik program üretebilir veya tek bir çalışma bloğu ekleyebilirsin.
+            Aşağıdaki &quot;Haftalık Program Oluştur&quot; alanından yerel kural motoruyla otomatik program üretebilir veya tek bir çalışma bloğu ekleyebilirsin.
           </p>
           <button
             type="button"
@@ -1202,7 +1365,7 @@ export function WeeklyPlannerView({
                         <button
                           type="button"
                           disabled={deletingBlockId === block.blockId}
-                          onClick={() => void handleDeleteBlockSafe(block.blockId)}
+                          onClick={() => setPendingDeleteBlock(block)}
                           aria-label={`${block.dersAdi} bloğunu sil`}
                           className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-red-800 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-[#161c28] dark:hover:text-red-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 min-h-[40px] min-w-[40px] disabled:opacity-50"
                         >
@@ -1242,7 +1405,7 @@ export function WeeklyPlannerView({
         {/* Müsait gün ve saatler */}
         <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5 dark:border-[#1f2633] dark:bg-[#0d1017]">
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-            Haftalık Müsaitlik Penceresi
+            Haftalık Program Oluştur
           </h2>
 
           <div>
@@ -1425,6 +1588,37 @@ export function WeeklyPlannerView({
               className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500"
             />
           </div>
+
+          <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 dark:border-sky-500/30 dark:bg-sky-950/20">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={smartBalance}
+                onChange={(e) => setSmartBalance(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-800 focus:ring-sky-600"
+              />
+              <div className="space-y-1 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                  <Sparkles className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                  Akıllı Dengeleme (Deneme Analizi + Yanlış Kutusu + Sınav Takvimi)
+                </span>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {smartSignals.weakestSubject
+                    ? `En düşük deneme dersi (${smartSignals.weakestSubject})`
+                    : 'Deneme sinyali yok'}
+                  {' · '}
+                  {dueMistakesCount > 0
+                    ? `${dueMistakesCount} tekrar kartı`
+                    : 'Bekleyen tekrar kartı yok'}
+                  {smartSignals.upcomingExamSubjects &&
+                  smartSignals.upcomingExamSubjects.length > 0
+                    ? ` · 7 gün içindeki sınavlar: ${smartSignals.upcomingExamSubjects.join(', ')}`
+                    : ''}
+                  {' ağırlıklarına göre blok önceliğini otomatik dengeler.'}
+                </p>
+              </div>
+            </label>
+          </div>
         </section>
 
         <div className="flex justify-end">
@@ -1559,6 +1753,25 @@ export function WeeklyPlannerView({
           </form>
         </div>
       )}
+      <ConfirmDeleteModal
+        isOpen={Boolean(pendingDeleteBlock)}
+        title="Çalışma Bloğunu Sil"
+        description={
+          pendingDeleteBlock
+            ? `"${pendingDeleteBlock.dersAdi}" (${formatTime24h(pendingDeleteBlock.baslangicZamani)} · ${pendingDeleteBlock.sureDk} dk) çalışma bloğunu haftalık programından silmek istediğine emin misin?`
+            : ''
+        }
+        confirmLabel="Evet, Bloğu Sil"
+        isBusy={deletingBlockId !== null}
+        onCancel={() => {
+          if (deletingBlockId === null) setPendingDeleteBlock(null);
+        }}
+        onConfirm={() => {
+          if (pendingDeleteBlock) {
+            void handleDeleteBlockSafe(pendingDeleteBlock.blockId);
+          }
+        }}
+      />
     </div>
   );
 }

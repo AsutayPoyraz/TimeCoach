@@ -2,7 +2,7 @@
 // TimeCoach AI ana uygulama kabuğu: URL tabanlı SPA yönlendirme (/giris, /program, /odak, /ai-koc, /odalar, /profil, 404),
 // Rol bazlı yetkilendirme, AI Koç, Web Odak Modu, Sosyal Odak Odaları ve Sınıf Grupları.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Compass, SlidersHorizontal } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { TopNav, type ActiveTab } from './components/TopNav';
@@ -17,9 +17,13 @@ import { FocusRoomsView } from './components/FocusRoomsView';
 import { ClassGroupsView } from './components/ClassGroupsView';
 import { ThemeA11yControls } from './components/ThemeA11yControls';
 import { useTimeCoach } from './hooks/useTimeCoach';
+import { usePWAInstall } from './hooks/usePWAInstall';
+import { useStudyReminders } from './hooks/useStudyReminders';
 import { ThemeA11yProvider, useThemeA11y } from './hooks/useThemeA11y';
 import { NotificationProvider } from './hooks/useNotifications';
 import { focusSoundEngine } from './utils/focusAudio';
+import { toYmdLocal } from './utils/academicFeatures';
+import { readStoredDemoSession } from './utils/phase3Features';
 import { canAccessCapability } from './utils/security';
 import type { StudyBlock } from './types/timecoach';
 
@@ -82,9 +86,12 @@ function AppContent() {
     coachLogs,
     apiConnections,
     activeAiConnection,
+    serverGeminiConfigured,
+    lastModelUsed,
     nvidiaModels,
     hasLinkedParent,
     pendingFocusApprovals,
+    approvalHistory,
     parentInvite,
     approvedParents,
     linkedStudents,
@@ -122,16 +129,22 @@ function AppContent() {
     testAiConnection,
     loadNvidiaModels,
     saveAiConnection,
+    connectServerGemini,
     updateAiConnectionModel,
     activateAiConnection,
     removeAiConnection,
     respondToCoachLog,
     sendGuideCommand,
     applyLiveCoachSync,
+    askFocusCoachQuestion,
+    generateMiniQuiz,
+    analyzeAssignmentWithAi,
+    saveGoalContract,
     accessToken,
     demoGeminiApiKey,
     generateParentCode,
     revokeParentLink,
+    unlinkStudentFromParent,
     redeemParentCode,
     createRoom,
     joinRoomByCode,
@@ -140,14 +153,21 @@ function AppContent() {
     reportRoomMember,
     controlRoomTimer,
     createGroup,
+    updateGroup,
+    deleteGroup,
+    removeStudentFromGroup,
+    fetchTeacherPilotStatsForGroup,
     joinGroupByCode,
     createAssignment,
+    updateAssignment,
+    deleteAssignment,
     submitAssignment,
     gradeSubmission,
     createClassAnnouncement,
     deleteClassAnnouncement,
     addTrialExam,
     deleteTrialExam,
+    updateTargetNet,
     addMistakeCard,
     advanceMistakeCard,
     deleteMistakeCard,
@@ -157,6 +177,21 @@ function AppContent() {
     deleteExamEvent,
     defaultAvailability,
   } = useTimeCoach();
+
+  const { canInstall, isOnline, promptInstall } = usePWAInstall();
+  const {
+    isSupported: remindersSupported,
+    permission: reminderPermission,
+    remindersEnabled,
+    dueSummary: remindersDueSummary,
+    toggleReminders,
+    sendSampleNudgeNow,
+  } = useStudyReminders({
+    blocks,
+    mistakeCards: academicState.mistakeCards,
+    examEvents: academicState.examEvents,
+    enabledForRole: profile?.rol === 'ogrenci',
+  });
 
   const [routePath, setRoutePath] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
@@ -170,10 +205,31 @@ function AppContent() {
     }
     return 'planner';
   });
-  const [communitySection, setCommunitySection] = useState<'rooms' | 'classes'>('rooms');
+  const [communitySection, setCommunitySection] = useState<'rooms' | 'classes'>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        return window.sessionStorage.getItem('timecoach_community_section_v1') === 'classes'
+          ? 'classes'
+          : 'rooms';
+      } catch {
+        return 'rooms';
+      }
+    }
+    return 'rooms';
+  });
   const [activeFocusBlock, setActiveFocusBlock] = useState<StudyBlock | null>(null);
   const [isFocusRunning, setIsFocusRunning] = useState(false);
   const [plannerScrollTrigger, setPlannerScrollTrigger] = useState(0);
+  const skipNextScrollResetRef = useRef(false);
+
+  const handleSetCommunitySection = useCallback((section: 'rooms' | 'classes') => {
+    setCommunitySection(section);
+    try {
+      window.sessionStorage.setItem('timecoach_community_section_v1', section);
+    } catch {
+      // yoksay
+    }
+  }, []);
 
   const navigateToPath = useCallback(
     (targetPath: string, replace = false) => {
@@ -217,9 +273,7 @@ function AppContent() {
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
         clearAllNotifications();
-        const hasDemoSession = Boolean(
-          window.localStorage.getItem('timecoach_active_session_v1')
-        );
+        const hasDemoSession = Boolean(readStoredDemoSession());
         if (authMode === 'unauthenticated' && !hasDemoSession) {
           focusSoundEngine.stop();
           setActiveFocusBlock(null);
@@ -276,6 +330,16 @@ function AppContent() {
       setIsFocusRunning(false);
     }
   }, [activeTab]);
+
+  // Faz 2.1: Giriş, rol paneli veya aktif sekme geçişlerinde sayfayı anında en üste hizala
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (skipNextScrollResetRef.current) {
+      skipNextScrollResetRef.current = false;
+      return;
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, [authMode, profile?.rol, activeTab, parsedRoute.kind]);
 
   if (authMode === 'loading') {
     return (
@@ -418,6 +482,7 @@ function AppContent() {
     if (isFocusRunning) {
       navigateToTab('focus');
     } else {
+      skipNextScrollResetRef.current = true;
       navigateToTab('planner');
       setPlannerScrollTrigger((n) => n + 1);
     }
@@ -441,6 +506,9 @@ function AppContent() {
         onChangeTab={(tab) => navigateToTab(tab)}
         onQuickAction={handleQuickAction}
         focusRunning={isFocusRunning}
+        canInstallPwa={canInstall}
+        onInstallPwa={() => void promptInstall()}
+        isOnline={isOnline}
       />
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 md:py-8 sm:px-6 overflow-x-hidden">
@@ -482,12 +550,15 @@ function AppContent() {
             authMode={authMode}
             linkedStudents={linkedStudents}
             pendingFocusApprovals={pendingFocusApprovals}
+            approvalHistory={approvalHistory}
             isBusy={isBusy}
             onRedeemCode={redeemParentCode}
+            onUnlinkStudent={unlinkStudentFromParent}
             onResolveFocusApproval={resolveParentFocusApproval}
             onResetDemo={resetDemoData}
             onExportData={exportMyData}
             onDeleteAccount={deleteMyAccount}
+            onSaveGoalContract={saveGoalContract}
           />
         ) : profile.rol === 'ogretmen' &&
           canAccessCapability(profile.rol, 'teacher:pilot_stats') ? (
@@ -497,15 +568,23 @@ function AppContent() {
             isBusy={isBusy}
             stats={teacherStats}
             classGroups={classGroups}
+            onSelectPilotGroupFilter={fetchTeacherPilotStatsForGroup}
             onCreateGroup={createGroup}
+            onUpdateGroup={updateGroup}
+            onDeleteGroup={deleteGroup}
+            onRemoveStudentFromGroup={removeStudentFromGroup}
             onJoinGroup={joinGroupByCode}
             onCreateAssignment={createAssignment}
+            onUpdateAssignment={updateAssignment}
+            onDeleteAssignment={deleteAssignment}
             onSubmitAssignment={submitAssignment}
             onGradeSubmission={gradeSubmission}
             onCreateAnnouncement={createClassAnnouncement}
             onDeleteAnnouncement={deleteClassAnnouncement}
             onExportData={exportMyData}
             onDeleteAccount={deleteMyAccount}
+            hasActiveAiProvider={Boolean(activeAiConnection)}
+            onAnalyzeAssignment={analyzeAssignmentWithAi}
           />
         ) : (
           <>
@@ -524,7 +603,7 @@ function AppContent() {
                 onUpdateBlock={updateStudyBlock}
                 onDeleteBlock={removeStudyBlock}
                 onRespondCoach={respondToCoachLog}
-                onSaveAvailabilityAndGenerate={async (haftalikMusaitlik) => {
+                onSaveAvailabilityAndGenerate={async (haftalikMusaitlik, smartBalance) => {
                   await saveProfileAndGeneratePlan({
                     adSoyad: profile.adSoyad,
                     sinifDuzeyi: profile.sinifDuzeyi,
@@ -533,18 +612,29 @@ function AppContent() {
                     oturumSuresiDk: profile.oturumSuresiDk,
                     molaSuresiDk: profile.molaSuresiDk,
                     haftalikMusaitlik,
+                    smartBalance,
                   });
                 }}
                 onOpenCoachTab={() => navigateToTab('coach')}
                 onAddTrialExam={addTrialExam}
                 onDeleteTrialExam={deleteTrialExam}
+                onUpdateTargetNet={updateTargetNet}
                 onAddMistakeCard={addMistakeCard}
                 onAdvanceMistakeCard={advanceMistakeCard}
                 onDeleteMistakeCard={deleteMistakeCard}
                 onScheduleMistakeReview={scheduleMistakeReviewBlock}
+                onGenerateMiniQuiz={generateMiniQuiz}
+                hasActiveAiProvider={Boolean(activeAiConnection)}
                 onUpdateCurriculumStatus={updateCurriculumTopicStatus}
                 onAddExamEvent={addExamEvent}
                 onDeleteExamEvent={deleteExamEvent}
+                remindersSupported={remindersSupported}
+                remindersEnabled={remindersEnabled}
+                reminderPermission={reminderPermission}
+                reminderAlertsCount={remindersDueSummary.totalAlertsCount}
+                nudgePreview={remindersDueSummary.previewNudge}
+                onToggleReminders={toggleReminders}
+                onSendSampleNudge={sendSampleNudgeNow}
               />
             )}
 
@@ -567,6 +657,12 @@ function AppContent() {
                 }}
                 onUpdateSound={updateFocusSound}
                 onRunningChange={setIsFocusRunning}
+                activeAiConnection={activeAiConnection}
+                lastModelUsed={lastModelUsed}
+                onAskQuestion={askFocusCoachQuestion}
+                onAddMistakeCard={addMistakeCard}
+                onGenerateMiniQuiz={generateMiniQuiz}
+                onOpenAiSettings={() => navigateToTab('profile')}
               />
             )}
 
@@ -581,6 +677,7 @@ function AppContent() {
                 guideMessages={guideMessages}
                 defaultAvailability={defaultAvailability}
                 activeAiConnection={activeAiConnection}
+                lastModelUsed={lastModelUsed}
                 accessToken={accessToken}
                 demoGeminiApiKey={demoGeminiApiKey}
                 isBusy={isBusy}
@@ -597,6 +694,8 @@ function AppContent() {
                 onStartFocus={handleStartFocus}
                 onResetDemo={resetDemoData}
                 onOpenSettings={() => navigateToTab('profile')}
+                onAskQuestion={askFocusCoachQuestion}
+                onAddMistakeCard={addMistakeCard}
               />
             )}
 
@@ -620,7 +719,7 @@ function AppContent() {
                       type="button"
                       role="tab"
                       aria-selected={communitySection === 'rooms'}
-                      onClick={() => setCommunitySection('rooms')}
+                      onClick={() => handleSetCommunitySection('rooms')}
                       className={`rounded-full px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                         communitySection === 'rooms'
                           ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
@@ -633,7 +732,7 @@ function AppContent() {
                       type="button"
                       role="tab"
                       aria-selected={communitySection === 'classes'}
-                      onClick={() => setCommunitySection('classes')}
+                      onClick={() => handleSetCommunitySection('classes')}
                       className={`rounded-full px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                         communitySection === 'classes'
                           ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
@@ -667,6 +766,8 @@ function AppContent() {
                     onGradeSubmission={gradeSubmission}
                     onCreateAnnouncement={createClassAnnouncement}
                     onDeleteAnnouncement={deleteClassAnnouncement}
+                    hasActiveAiProvider={Boolean(activeAiConnection)}
+                    onAnalyzeAssignment={analyzeAssignmentWithAi}
                   />
                 )}
               </div>
@@ -679,12 +780,14 @@ function AppContent() {
                 isBusy={isBusy}
                 apiConnections={apiConnections}
                 nvidiaModels={nvidiaModels}
+                serverGeminiConfigured={serverGeminiConfigured}
                 parentInvite={parentInvite}
                 approvedParents={approvedParents}
                 onSaveProfileInfo={saveProfileInfo}
                 onTestAiConnection={testAiConnection}
                 onLoadNvidiaModels={loadNvidiaModels}
                 onSaveAiConnection={saveAiConnection}
+                onConnectServerGemini={connectServerGemini}
                 onUpdateAiModel={updateAiConnectionModel}
                 onActivateAiConnection={activateAiConnection}
                 onRemoveAiConnection={removeAiConnection}

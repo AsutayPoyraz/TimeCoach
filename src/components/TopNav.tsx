@@ -2,7 +2,7 @@
 // 2030 Eğitim Vizyonu üst gezinme çubuğu: Marka ikonu, kapsül sekme navigasyonu,
 // paylaşılan Açık/Koyu Mod & Aa erişilebilirlik kontrolleri ve birincil eylem düğmesi.
 
-import { Calendar, SlidersHorizontal, Sparkles, Timer, User, Users } from 'lucide-react';
+import { Calendar, Download, SlidersHorizontal, Sparkles, Timer, User, Users, WifiOff } from 'lucide-react';
 import type { UserRole } from '../types/timecoach';
 import { ThemeA11yControls } from './ThemeA11yControls';
 
@@ -14,6 +14,9 @@ interface TopNavProps {
   onChangeTab: (tab: ActiveTab) => void;
   onQuickAction: () => void;
   focusRunning: boolean;
+  canInstallPwa?: boolean;
+  onInstallPwa?: () => void;
+  isOnline?: boolean;
 }
 
 const STUDENT_NAV_ITEMS: Array<{
@@ -36,6 +39,9 @@ export function TopNav({
   onChangeTab,
   onQuickAction,
   focusRunning,
+  canInstallPwa = false,
+  onInstallPwa,
+  isOnline = true,
 }: TopNavProps) {
   const navItems: Array<{ id: ActiveTab; label: string; compactSuffix?: string }> =
     role === 'ogrenci'
@@ -103,9 +109,21 @@ export function TopNav({
             })}
           </nav>
 
-          {/* Bölge 3: Tema/Erişilebilirlik + Birincil Eylem */}
+          {/* Bölge 3: Tema/Erişilebilirlik + PWA Yükle + Birincil Eylem */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <ThemeA11yControls />
+
+            {canInstallPwa && onInstallPwa && (
+              <button
+                type="button"
+                onClick={onInstallPwa}
+                aria-label="Uygulamayı cihazına yükle"
+                className="inline-flex items-center gap-1 rounded-lg border border-sky-700 bg-sky-50 px-2.5 py-2 text-[11px] sm:text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-300 whitespace-nowrap shrink-0 min-h-[40px]"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Uygulamayı </span>Yükle
+              </button>
+            )}
 
             <button
               type="button"
@@ -129,6 +147,17 @@ export function TopNav({
             </button>
           </div>
         </div>
+        {!isOnline && (
+          <div
+            role="status"
+            className="border-t border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-[11px] font-semibold text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/35 dark:text-amber-200"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
+              Çevrimdışı mod: Kayıtlı programın ve çalışma kartların yerelde kullanılabilir.
+            </span>
+          </div>
+        )}
       </header>
 
       {/* Mobil sabit alt sekme çubuğu (< 768px, başparmak dostu 5 sekme) */}

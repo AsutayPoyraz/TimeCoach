@@ -16,14 +16,18 @@ import {
   createCoachLog,
   createParentInviteCode,
   createSingleBlock,
+  deleteParentLinkForParent,
   deleteParentLinkForStudent,
   deleteStudyBlock,
   deleteUserApiConnection,
   getActiveDecryptedApiConnection,
+  getGoalContractByStudent,
   getLinkedStudentsForParent,
   getStudentParentLinks,
   getTeacherPilotStats,
+  getUserAcademicToolkit,
   getUserWorkspaceData,
+  isParentLinkedToStudent,
   listUserApiConnections,
   recordFocusSession,
   redeemParentInviteCode,
@@ -32,48 +36,70 @@ import {
   updateApiConnectionModel,
   updateCoachLogFeedback,
   updateStudyBlock,
+  upsertGoalContract,
+  upsertUserAcademicToolkit,
 } from './src/db/studyRepository.ts';
 import {
   createClassAssignment,
   createClassGroup,
   createFocusApprovalRequest,
   createFocusRoom,
+  deleteClassAssignment,
+  deleteClassGroup,
   ensureAndListPresetMessages,
+  getAssignmentWithSubmissionsForTeacher,
   getFocusRoomDetail,
   getLinkedParentIdsForStudent,
   gradeAssignmentSubmission,
   joinClassGroupByCode,
   joinFocusRoomByCode,
   listClassGroupsForUser,
+  listFocusApprovalHistoryForParent,
   listMyFocusRooms,
   listPendingFocusApprovalsForParent,
   listPendingFocusApprovalsForStudent,
   moderateRoomMember,
   postRoomMessage,
+  removeClassGroupMember,
   reportRoomMember,
   resolveFocusApprovalRequest,
   submitAssignmentAnswer,
+  updateClassAssignment,
+  updateClassGroupName,
 } from './src/db/communityRepository.ts';
 import {
   buildCoachRecoveryBlock,
   generateWeeklySchedule,
 } from './src/utils/planner.ts';
+import {
+  buildAssignmentAiReviewHeuristic,
+  buildDeterministicMiniQuiz,
+  buildSmartBoostFromAcademicState,
+  parseAssignmentAiReviewJson,
+  parseMiniQuizJsonResponse,
+} from './src/utils/academicFeatures.ts';
 import { analyzeLast7Days, buildCoachPrompt } from './src/utils/coach.ts';
 import { applyScheduleOperations, buildGuidePrompt } from './src/utils/guide.ts';
+import { validateTeacherGradeInput } from './src/utils/gradingValidation.ts';
 import {
-  addGroupAnnouncement,
-  getRoomTimerState,
-  listGroupAnnouncements,
-  mutateRoomTimerState,
-  removeGroupAnnouncement,
+  addGroupAnnouncementDb,
+  getRoomTimerStateDb,
+  listGroupAnnouncementsDb,
+  mutateRoomTimerStateDb,
+  removeGroupAnnouncementDb,
 } from './src/lib/roomAndClassStore.ts';
 import {
   checkAndIncrementDailyLimit,
   fetchNvidiaModels,
-  generateWithUserProvider,
+  generateWithUserProviderDetailed,
   parseGuideJsonResponse,
   testProviderConnection,
 } from './src/lib/aiProviders.ts';
+import {
+  AI_PROVIDER_CATALOG,
+  DEFAULT_LIVE_MODEL,
+  LIVE_COACH_MODELS,
+} from './src/utils/aiCatalog.ts';
 import { attachWebSocketHub, disconnectUserSockets, emitToUsers } from './src/lib/wsHub.ts';
 import { createLiveCoachWebSocketServer } from './src/lib/liveCoachBridge.ts';
 import { getSupabaseAdmin } from './src/lib/supabase-admin.ts';
@@ -81,9 +107,11 @@ import { buildKvkkExportPayload, sanitizePublicErrorMessage } from './src/utils/
 import { DEFAULT_AVAILABILITY } from './src/utils/demoSeed.ts';
 import type {
   AiProviderName,
+  ClassAssignmentSubmission,
   CoachFeedback,
   FocusSession,
   FocusSoundType,
+  MistakeReason,
   StudyBlock,
   UserRole,
   WeeklyAnalysis,
@@ -95,6 +123,55 @@ const __dirname = path.dirname(__filename);
 const VALID_PROVIDERS: AiProviderName[] = ['nvidia', 'gemini', 'groq', 'evren'];
 const VALID_SOUNDS: FocusSoundType[] = ['sessiz', 'yagmur', 'kafe', 'sinav_ortami'];
 const SAFE_MEDIA_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+const SERVER_GEMINI_SENTINEL = '__MANAGED_SERVER_GEMINI__';
+
+function getConfiguredServerGeminiKey(): string | null {
+  const rawKey = process.env.GEMINI_API_KEY?.trim();
+  if (!rawKey || rawKey === 'MY_GEMINI_API_KEY' || rawKey.length < 10) {
+    return null;
+  }
+  return rawKey;
+}
+
+function resolveEffectiveConnection(
+  activeProvider: { saglayici: AiProviderName; seciliModel: string | null; apiKey: string } | null,
+  reqBody: { useServerKey?: unknown; model?: unknown } | undefined
+): { saglayici: AiProviderName; seciliModel: string | null; apiKey: string } | null {
+  const requestedModel =
+    typeof reqBody?.model === 'string' && reqBody.model.trim()
+      ? reqBody.model.trim()
+      : null;
+
+  if (activeProvider) {
+    if (activeProvider.apiKey === SERVER_GEMINI_SENTINEL) {
+      const serverKey = getConfiguredServerGeminiKey();
+      if (!serverKey) return null;
+      return {
+        saglayici: activeProvider.saglayici,
+        seciliModel: requestedModel ?? activeProvider.seciliModel,
+        apiKey: serverKey,
+      };
+    }
+    return {
+      saglayici: activeProvider.saglayici,
+      seciliModel: requestedModel ?? activeProvider.seciliModel,
+      apiKey: activeProvider.apiKey,
+    };
+  }
+
+  if (reqBody?.useServerKey === true) {
+    const serverKey = getConfiguredServerGeminiKey();
+    if (serverKey) {
+      return {
+        saglayici: 'gemini',
+        seciliModel: requestedModel ?? AI_PROVIDER_CATALOG.gemini.defaultModel,
+        apiKey: serverKey,
+      };
+    }
+  }
+
+  return null;
+}
 
 function isSafeAttachmentDataUrl(dataUrl: unknown): dataUrl is string {
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return false;
@@ -167,9 +244,13 @@ async function startServer() {
   });
 
   app.get('/api/live-coach/status', (_req, res) => {
-    const rawKey = process.env.GEMINI_API_KEY?.trim();
-    const serverGeminiConfigured = Boolean(rawKey && rawKey !== 'MY_GEMINI_API_KEY' && rawKey.length >= 10);
-    res.json({ serverGeminiConfigured, model: 'gemini-2.5-flash-native-audio-preview-12-2025' });
+    const serverGeminiConfigured = Boolean(getConfiguredServerGeminiKey());
+    res.json({
+      serverGeminiConfigured,
+      model: DEFAULT_LIVE_MODEL,
+      liveModels: LIVE_COACH_MODELS,
+      geminiModels: AI_PROVIDER_CATALOG.gemini.models,
+    });
   });
 
   // C2: 25 hazır mesaj (API anahtarı olmadan erişilebilir)
@@ -203,11 +284,16 @@ async function startServer() {
         telefon: body.telefon,
       });
 
-      const [workspace, linkedParentIds, pendingApprovals] = await Promise.all([
-        getUserWorkspaceData(user.id),
-        user.rol === 'ogrenci' ? getLinkedParentIdsForStudent(user.id) : Promise.resolve([]),
-        user.rol === 'ogrenci' ? listPendingFocusApprovalsForStudent(user.id) : Promise.resolve([]),
-      ]);
+      const [workspace, linkedParentIds, pendingApprovals, academicState, goalContract] =
+        await Promise.all([
+          getUserWorkspaceData(user.id),
+          user.rol === 'ogrenci' ? getLinkedParentIdsForStudent(user.id) : Promise.resolve([]),
+          user.rol === 'ogrenci'
+            ? listPendingFocusApprovalsForStudent(user.id)
+            : Promise.resolve([]),
+          user.rol === 'ogrenci' ? getUserAcademicToolkit(user.id) : Promise.resolve(null),
+          user.rol === 'ogrenci' ? getGoalContractByStudent(user.id) : Promise.resolve(null),
+        ]);
 
       const blocks = workspace.blocks.map(serializeBlock);
       const sessions = workspace.sessions.map(serializeSession);
@@ -236,6 +322,8 @@ async function startServer() {
         analysis,
         hasLinkedParent: linkedParentIds.length > 0,
         pendingFocusApprovals: pendingApprovals,
+        academicState,
+        goalContract,
       });
     } catch (error) {
       res.status(500).json({
@@ -246,6 +334,34 @@ async function startServer() {
 
   app.get('/api/me', requireAuth, handleSyncProfile);
   app.post('/api/me/sync', requireAuth, handleSyncProfile);
+
+  // Akademik Araç Takımı Kalıcı Senkronizasyonu (Deneme Netleri, Yanlış Kutusu, Müfredat, Takvim, Hedef Net)
+  app.get('/api/academic/state', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
+      if (!enforceRole(user.rol, ['ogrenci'], res)) return;
+      const academicState = await getUserAcademicToolkit(user.id);
+      res.json({ academicState });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Akademik veriler alınamadı.'),
+      });
+    }
+  });
+
+  app.put('/api/academic/state', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
+      if (!enforceRole(user.rol, ['ogrenci'], res)) return;
+      const payload = req.body?.academicState ?? req.body;
+      const saved = await upsertUserAcademicToolkit(user.id, payload);
+      res.json({ academicState: saved });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Akademik veriler kaydedilemedi.'),
+      });
+    }
+  });
 
   // 2. Profil, sınıf seviyesi (1-12 + Mezun) ve odak sesi tercihi güncelle
   app.put('/api/me', requireAuth, async (req: AuthRequest, res) => {
@@ -422,12 +538,19 @@ async function startServer() {
         haftalikMusaitlik: availability,
       });
 
+      const smartBalance = req.body?.smartBalance === true;
+      const academicState = smartBalance ? await getUserAcademicToolkit(user.id) : null;
+      const smartBoost = smartBalance
+        ? buildSmartBoostFromAcademicState(academicState)
+        : undefined;
+
       const drafts = generateWeeklySchedule({
         availability,
         gunlukHedefDk,
         oturumSuresiDk,
         molaSuresiDk,
         includePastDays: false,
+        smartBoost,
       });
 
       await replacePendingRuleBlocks(user.id, drafts);
@@ -694,8 +817,11 @@ async function startServer() {
         res.status(403).json({ error: 'Bu işlem yalnızca veli hesapları içindir.' });
         return;
       }
-      const requests = await listPendingFocusApprovalsForParent(user.id);
-      res.json({ requests });
+      const [requests, history] = await Promise.all([
+        listPendingFocusApprovalsForParent(user.id),
+        listFocusApprovalHistoryForParent(user.id),
+      ]);
+      res.json({ requests, history });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Onay istekleri alınamadı.';
       res.status(500).json({ error: msg });
@@ -743,9 +869,12 @@ async function startServer() {
         },
       });
 
-      const requests = await listPendingFocusApprovalsForParent(user.id);
-      const students = await getLinkedStudentsForParent(user.id);
-      res.json({ requests, students, decision });
+      const [requests, history, students] = await Promise.all([
+        listPendingFocusApprovalsForParent(user.id),
+        listFocusApprovalHistoryForParent(user.id),
+        getLinkedStudentsForParent(user.id),
+      ]);
+      res.json({ requests, history, students, decision });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Onay isteği yanıtlanamadı.';
       res.status(500).json({ error: msg });
@@ -773,19 +902,34 @@ async function startServer() {
   app.post('/api/ai-connections/test', async (req, res) => {
     try {
       const saglayici = req.body?.saglayici as AiProviderName | undefined;
-      const apiKey = req.body?.apiKey as string | undefined;
+      const rawApiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : '';
+      const useServerKey = req.body?.useServerKey === true;
       const model = typeof req.body?.model === 'string' ? req.body.model : null;
 
       if (!saglayici || !VALID_PROVIDERS.includes(saglayici)) {
         res.status(400).json({ ok: false, message: 'Geçersiz sağlayıcı seçimi.' });
         return;
       }
-      if (!apiKey || apiKey.trim().length < 6) {
+
+      let effectiveKey = rawApiKey.trim();
+      if (saglayici === 'gemini' && useServerKey && !effectiveKey) {
+        const serverKey = getConfiguredServerGeminiKey();
+        if (!serverKey) {
+          res.status(400).json({
+            ok: false,
+            message: 'Sunucuda hazır Gemini API anahtarı yapılandırılmamış ❌',
+          });
+          return;
+        }
+        effectiveKey = serverKey;
+      }
+
+      if (!effectiveKey || effectiveKey.length < 6) {
         res.status(400).json({ ok: false, message: 'Bağlantı başarısız, anahtarı kontrol edin ❌' });
         return;
       }
 
-      const result = await testProviderConnection({ provider: saglayici, apiKey, model });
+      const result = await testProviderConnection({ provider: saglayici, apiKey: effectiveKey, model });
       res.json(result);
     } catch (error) {
       res.status(500).json({
@@ -813,14 +957,23 @@ async function startServer() {
       const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
       if (!enforceRole(user.rol, ['ogrenci'], res)) return;
       const saglayici = req.body?.saglayici as AiProviderName | undefined;
-      const apiKey = req.body?.apiKey;
+      const rawApiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : '';
+      const useServerKey = req.body?.useServerKey === true;
       const seciliModel = typeof req.body?.seciliModel === 'string' ? req.body.seciliModel : null;
 
       if (!saglayici || !VALID_PROVIDERS.includes(saglayici)) {
         res.status(400).json({ error: 'Geçerli bir AI sağlayıcı seçin (nvidia, gemini, groq veya evren).' });
         return;
       }
-      if (typeof apiKey !== 'string' || apiKey.trim().length < 8) {
+
+      let storedKey = rawApiKey.trim();
+      if (saglayici === 'gemini' && useServerKey && !storedKey) {
+        if (!getConfiguredServerGeminiKey()) {
+          res.status(400).json({ error: 'Sunucuda hazır Gemini bağlantısı yapılandırılmamış.' });
+          return;
+        }
+        storedKey = SERVER_GEMINI_SENTINEL;
+      } else if (storedKey.length < 8) {
         res.status(400).json({ error: 'Geçerli bir API anahtarı girin.' });
         return;
       }
@@ -828,7 +981,7 @@ async function startServer() {
       await saveUserApiConnection({
         userId: user.id,
         saglayici,
-        rawApiKey: apiKey,
+        rawApiKey: storedKey,
         seciliModel,
       });
 
@@ -918,7 +1071,10 @@ async function startServer() {
     try {
       const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
       if (!enforceRole(user.rol, ['ogrenci'], res)) return;
-      const activeProvider = await getActiveDecryptedApiConnection(user.id);
+      const activeProvider = resolveEffectiveConnection(
+        await getActiveDecryptedApiConnection(user.id),
+        req.body
+      );
 
       if (!activeProvider) {
         res.status(400).json({
@@ -943,7 +1099,7 @@ async function startServer() {
       const mode = req.body?.mode === 'optimize' ? 'optimize' : 'coaching';
 
       const prompt = buildCoachPrompt({ analysis, user, mode });
-      const message = await generateWithUserProvider({
+      const { text: message, modelUsed } = await generateWithUserProviderDetailed({
         provider: activeProvider.saglayici,
         model: activeProvider.seciliModel,
         apiKey: activeProvider.apiKey,
@@ -964,6 +1120,7 @@ async function startServer() {
           olusturulmaZamani: (savedLog.olusturulmaZamani ?? new Date()).toISOString(),
         },
         analysis,
+        modelUsed,
       });
     } catch (error) {
       const msg = sanitizePublicErrorMessage(error, 'AI Koç yanıtı üretilemedi.');
@@ -1013,7 +1170,10 @@ async function startServer() {
     try {
       const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
       if (!enforceRole(user.rol, ['ogrenci'], res)) return;
-      const activeProvider = await getActiveDecryptedApiConnection(user.id);
+      const activeProvider = resolveEffectiveConnection(
+        await getActiveDecryptedApiConnection(user.id),
+        req.body
+      );
 
       if (!activeProvider) {
         res.status(400).json({
@@ -1044,7 +1204,7 @@ async function startServer() {
         blocks: currentBlocks,
       });
 
-      const raw = await generateWithUserProvider({
+      const { text: raw, modelUsed } = await generateWithUserProviderDetailed({
         provider: activeProvider.saglayici,
         model: activeProvider.seciliModel,
         apiKey: activeProvider.apiKey,
@@ -1072,6 +1232,7 @@ async function startServer() {
             ? mutation.summary
             : null,
         blocks: refreshed.blocks.map(serializeBlock),
+        modelUsed,
       });
     } catch (error) {
       const msg = sanitizePublicErrorMessage(error, 'AI sohbet yanıtı üretilemedi.');
@@ -1087,7 +1248,10 @@ async function startServer() {
     try {
       const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
       if (!enforceRole(user.rol, ['ogrenci'], res)) return;
-      const activeProvider = await getActiveDecryptedApiConnection(user.id);
+      const activeProvider = resolveEffectiveConnection(
+        await getActiveDecryptedApiConnection(user.id),
+        req.body
+      );
       if (!activeProvider) {
         res.status(400).json({
           code: 'NO_AI_PROVIDER',
@@ -1125,7 +1289,7 @@ async function startServer() {
         return;
       }
 
-      const answer = await generateWithUserProvider({
+      const { text: answer, modelUsed } = await generateWithUserProviderDetailed({
         provider: activeProvider.saglayici,
         model: activeProvider.seciliModel,
         apiKey: activeProvider.apiKey,
@@ -1136,7 +1300,7 @@ async function startServer() {
 
       // Gizlilik: mediaPayload yalnızca bellek içi işlem gördü, hiçbir yere yazılmadan serbest bırakılır.
       mediaPayload = null;
-      res.json({ answer });
+      res.json({ answer, modelUsed });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Soru yanıtlanamadı.';
       res.status(502).json({ error: msg });
@@ -1153,9 +1317,15 @@ async function startServer() {
       const mode = req.body?.mode === 'optimize' ? 'optimize' : 'coaching';
       const provider = req.body?.provider as AiProviderName | undefined;
       const model = typeof req.body?.model === 'string' ? req.body.model : null;
-      const apiKey = req.body?.apiKey as string | undefined;
+      const rawApiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : '';
+      const useServerKey = req.body?.useServerKey === true;
 
-      if (!provider || !VALID_PROVIDERS.includes(provider) || !apiKey?.trim()) {
+      let effectiveKey = rawApiKey.trim();
+      if (provider === 'gemini' && useServerKey && !effectiveKey) {
+        effectiveKey = getConfiguredServerGeminiKey() ?? '';
+      }
+
+      if (!provider || !VALID_PROVIDERS.includes(provider) || !effectiveKey) {
         res.status(400).json({
           code: 'NO_AI_PROVIDER',
           error: 'AI koçluk için ayarlardan bir sağlayıcı bağlaman gerekiyor.',
@@ -1183,13 +1353,13 @@ async function startServer() {
         mode,
       });
 
-      const message = await generateWithUserProvider({
+      const { text: message, modelUsed } = await generateWithUserProviderDetailed({
         provider,
         model,
-        apiKey,
+        apiKey: effectiveKey,
         ...prompt,
       });
-      res.json({ message });
+      res.json({ message, modelUsed });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Yapay zekâ koçu yanıt üretemedi.';
       res.status(502).json({ error: msg });
@@ -1200,11 +1370,17 @@ async function startServer() {
     try {
       const provider = req.body?.provider as AiProviderName | undefined;
       const model = typeof req.body?.model === 'string' ? req.body.model : null;
-      const apiKey = req.body?.apiKey as string | undefined;
+      const rawApiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : '';
+      const useServerKey = req.body?.useServerKey === true;
       const message = req.body?.message as string | undefined;
       const blocks = Array.isArray(req.body?.blocks) ? (req.body.blocks as StudyBlock[]) : [];
 
-      if (!provider || !VALID_PROVIDERS.includes(provider) || !apiKey?.trim()) {
+      let effectiveKey = rawApiKey.trim();
+      if (provider === 'gemini' && useServerKey && !effectiveKey) {
+        effectiveKey = getConfiguredServerGeminiKey() ?? '';
+      }
+
+      if (!provider || !VALID_PROVIDERS.includes(provider) || !effectiveKey) {
         res.status(400).json({
           code: 'NO_AI_PROVIDER',
           error: 'AI koçluk için ayarlardan bir sağlayıcı bağlaman gerekiyor.',
@@ -1223,16 +1399,17 @@ async function startServer() {
       }
 
       const prompt = buildGuidePrompt({ userMessage: message.trim().slice(0, 600), blocks });
-      const raw = await generateWithUserProvider({
+      const { text: raw, modelUsed } = await generateWithUserProviderDetailed({
         provider,
         model,
-        apiKey,
+        apiKey: effectiveKey,
         ...prompt,
       });
       const parsed = parseGuideJsonResponse(raw);
       res.json({
         reply: parsed.reply,
         operations: parsed.operations,
+        modelUsed,
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'AI Rehber yanıt üretemedi.';
@@ -1244,13 +1421,19 @@ async function startServer() {
     try {
       const provider = req.body?.provider as AiProviderName | undefined;
       const model = typeof req.body?.model === 'string' ? req.body.model : null;
-      const apiKey = req.body?.apiKey as string | undefined;
+      const rawApiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : '';
+      const useServerKey = req.body?.useServerKey === true;
       const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
       const subject = typeof req.body?.subject === 'string' ? req.body.subject.trim() : 'Ders';
       const mediaMime = req.body?.mediaMimeType;
       const mediaBase64 = req.body?.mediaBase64;
 
-      if (!provider || !VALID_PROVIDERS.includes(provider) || !apiKey?.trim()) {
+      let effectiveKey = rawApiKey.trim();
+      if (provider === 'gemini' && useServerKey && !effectiveKey) {
+        effectiveKey = getConfiguredServerGeminiKey() ?? '';
+      }
+
+      if (!provider || !VALID_PROVIDERS.includes(provider) || !effectiveKey) {
         res.status(400).json({
           code: 'NO_AI_PROVIDER',
           error: 'AI koçluk için ayarlardan bir sağlayıcı bağlaman gerekiyor.',
@@ -1282,19 +1465,161 @@ async function startServer() {
         return;
       }
 
-      const answer = await generateWithUserProvider({
+      const { text: answer, modelUsed } = await generateWithUserProviderDetailed({
         provider,
         model,
-        apiKey,
+        apiKey: effectiveKey,
         systemInstruction: `Sen lise öğrencisinin odak oturumundaki sabırlı ders koçusun (${subject}). Adım adım Türkçe anlat.`,
         userPrompt: question || 'Eklenen soruyu adım adım çöz ve mantığını açıkla.',
         media: mediaPayload,
       });
       mediaPayload = null;
-      res.json({ answer });
+      res.json({ answer, modelUsed });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Soru yanıtlanamadı.';
       res.status(502).json({ error: msg });
+    }
+  });
+
+  // Madde 5: Aktif Geri Çağırma & Konu Pekiştirme Mini Quizi (Oturumlu + Demo)
+  app.post('/api/coach/mini-quiz', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
+      if (!enforceRole(user.rol, ['ogrenci'], res)) return;
+      const dersAdi =
+        typeof req.body?.dersAdi === 'string' && req.body.dersAdi.trim()
+          ? req.body.dersAdi.trim().slice(0, 60)
+          : 'Matematik';
+      const konu =
+        typeof req.body?.konu === 'string' && req.body.konu.trim()
+          ? req.body.konu.trim().slice(0, 140)
+          : 'Temel Kavramlar';
+      const notMetni = typeof req.body?.notMetni === 'string' ? req.body.notMetni.slice(0, 500) : '';
+      const hataNedeni = req.body?.hataNedeni as MistakeReason | undefined;
+      const useAi = req.body?.useAi === true;
+
+      if (!useAi) {
+        res.json({
+          topic: konu,
+          dersAdi,
+          questions: buildDeterministicMiniQuiz({ dersAdi, konu, notMetni, hataNedeni }),
+          source: 'card_fallback' as const,
+        });
+        return;
+      }
+
+      const activeProvider = resolveEffectiveConnection(
+        await getActiveDecryptedApiConnection(user.id),
+        req.body
+      );
+      if (!activeProvider) {
+        res.status(400).json({
+          code: 'NO_AI_PROVIDER',
+          error: 'AI destekli mini quiz için ayarlardan bir sağlayıcı bağlaman gerekiyor.',
+        });
+        return;
+      }
+
+      const rate = checkAndIncrementDailyLimit(`user:${user.id}`);
+      if (!rate.allowed) {
+        res.status(429).json({ error: 'Günlük AI kullanım limitine ulaşıldı.' });
+        return;
+      }
+
+      const { text: raw, modelUsed } = await generateWithUserProviderDetailed({
+        provider: activeProvider.saglayici,
+        model: activeProvider.seciliModel,
+        apiKey: activeProvider.apiKey,
+        systemInstruction:
+          'Sen aktif geri çağırma odaklı bir soru yazarısın. YALNIZCA geçerli JSON döndür: {"questions":[{"soru":"...","secenekler":["A","B","C","D"],"dogruIndex":0,"aciklama":"..."}]}. Tam 3 kısa, öğretici Türkçe çoktan seçmeli soru üret.',
+        userPrompt: `Ders: ${dersAdi}\nKonu: ${konu}\nÖğrenci Notu: ${notMetni || 'Genel pekiştirme'}`,
+        maxTokens: 900,
+      });
+
+      const parsed = parseMiniQuizJsonResponse(raw, { dersAdi, konu, notMetni, hataNedeni });
+      res.json({
+        topic: konu,
+        dersAdi,
+        questions: parsed.questions,
+        source: parsed.usedFallback ? ('card_fallback' as const) : ('ai' as const),
+        modelUsed,
+      });
+    } catch (error) {
+      res.status(502).json({
+        error: sanitizePublicErrorMessage(error, 'Mini quiz oluşturulamadı.'),
+      });
+    }
+  });
+
+  app.post('/api/coach/mini-quiz-preview', async (req, res) => {
+    try {
+      const dersAdi =
+        typeof req.body?.dersAdi === 'string' && req.body.dersAdi.trim()
+          ? req.body.dersAdi.trim().slice(0, 60)
+          : 'Matematik';
+      const konu =
+        typeof req.body?.konu === 'string' && req.body.konu.trim()
+          ? req.body.konu.trim().slice(0, 140)
+          : 'Temel Kavramlar';
+      const notMetni = typeof req.body?.notMetni === 'string' ? req.body.notMetni.slice(0, 500) : '';
+      const hataNedeni = req.body?.hataNedeni as MistakeReason | undefined;
+      const useAi = req.body?.useAi === true;
+
+      if (!useAi) {
+        res.json({
+          topic: konu,
+          dersAdi,
+          questions: buildDeterministicMiniQuiz({ dersAdi, konu, notMetni, hataNedeni }),
+          source: 'card_fallback' as const,
+        });
+        return;
+      }
+
+      const provider = req.body?.provider as AiProviderName | undefined;
+      const model = typeof req.body?.model === 'string' ? req.body.model : null;
+      const rawApiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : '';
+      const useServerKey = req.body?.useServerKey === true;
+      let effectiveKey = rawApiKey.trim();
+      if (provider === 'gemini' && useServerKey && !effectiveKey) {
+        effectiveKey = getConfiguredServerGeminiKey() ?? '';
+      }
+
+      if (!provider || !VALID_PROVIDERS.includes(provider) || !effectiveKey) {
+        res.status(400).json({
+          code: 'NO_AI_PROVIDER',
+          error: 'AI destekli mini quiz için ayarlardan bir sağlayıcı bağlaman gerekiyor.',
+        });
+        return;
+      }
+
+      const rate = checkAndIncrementDailyLimit(`demo:${req.ip || 'local'}`);
+      if (!rate.allowed) {
+        res.status(429).json({ error: 'Günlük demo AI limiti doldu.' });
+        return;
+      }
+
+      const { text: raw, modelUsed } = await generateWithUserProviderDetailed({
+        provider,
+        model,
+        apiKey: effectiveKey,
+        systemInstruction:
+          'Sen aktif geri çağırma odaklı bir soru yazarısın. YALNIZCA geçerli JSON döndür: {"questions":[{"soru":"...","secenekler":["A","B","C","D"],"dogruIndex":0,"aciklama":"..."}]}. Tam 3 Türkçe çoktan seçmeli soru üret.',
+        userPrompt: `Ders: ${dersAdi}\nKonu: ${konu}\nÖğrenci Notu: ${notMetni || 'Genel pekiştirme'}`,
+        maxTokens: 900,
+      });
+
+      const parsed = parseMiniQuizJsonResponse(raw, { dersAdi, konu, notMetni, hataNedeni });
+      res.json({
+        topic: konu,
+        dersAdi,
+        questions: parsed.questions,
+        source: parsed.usedFallback ? ('card_fallback' as const) : ('ai' as const),
+        modelUsed,
+      });
+    } catch (error) {
+      res.status(502).json({
+        error: sanitizePublicErrorMessage(error, 'Mini quiz oluşturulamadı.'),
+      });
     }
   });
 
@@ -1385,11 +1710,40 @@ async function startServer() {
     }
   });
 
+  app.delete('/api/parent/students/:baglantiId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'veli@timecoach.app');
+      if (!enforceRole(user.rol, ['veli'], res)) return;
+      const baglantiId = Number(req.params.baglantiId);
+      if (!Number.isInteger(baglantiId)) {
+        res.status(400).json({ error: 'Geçersiz bağlantı kimliği.' });
+        return;
+      }
+      await deleteParentLinkForParent(user.id, baglantiId);
+      const [students, requests, history] = await Promise.all([
+        getLinkedStudentsForParent(user.id),
+        listPendingFocusApprovalsForParent(user.id),
+        listFocusApprovalHistoryForParent(user.id),
+      ]);
+      res.json({ students, requests, history });
+    } catch (error) {
+      const msg = sanitizePublicErrorMessage(error, 'Öğrenci bağlantısı kaldırılamadı.');
+      res.status(500).json({ error: msg });
+    }
+  });
+
   app.get('/api/teacher/pilot-stats', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
       if (!enforceRole(user.rol, ['ogretmen'], res)) return;
-      const stats = await getTeacherPilotStats(user.id);
+      const rawGroupId = req.query.grupId;
+      const parsedGroupId =
+        typeof rawGroupId === 'string' && rawGroupId.trim() && rawGroupId !== 'all'
+          ? Number(rawGroupId)
+          : undefined;
+      const validGroupId =
+        parsedGroupId !== undefined && Number.isInteger(parsedGroupId) ? parsedGroupId : undefined;
+      const stats = await getTeacherPilotStats(user.id, validGroupId);
       res.json({ stats });
     } catch (error) {
       const msg = sanitizePublicErrorMessage(error, 'Pilot verileri alınamadı.');
@@ -1406,13 +1760,15 @@ async function startServer() {
       const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
       if (!enforceRole(user.rol, ['ogrenci'], res)) return;
       const rawRooms = await listMyFocusRooms(user.id);
-      const rooms = rawRooms.map((room) => ({
-        ...room,
-        timer: getRoomTimerState(
-          room.odaId,
-          room.members.filter((m) => m.onayDurumu === 'onaylandi').length
-        ),
-      }));
+      const rooms = await Promise.all(
+        rawRooms.map(async (room) => ({
+          ...room,
+          timer: await getRoomTimerStateDb(
+            room.odaId,
+            room.members.filter((m) => m.onayDurumu === 'onaylandi').length
+          ),
+        }))
+      );
       res.json({ rooms });
     } catch (error) {
       const msg = sanitizePublicErrorMessage(error, 'Odak odaları alınamadı.');
@@ -1523,10 +1879,13 @@ async function startServer() {
       let aiReply: string | null = null;
       if (askAi || content.trim().toLowerCase().startsWith('@ai')) {
         const cleanQ = content.trim().replace(/^@ai\s*/i, '').trim() || content.trim();
-        const activeProvider = await getActiveDecryptedApiConnection(user.id);
+        const activeProvider = resolveEffectiveConnection(
+          await getActiveDecryptedApiConnection(user.id),
+          req.body
+        );
         if (activeProvider) {
           try {
-            aiReply = await generateWithUserProvider({
+            const result = await generateWithUserProviderDetailed({
               provider: activeProvider.saglayici,
               model: activeProvider.seciliModel,
               apiKey: activeProvider.apiKey,
@@ -1535,6 +1894,7 @@ async function startServer() {
               userPrompt: cleanQ,
               maxTokens: 320,
             });
+            aiReply = result.text;
           } catch (err) {
             aiReply = `AI yanıtı üretilemedi: ${sanitizePublicErrorMessage(
               err,
@@ -1616,7 +1976,7 @@ async function startServer() {
       }
 
       const approvedMembers = detail.members.filter((m) => m.onayDurumu === 'onaylandi');
-      const timer = mutateRoomTimerState({
+      const timer = await mutateRoomTimerStateDb({
         odaId,
         actorName: user.adSoyad,
         action,
@@ -1641,15 +2001,21 @@ async function startServer() {
   // D4: SINIF / DERSHANE GRUPLARI VE ÖDEVLER
   // ==========================================
 
+  const listHydratedGroups = async (userId: number, role: 'ogrenci' | 'ogretmen') => {
+    const rawGroups = await listClassGroupsForUser(userId, role);
+    return Promise.all(
+      rawGroups.map(async (g) => ({
+        ...g,
+        announcements: await listGroupAnnouncementsDb(g.grupId),
+      }))
+    );
+  };
+
   app.get('/api/groups', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
       if (!enforceRole(user.rol, ['ogrenci', 'ogretmen'], res)) return;
-      const rawGroups = await listClassGroupsForUser(user.id, user.rol as UserRole);
-      const groups = rawGroups.map((g) => ({
-        ...g,
-        announcements: listGroupAnnouncements(g.grupId),
-      }));
+      const groups = await listHydratedGroups(user.id, user.rol as 'ogrenci' | 'ogretmen');
       res.json({ groups });
     } catch (error) {
       const msg = sanitizePublicErrorMessage(error, 'Sınıf grupları alınamadı.');
@@ -1679,7 +2045,7 @@ async function startServer() {
         return;
       }
 
-      addGroupAnnouncement({
+      await addGroupAnnouncementDb({
         grupId,
         yazarAdSoyad: user.adSoyad,
         baslik,
@@ -1688,10 +2054,7 @@ async function startServer() {
         pinned: true,
       });
 
-      const groups = teacherGroups.map((g) => ({
-        ...g,
-        announcements: listGroupAnnouncements(g.grupId),
-      }));
+      const groups = await listHydratedGroups(user.id, 'ogretmen');
       res.status(201).json({ groups });
     } catch (error) {
       const msg = sanitizePublicErrorMessage(error, 'Sınıf duyurusu kaydedilemedi.');
@@ -1714,11 +2077,8 @@ async function startServer() {
         res.status(403).json({ error: 'Bu sınıf grubunun duyurularını yönetme yetkiniz yok.' });
         return;
       }
-      removeGroupAnnouncement(grupId, duyuruId);
-      const groups = teacherGroups.map((g) => ({
-        ...g,
-        announcements: listGroupAnnouncements(g.grupId),
-      }));
+      await removeGroupAnnouncementDb(grupId, duyuruId);
+      const groups = await listHydratedGroups(user.id, 'ogretmen');
       res.json({ groups });
     } catch (error) {
       const msg = sanitizePublicErrorMessage(error, 'Sınıf duyurusu kaldırılamadı.');
@@ -1739,11 +2099,67 @@ async function startServer() {
         return;
       }
       await createClassGroup({ ogretmenUserId: user.id, grupAdi: grupAdi.trim().slice(0, 80) });
-      const groups = await listClassGroupsForUser(user.id, 'ogretmen');
+      const groups = await listHydratedGroups(user.id, 'ogretmen');
       res.status(201).json({ groups });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Sınıf grubu oluşturulamadı.';
       res.status(500).json({ error: msg });
+    }
+  });
+
+  app.patch('/api/groups/:grupId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const grupId = Number(req.params.grupId);
+      const grupAdi = req.body?.grupAdi;
+      if (!Number.isInteger(grupId) || typeof grupAdi !== 'string' || !grupAdi.trim()) {
+        res.status(400).json({ error: 'Geçerli sınıf grubu ve sınıf adı zorunludur.' });
+        return;
+      }
+      await updateClassGroupName({ ogretmenUserId: user.id, grupId, grupAdi });
+      const groups = await listHydratedGroups(user.id, 'ogretmen');
+      res.json({ groups });
+    } catch (error) {
+      const msg = sanitizePublicErrorMessage(error, 'Sınıf grubu güncellenemedi.');
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/groups/:grupId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const grupId = Number(req.params.grupId);
+      if (!Number.isInteger(grupId)) {
+        res.status(400).json({ error: 'Geçersiz sınıf grubu kimliği.' });
+        return;
+      }
+      await deleteClassGroup({ ogretmenUserId: user.id, grupId });
+      const groups = await listHydratedGroups(user.id, 'ogretmen');
+      res.json({ groups });
+    } catch (error) {
+      const msg = sanitizePublicErrorMessage(error, 'Sınıf grubu silinemedi.');
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/groups/:grupId/members/:ogrenciUserId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const grupId = Number(req.params.grupId);
+      const ogrenciUserId = Number(req.params.ogrenciUserId);
+      if (!Number.isInteger(grupId) || !Number.isInteger(ogrenciUserId)) {
+        res.status(400).json({ error: 'Geçersiz sınıf veya öğrenci kimliği.' });
+        return;
+      }
+      await removeClassGroupMember({ ogretmenUserId: user.id, grupId, ogrenciUserId });
+      const groups = await listHydratedGroups(user.id, 'ogretmen');
+      res.json({ groups });
+    } catch (error) {
+      const msg = sanitizePublicErrorMessage(error, 'Öğrenci sınıftan çıkarılamadı.');
+      res.status(400).json({ error: msg });
     }
   });
 
@@ -1764,7 +2180,7 @@ async function startServer() {
         res.status(400).json({ error: outcome.error });
         return;
       }
-      const groups = await listClassGroupsForUser(user.id, 'ogrenci');
+      const groups = await listHydratedGroups(user.id, 'ogrenci');
       res.json({ groups });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Sınıfa katılınamadı.';
@@ -1795,10 +2211,53 @@ async function startServer() {
         dosyaAdi: typeof dosyaAdi === 'string' ? dosyaAdi.slice(0, 80) : null,
         sonTarih: typeof sonTarih === 'string' ? sonTarih : null,
       });
-      const groups = await listClassGroupsForUser(user.id, 'ogretmen');
+      const groups = await listHydratedGroups(user.id, 'ogretmen');
       res.status(201).json({ groups });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Ödev oluşturulamadı.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.patch('/api/assignments/:odevId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const odevId = Number(req.params.odevId);
+      const { baslik, aciklama, sonTarih } = req.body ?? {};
+      if (!Number.isInteger(odevId) || typeof baslik !== 'string' || !baslik.trim()) {
+        res.status(400).json({ error: 'Geçerli ödev kimliği ve başlığı gereklidir.' });
+        return;
+      }
+      await updateClassAssignment({
+        ogretmenUserId: user.id,
+        odevId,
+        baslik,
+        aciklama: typeof aciklama === 'string' ? aciklama : null,
+        sonTarih: typeof sonTarih === 'string' ? sonTarih : null,
+      });
+      const groups = await listHydratedGroups(user.id, 'ogretmen');
+      res.json({ groups });
+    } catch (error) {
+      const msg = sanitizePublicErrorMessage(error, 'Ödev güncellenemedi.');
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  app.delete('/api/assignments/:odevId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const odevId = Number(req.params.odevId);
+      if (!Number.isInteger(odevId)) {
+        res.status(400).json({ error: 'Geçersiz ödev kimliği.' });
+        return;
+      }
+      await deleteClassAssignment({ ogretmenUserId: user.id, odevId });
+      const groups = await listHydratedGroups(user.id, 'ogretmen');
+      res.json({ groups });
+    } catch (error) {
+      const msg = sanitizePublicErrorMessage(error, 'Ödev silinemedi.');
       res.status(400).json({ error: msg });
     }
   });
@@ -1845,21 +2304,227 @@ async function startServer() {
       }
       const cevapId = Number(req.params.cevapId);
       const { notPuan, ogretmenGeriBildirimi } = req.body ?? {};
-      if (!Number.isInteger(cevapId) || typeof notPuan !== 'string' || !notPuan.trim()) {
-        res.status(400).json({ error: 'Geçerli cevapId ve boş olmayan not/puan gereklidir.' });
+      const validation = validateTeacherGradeInput(
+        typeof notPuan === 'string' ? notPuan : '',
+        typeof ogretmenGeriBildirimi === 'string' ? ogretmenGeriBildirimi : ''
+      );
+      if (!Number.isInteger(cevapId) || !validation.ok) {
+        res.status(400).json({
+          error: !Number.isInteger(cevapId)
+            ? 'Geçerli teslim kimliği gereklidir.'
+            : !validation.ok
+            ? validation.error
+            : 'Geçersiz puan veya geri bildirim.',
+        });
         return;
       }
       await gradeAssignmentSubmission({
         ogretmenUserId: user.id,
         cevapId,
-        notPuan,
-        ogretmenGeriBildirimi: typeof ogretmenGeriBildirimi === 'string' ? ogretmenGeriBildirimi : '',
+        notPuan: validation.notPuan,
+        ogretmenGeriBildirimi: validation.ogretmenGeriBildirimi,
       });
       const groups = await listClassGroupsForUser(user.id, 'ogretmen');
       res.json({ groups });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Not kaydedilemedi.';
       res.status(400).json({ error: msg });
+    }
+  });
+
+  // Madde 9: Öğretmen AI Ödev Ön Değerlendirme & Grup Zayıf Konu Haritası
+  app.post(
+    '/api/class-groups/assignments/:odevId/ai-review',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      try {
+        const user = await getOrCreateUser(
+          req.user!.uid,
+          req.user!.email ?? 'ogretmen@timecoach.app'
+        );
+        if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+        const odevId = Number(req.params.odevId);
+        if (!Number.isInteger(odevId)) {
+          res.status(400).json({ error: 'Geçersiz ödev kimliği.' });
+          return;
+        }
+        const loaded = await getAssignmentWithSubmissionsForTeacher(user.id, odevId);
+        if (!loaded) {
+          res.status(404).json({ error: 'Ödev bulunamadı.' });
+          return;
+        }
+
+        const useAi = req.body?.useAi === true;
+        if (useAi && loaded.submissions.length > 0) {
+          const activeProvider = resolveEffectiveConnection(
+            await getActiveDecryptedApiConnection(user.id),
+            req.body
+          );
+          if (activeProvider) {
+            try {
+              const promptSubs = loaded.submissions
+                .map(
+                  (s) =>
+                    `- cevapId=${s.cevapId} | ${s.ogrenciAdSoyad}: "${(
+                      s.cevapMetni ?? 'Dosya eki'
+                    ).slice(0, 260)}"`
+                )
+                .join('\n');
+              const { text: raw, modelUsed } = await generateWithUserProviderDetailed({
+                provider: activeProvider.saglayici,
+                model: activeProvider.seciliModel,
+                apiKey: activeProvider.apiKey,
+                systemInstruction:
+                  'Sen öğretmen asistanısın. Öğrenci ödev teslimlerini analiz edip sınıfın zayıf konularını ve her teslim için taslak puan/geri bildirim üret. YALNIZCA geçerli JSON döndür: {"genelOzet":"...","zayifKonular":[{"konu":"...","frekans":2,"oneri":"..."}],"onerilenGeriBildirimler":[{"cevapId":1,"onerilenPuan":"85/100","taslakGeriBildirim":"..."}]}.',
+                userPrompt: `Ödev: ${loaded.baslik}\nAçıklama: ${
+                  loaded.aciklama || '-'
+                }\nTeslimler:\n${promptSubs}`,
+                maxTokens: 1100,
+              });
+              const parsed = parseAssignmentAiReviewJson(raw, loaded);
+              res.json({
+                review: { ...parsed.review, modelUsed },
+              });
+              return;
+            } catch {
+              // Sağlayıcı yanıt veremezse sezgisel analiz döndür
+            }
+          }
+        }
+
+        res.json({
+          review: buildAssignmentAiReviewHeuristic(loaded),
+        });
+      } catch (error) {
+        const msg = sanitizePublicErrorMessage(error, 'AI ödev ön değerlendirmesi yapılamadı.');
+        res.status(403).json({ error: msg });
+      }
+    }
+  );
+
+  app.post('/api/class-groups/ai-review-preview', async (req, res) => {
+    try {
+      const odevId = Number(req.body?.odevId || 1);
+      const baslik =
+        typeof req.body?.baslik === 'string' && req.body.baslik.trim()
+          ? req.body.baslik.trim().slice(0, 120)
+          : 'Sınıf Ödevi';
+      const aciklama = typeof req.body?.aciklama === 'string' ? req.body.aciklama : null;
+      const submissions = Array.isArray(req.body?.submissions)
+        ? (req.body.submissions as ClassAssignmentSubmission[]).slice(0, 40)
+        : [];
+      const useAi = req.body?.useAi === true;
+
+      if (useAi && submissions.length > 0) {
+        const provider = req.body?.provider as AiProviderName | undefined;
+        const model = typeof req.body?.model === 'string' ? req.body.model : null;
+        const rawApiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : '';
+        const useServerKey = req.body?.useServerKey === true;
+        let effectiveKey = rawApiKey.trim();
+        if (provider === 'gemini' && useServerKey && !effectiveKey) {
+          effectiveKey = getConfiguredServerGeminiKey() ?? '';
+        }
+        if (provider && VALID_PROVIDERS.includes(provider) && effectiveKey) {
+          try {
+            const promptSubs = submissions
+              .map(
+                (s) =>
+                  `- cevapId=${s.cevapId} | ${s.ogrenciAdSoyad}: "${(
+                    s.cevapMetni ?? 'Dosya eki'
+                  ).slice(0, 260)}"`
+              )
+              .join('\n');
+            const { text: raw, modelUsed } = await generateWithUserProviderDetailed({
+              provider,
+              model,
+              apiKey: effectiveKey,
+              systemInstruction:
+                'Sen öğretmen asistanısın. YALNIZCA JSON döndür: {"genelOzet":"...","zayifKonular":[{"konu":"...","frekans":2,"oneri":"..."}],"onerilenGeriBildirimler":[{"cevapId":1,"onerilenPuan":"85/100","taslakGeriBildirim":"..."}]}.',
+              userPrompt: `Ödev: ${baslik}\nAçıklama: ${
+                aciklama || '-'
+              }\nTeslimler:\n${promptSubs}`,
+              maxTokens: 1100,
+            });
+            const parsed = parseAssignmentAiReviewJson(raw, {
+              odevId,
+              baslik,
+              aciklama,
+              submissions,
+            });
+            res.json({ review: { ...parsed.review, modelUsed } });
+            return;
+          } catch {
+            // Sağlayıcı hatasında sezgisel değerlendirmeye düş
+          }
+        }
+      }
+
+      res.json({
+        review: buildAssignmentAiReviewHeuristic({
+          odevId,
+          baslik,
+          aciklama,
+          submissions,
+        }),
+      });
+    } catch (error) {
+      res.status(400).json({
+        error: sanitizePublicErrorMessage(error, 'Ödev ön değerlendirmesi başarısız oldu.'),
+      });
+    }
+  });
+
+  // Madde 10: Veli-Öğrenci Haftalık Hedef Sözleşmesi
+  app.put('/api/goal-contracts', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogrenci', 'veli'], res)) return;
+
+      const body = req.body ?? {};
+      const targetStudentId =
+        user.rol === 'ogrenci' ? user.id : Number(body.ogrenciUserId);
+
+      if (!Number.isInteger(targetStudentId) || targetStudentId <= 0) {
+        res.status(400).json({ error: 'Geçerli öğrenci kimliği gereklidir.' });
+        return;
+      }
+
+      if (user.rol === 'veli') {
+        const linked = await isParentLinkedToStudent(user.id, targetStudentId);
+        if (!linked) {
+          res.status(403).json({ error: 'Yalnızca bağlı olduğunuz öğrencinin sözleşmesini düzenleyebilirsiniz.' });
+          return;
+        }
+      }
+
+      const contract = await upsertGoalContract({
+        ogrenciUserId: targetStudentId,
+        ...(user.rol === 'veli' ? { veliUserId: user.id } : {}),
+        haftalikOdakHedefDk:
+          typeof body.haftalikOdakHedefDk === 'number' ? body.haftalikOdakHedefDk : undefined,
+        haftalikBlokHedef:
+          typeof body.haftalikBlokHedef === 'number' ? body.haftalikBlokHedef : undefined,
+        ogrenciNotu:
+          user.rol === 'ogrenci' && typeof body.ogrenciNotu === 'string'
+            ? body.ogrenciNotu
+            : undefined,
+        veliNotu:
+          user.rol === 'veli' && typeof body.veliNotu === 'string' ? body.veliNotu : undefined,
+        ogrenciOnayi:
+          user.rol === 'ogrenci' && typeof body.ogrenciOnayi === 'boolean'
+            ? body.ogrenciOnayi
+            : undefined,
+        veliOnayi:
+          user.rol === 'veli' && typeof body.veliOnayi === 'boolean'
+            ? body.veliOnayi
+            : undefined,
+      });
+
+      res.json({ contract });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Hedef sözleşmesi kaydedilemedi.'),
+      });
     }
   });
 

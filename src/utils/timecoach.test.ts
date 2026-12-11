@@ -19,11 +19,18 @@ import { decryptApiKey, encryptApiKey, maskApiKey } from '../lib/crypto';
 import { applyScheduleOperations, computeParentSummaryFromData } from './guide';
 import {
   AI_PROVIDER_CATALOG,
+  DEFAULT_LIVE_MODEL,
   GRADE_OPTIONS,
+  LIVE_COACH_MODELS,
   mergeNvidiaDynamicModels,
   PRESET_MESSAGES_100,
+  sanitizeLiveModel,
 } from './aiCatalog';
-import { parseGuideJsonResponse, supportsGeminiThinkingLevel } from '../lib/aiProviders';
+import {
+  parseGuideJsonResponse,
+  resolveStrictProviderModel,
+  supportsGeminiThinkingLevel,
+} from '../lib/aiProviders';
 import {
   calculateRuleSchedulePreview,
   clampGridOpacityPct,
@@ -33,8 +40,10 @@ import {
   ROLE_SHOWCASE_DATA,
 } from './visionPreview';
 import {
+  buildGemmaVoiceSystemInstruction,
   buildLiveCoachSystemInstruction,
   executeLiveToolAction,
+  parseGemmaVoiceResponse,
   sanitizeVoiceName,
 } from './liveCoachTools';
 import {
@@ -43,21 +52,43 @@ import {
   float32ToInt16Base64,
 } from './pcmAudio';
 
-test('supportsGeminiThinkingLevel detects Gemini 3 thinking support and excludes Gemini 2.5 / null', () => {
+test('supportsGeminiThinkingLevel detects Gemini 3/4 text models and excludes Gemma, Lite, TTS, Live, 2.5, and null', () => {
+  assert.equal(supportsGeminiThinkingLevel('gemini-4-hydrogen'), true);
+  assert.equal(supportsGeminiThinkingLevel('gemini-3.8-flash'), true);
   assert.equal(supportsGeminiThinkingLevel('gemini-3.5-pro'), true);
-  assert.equal(supportsGeminiThinkingLevel('gemini-3-flash'), true);
+  assert.equal(supportsGeminiThinkingLevel('gemini-3.5-flash-lite'), false);
+  assert.equal(supportsGeminiThinkingLevel('gemma-4-31b-it'), false);
+  assert.equal(supportsGeminiThinkingLevel('gemma-4-26b-a4b-it'), false);
+  assert.equal(supportsGeminiThinkingLevel('gemini-3.8-flash-lite-tts'), false);
+  assert.equal(supportsGeminiThinkingLevel('gemini-4-live'), false);
   assert.equal(supportsGeminiThinkingLevel('gemini-2.5-flash'), false);
-  assert.equal(supportsGeminiThinkingLevel('gemini-2.5-pro'), false);
-  assert.equal(supportsGeminiThinkingLevel('gemini-2.5-flash-lite'), false);
   assert.equal(supportsGeminiThinkingLevel(null), false);
 });
 
-test('AI_PROVIDER_CATALOG contains only valid real Gemini models and no fictional gemini-4/hydrogen entries', () => {
+test('AI_PROVIDER_CATALOG & LIVE_COACH_MODELS expose requested Gemini, Flash, and Gemma 4 models with strict selection', () => {
   const geminiIds = AI_PROVIDER_CATALOG.gemini.models.map((m) => m.id);
-  assert.deepEqual(geminiIds, ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite']);
-  const serialized = JSON.stringify(AI_PROVIDER_CATALOG).toLowerCase();
-  assert.equal(serialized.includes('gemini-4'), false);
-  assert.equal(serialized.includes('hydrogen'), false);
+  assert.deepEqual(geminiIds, [
+    'gemini-4-hydrogen',
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+  ]);
+  assert.equal(AI_PROVIDER_CATALOG.gemini.defaultModel, 'gemini-4-hydrogen');
+
+  assert.equal(resolveStrictProviderModel('gemini', 'gemini-3.8-flash'), 'gemini-3.8-flash');
+  assert.equal(
+    resolveStrictProviderModel('gemini', 'gemini-3.5-flash-lite'),
+    'gemini-3.5-flash-lite'
+  );
+  assert.equal(resolveStrictProviderModel('gemini', 'gemini-4-hydrogen'), 'gemini-4-hydrogen');
+  assert.equal(resolveStrictProviderModel('gemini', null), 'gemini-4-hydrogen');
+
+  const liveIds = LIVE_COACH_MODELS.map((m) => m.id);
+  assert.deepEqual(liveIds, ['gemma-4-26b-a4b-it', 'gemma-4-31b-it', 'gemini-4-live']);
+  assert.equal(DEFAULT_LIVE_MODEL, 'gemma-4-26b-a4b-it');
+  assert.equal(sanitizeLiveModel('gemma-4-31b-it'), 'gemma-4-31b-it');
+  assert.equal(sanitizeLiveModel('gemma-4-26b-a4b-it'), 'gemma-4-26b-a4b-it');
+  assert.equal(sanitizeLiveModel('gemini-4-live'), 'gemini-4-live');
+  assert.equal(sanitizeLiveModel('unknown-model'), 'gemma-4-26b-a4b-it');
 });
 
 test('parseTimeToMinutes converts HH:mm strings accurately', () => {
@@ -360,4 +391,25 @@ test('PCM audio helpers round-trip 16-bit audio and clamp RMS level', () => {
   assert.ok(Math.abs(decoded[2] + 0.5) < 0.001);
   const rms = computeRmsLevel(samples);
   assert.ok(rms > 0 && rms <= 1);
+});
+
+test('Gemma 4 Live Voice prompt and JSON tool parser handle structured & plain-text replies', () => {
+  const demo = createDemoState(new Date('2026-12-07T09:00:00'), 'ogrenci');
+  const gemmaPrompt = buildGemmaVoiceSystemInstruction({
+    profile: demo.profile,
+    blocks: demo.blocks,
+    sessions: demo.sessions,
+  });
+  assert.match(gemmaPrompt, /toolCalls/);
+
+  const parsedJson = parseGemmaVoiceResponse(
+    '```json\n{"reply":"Perşembeye 45 dk Fizik ekledim.","toolCalls":[{"name":"add_study_block","args":{"dersAdi":"Fizik","sureDk":45}}]}\n```'
+  );
+  assert.equal(parsedJson.reply, 'Perşembeye 45 dk Fizik ekledim.');
+  assert.equal(parsedJson.toolCalls.length, 1);
+  assert.equal(parsedJson.toolCalls[0].name, 'add_study_block');
+
+  const parsedPlain = parseGemmaVoiceResponse('Merhaba! Bugün 25 dakikalık kısa bir tekrar ile başlayalım.');
+  assert.equal(parsedPlain.toolCalls.length, 0);
+  assert.match(parsedPlain.reply, /tekrar ile başlayalım/);
 });

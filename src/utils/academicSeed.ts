@@ -93,6 +93,7 @@ export function buildDemoAcademicState(now: Date = new Date()): AcademicToolkitS
         not: 'Saat 10:00 · A Salonu',
       },
     ],
+    hedefNet: 85,
   };
 }
 

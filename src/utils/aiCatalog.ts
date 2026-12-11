@@ -6,6 +6,7 @@ import type {
   AiModelOption,
   AiProviderGuide,
   AiProviderName,
+  LiveModelOption,
   ModelTier,
   PresetMessage,
 } from '../types/timecoach.ts';
@@ -63,11 +64,11 @@ export const AI_PROVIDER_CATALOG: Record<AiProviderName, AiProviderGuide> = {
     whereToFindKey: 'Google AI Studio → API Keys → Create API key ekranında tek tıkla kopyalayabilirsiniz.',
     supportsVision: true,
     supportsPdf: true,
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-4-hydrogen',
     models: [
       {
-        id: 'gemini-2.5-flash',
-        label: 'Gemini 2.5 Flash (Varsayılan Hızlı · Görsel + PDF)',
+        id: 'gemini-4-hydrogen',
+        label: 'Gemini 4 Hydrogen (Varsayılan Güçlü · Görsel + PDF)',
         tier: 'recommended',
         tierLabel: 'Önerilen (En Güçlü)',
         recommended: true,
@@ -75,16 +76,16 @@ export const AI_PROVIDER_CATALOG: Record<AiProviderName, AiProviderGuide> = {
         supportsPdf: true,
       },
       {
-        id: 'gemini-2.5-pro',
-        label: 'Gemini 2.5 Pro (Derin Analiz · Görsel + PDF)',
+        id: 'gemini-3.8-flash',
+        label: 'Flash 3.8 (gemini-3.8-flash · Görsel + PDF)',
         tier: 'balanced',
         tierLabel: 'Dengeli',
         supportsVision: true,
         supportsPdf: true,
       },
       {
-        id: 'gemini-2.5-flash-lite',
-        label: 'Gemini 2.5 Flash-Lite (Hafif / Hızlı Yanıt)',
+        id: 'gemini-3.5-flash-lite',
+        label: 'Flash Lite (gemini-3.5-flash-lite · Hafif / Hızlı)',
         tier: 'fast',
         tierLabel: 'Hızlı / Hafif',
         supportsVision: true,
@@ -251,6 +252,38 @@ export function mergeNvidiaDynamicModels(remoteIds: string[]): AiModelOption[] {
   }
 
   return merged;
+}
+
+export const LIVE_COACH_MODELS: LiveModelOption[] = [
+  {
+    id: 'gemma-4-26b-a4b-it',
+    label: 'Gemma 4 (gemma-4-26b-a4b-it · Hızlı Canlı Ses)',
+    mode: 'gemma_voice',
+    description: 'Düşük gecikmeli Gemma 4 26B koçluk + gerçek zamanlı Türkçe ses sentezi (TTS)',
+    recommended: true,
+  },
+  {
+    id: 'gemma-4-31b-it',
+    label: 'Gemma 4 31B (gemma-4-31b-it · Derin Analiz)',
+    mode: 'gemma_voice',
+    description: 'Gemma 4 31B derin akıl yürütme + Türkçe ses sentezi (TTS)',
+  },
+  {
+    id: 'gemini-4-live',
+    label: 'Gemini 4 Live (gemini-4-live · Çift Yönlü)',
+    mode: 'gemini_live',
+    description: 'Doğrudan çift yönlü ses akışı ve anlık konuşma kesintisi',
+  },
+];
+
+export const DEFAULT_LIVE_MODEL = 'gemma-4-26b-a4b-it';
+
+export function sanitizeLiveModel(raw?: string | null): string {
+  const clean = typeof raw === 'string' ? raw.trim() : '';
+  if (LIVE_COACH_MODELS.some((m) => m.id === clean)) {
+    return clean;
+  }
+  return DEFAULT_LIVE_MODEL;
 }
 
 // C2: API anahtarı gerektirmeyen 100 derinlemesine hazır soru / cevap

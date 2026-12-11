@@ -34,6 +34,7 @@ interface ProfileSetupViewProps {
   isBusy: boolean;
   apiConnections: ApiConnectionInfo[];
   nvidiaModels: AiModelOption[];
+  serverGeminiConfigured?: boolean;
   parentInvite: ParentLinkInvite | null;
   approvedParents: Array<{
     baglantiId: number;
@@ -52,7 +53,8 @@ interface ProfileSetupViewProps {
   onTestAiConnection: (
     provider: AiProviderName,
     rawApiKey: string,
-    model?: string | null
+    model?: string | null,
+    useServerKey?: boolean
   ) => Promise<{ ok: boolean; message: string; detail?: string }>;
   onLoadNvidiaModels: (rawApiKey?: string | null) => Promise<AiModelOption[]>;
   onSaveAiConnection: (
@@ -60,6 +62,7 @@ interface ProfileSetupViewProps {
     rawApiKey: string,
     seciliModel?: string | null
   ) => Promise<void>;
+  onConnectServerGemini?: (seciliModel?: string | null) => Promise<void>;
   onUpdateAiModel: (baglantiId: number, seciliModel: string) => Promise<void>;
   onActivateAiConnection: (baglantiId: number) => Promise<void>;
   onRemoveAiConnection: (baglantiId: number) => Promise<void>;
@@ -79,12 +82,14 @@ export function ProfileSetupView({
   isBusy,
   apiConnections,
   nvidiaModels,
+  serverGeminiConfigured,
   parentInvite,
   approvedParents,
   onSaveProfileInfo,
   onTestAiConnection,
   onLoadNvidiaModels,
   onSaveAiConnection,
+  onConnectServerGemini,
   onUpdateAiModel,
   onActivateAiConnection,
   onRemoveAiConnection,
@@ -137,7 +142,9 @@ export function ProfileSetupView({
     if (isTestingConnection || isSavingKey) return;
     setAiKeyError(null);
     const trimmed = apiKeyInput.trim();
-    if (trimmed.length < 8) {
+    const canTestServer =
+      selectedProvider === 'gemini' && Boolean(serverGeminiConfigured) && trimmed.length === 0;
+    if (!canTestServer && trimmed.length < 8) {
       setTestOutcome({
         ok: false,
         message: 'Bağlantı başarısız, anahtarı kontrol edin ❌',
@@ -147,7 +154,12 @@ export function ProfileSetupView({
     }
     setIsTestingConnection(true);
     try {
-      const res = await onTestAiConnection(selectedProvider, trimmed, selectedModel);
+      const res = await onTestAiConnection(
+        selectedProvider,
+        trimmed,
+        selectedModel,
+        canTestServer
+      );
       setTestOutcome(res);
       if (res.ok && selectedProvider === 'nvidia') {
         setLoadingNvidia(true);
@@ -251,7 +263,7 @@ export function ProfileSetupView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-400">
-            {authMode === 'demo' ? 'Demo Öğrenci Oturumu' : profile.email} · Tüm Özellikler Açık
+            {authMode === 'demo' ? 'Demo Öğrenci Oturumu' : profile.email}
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             Profil, AI Bağlantısı ve Günlük Hedefler
@@ -413,6 +425,12 @@ export function ProfileSetupView({
               </div>
             </div>
 
+            {selectedProvider === 'gemini' && selectedModel === 'gemini-3.5-flash-lite' && (
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                Google API&apos;de metin sohbeti için aktif Flash Lite modeli <span className="font-mono-tabular font-semibold">gemini-3.5-flash-lite</span> olarak sunulur.
+              </p>
+            )}
+
             {selectedProvider === 'evren' && !showApiGuide && providerGuide.ageOrAuthWarning && (
               <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
@@ -443,6 +461,17 @@ export function ProfileSetupView({
                 )}
                 {isSavingKey ? 'Kaydediliyor...' : 'Bağla ve Etkinleştir'}
               </button>
+
+              {selectedProvider === 'gemini' && serverGeminiConfigured && onConnectServerGemini && (
+                <button
+                  type="button"
+                  disabled={isBusy || isTestingConnection || isSavingKey}
+                  onClick={() => void onConnectServerGemini(selectedModel)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700 bg-sky-50 px-4 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#14304a] disabled:opacity-60 min-h-[40px]"
+                >
+                  Sistem Gemini Bağlantısını Kullan
+                </button>
+              )}
             </div>
 
             {testOutcome && (
