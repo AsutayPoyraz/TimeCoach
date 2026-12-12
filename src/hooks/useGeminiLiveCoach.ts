@@ -1,14 +1,26 @@
 // src/hooks/useGeminiLiveCoach.ts
-// Gemini Live tarayıcı sesli bağlantı kancası:
-// 16 kHz mikrofon yakalama, 24 kHz boşluksuz (nextStartTime) ses çalma, barge-in kesintisi,
-// canlı konuşma dökümü ve araç (tool) durum senkronizasyonu.
+// Gemini Live tarayıcı sesli bağlantı kancası (BYOK):
+// - Kullanıcının /profil sayfasında kaydettiği kendi Gemini API anahtarı ile
+//   gemini-live-token üzerinden doğrudan Gemini Live WebSocket (BidiGenerateContent) oturumu açar.
+// - Gemma 4 sesli modu veya DB'de şifreli anahtar bulunan oturumlarda /ws/live köprüsünü kullanır.
+// - 16 kHz mikrofon yakalama, 24 kHz boşluksuz (nextStartTime) ses çalma, barge-in kesintisi,
+//   canlı konuşma dökümü ve araç (tool) durum senkronizasyonu içerir.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FocusSession, StudyBlock, UserProfile } from '../types/timecoach';
 import {
+  BYOK_MISSING_KEY_WARNING,
+  fetchLiveVoiceToken,
+  getClientByokCredentials,
+} from '../lib/v2Service';
+import {
+  buildLiveCoachSystemInstruction,
   DEFAULT_LIVE_MODEL,
   DEFAULT_LIVE_VOICE,
+  executeLiveToolAction,
+  LIVE_TOOL_DECLARATIONS_JSON,
   sanitizeLiveModel,
+  sanitizeVoiceName,
 } from '../utils/liveCoachTools';
 import {
   base64ToInt16Float32,
@@ -65,7 +77,32 @@ interface UseGeminiLiveCoachParams {
     blocks?: StudyBlock[];
     summary?: string;
     focusBlock?: StudyBlock;
+    addedDraft?: Omit<StudyBlock, 'blockId' | 'userId'>;
   }) => void;
+}
+
+interface DirectGeminiLiveMessage {
+  setupComplete?: Record<string, unknown>;
+  serverContent?: {
+    modelTurn?: {
+      parts?: Array<{
+        text?: string;
+        inlineData?: { data?: string; mimeType?: string };
+      }>;
+    };
+    inputTranscription?: { text?: string };
+    outputTranscription?: { text?: string };
+    interrupted?: boolean;
+    turnComplete?: boolean;
+  };
+  toolCall?: {
+    functionCalls?: Array<{
+      id?: string;
+      name?: string;
+      args?: Record<string, unknown>;
+    }>;
+  };
+  error?: { message?: string };
 }
 
 export function useGeminiLiveCoach({
@@ -91,13 +128,17 @@ export function useGeminiLiveCoach({
   const [hasMicInSession, setHasMicInSession] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [waveformBars, setWaveformBars] = useState<number[]>([0.15, 0.15, 0.15, 0.15, 0.15, 0.15]);
   const [liveError, setLiveError] = useState<string | null>(null);
-  const [serverGeminiConfigured, setServerGeminiConfigured] = useState<boolean | null>(null);
+  const [serverGeminiConfigured, setServerGeminiConfigured] = useState<boolean | null>(false);
   const [transcripts, setTranscripts] = useState<LiveTranscriptItem[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const transportModeRef = useRef<'direct' | 'bridge'>('bridge');
   const inputCtxRef = useRef<AudioContext | null>(null);
   const outputCtxRef = useRef<AudioContext | null>(null);
+  const outputAnalyserRef = useRef<AnalyserNode | null>(null);
+  const waveformRafRef = useRef<number | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -136,7 +177,7 @@ export function useGeminiLiveCoach({
     onStateSyncRef.current = onStateSync;
   }, [onStateSync]);
 
-  // Sunucu tarafında GEMINI_API_KEY tanımlı mı kontrol et (anahtar sızdırılmaz)
+  // BYOK durumunu kontrol et (merkezi GEMINI_API_KEY tutulmaz)
   useEffect(() => {
     let active = true;
     fetch('/api/live-coach/status')
@@ -207,6 +248,11 @@ export function useGeminiLiveCoach({
       }
       mediaStreamRef.current = null;
     }
+    if (waveformRafRef.current !== null) {
+      window.cancelAnimationFrame(waveformRafRef.current);
+      waveformRafRef.current = null;
+    }
+    outputAnalyserRef.current = null;
     if (inputCtxRef.current) {
       void inputCtxRef.current.close().catch(() => undefined);
       inputCtxRef.current = null;
@@ -220,7 +266,7 @@ export function useGeminiLiveCoach({
       wsRef.current = null;
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         try {
-          if (ws.readyState === WebSocket.OPEN) {
+          if (ws.readyState === WebSocket.OPEN && transportModeRef.current === 'bridge') {
             ws.send(JSON.stringify({ type: 'session:stop' }));
           }
           ws.close();
@@ -230,7 +276,9 @@ export function useGeminiLiveCoach({
       }
     }
 
+    transportModeRef.current = 'bridge';
     setMicLevel(0);
+    setWaveformBars([0.15, 0.15, 0.15, 0.15, 0.15, 0.15]);
     setHasMicInSession(false);
     setActiveModelUsed(null);
     setConnectionState('idle');
@@ -285,7 +333,11 @@ export function useGeminiLiveCoach({
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(ctx.destination);
+    if (outputAnalyserRef.current) {
+      source.connect(outputAnalyserRef.current);
+    } else {
+      source.connect(ctx.destination);
+    }
 
     const startTime = Math.max(ctx.currentTime, nextStartTimeRef.current);
     source.start(startTime);
@@ -302,6 +354,17 @@ export function useGeminiLiveCoach({
     };
   }, []);
 
+  const resolveUserGeminiApiKey = useCallback((): string | null => {
+    if (demoGeminiApiKey && demoGeminiApiKey.trim().length >= 6) {
+      return demoGeminiApiKey.trim();
+    }
+    const stored = getClientByokCredentials();
+    if (stored?.provider === 'gemini' && stored.apiKey.trim().length >= 6) {
+      return stored.apiKey.trim();
+    }
+    return null;
+  }, [demoGeminiApiKey]);
+
   const startLiveSession = useCallback(
     async (
       overrideVoice?: string,
@@ -313,7 +376,30 @@ export function useGeminiLiveCoach({
       setConnectionState('connecting');
 
       const chosenModel = sanitizeLiveModel(overrideModel || liveModel);
+      const chosenVoice = sanitizeVoiceName(overrideVoice || voiceName);
       const isGemmaVoice = chosenModel.startsWith('gemma-4-');
+      const userGeminiKey = resolveUserGeminiApiKey();
+
+      const liveTokenData = await fetchLiveVoiceToken(false, {
+        model: chosenModel,
+        voiceName: chosenVoice,
+        userGeminiApiKey: userGeminiKey,
+      });
+
+      const hasUsableKey = Boolean(
+        userGeminiKey ||
+          liveTokenData?.userApiKeyConfigured ||
+          liveTokenData?.directWsUrl
+      );
+
+      if (!hasUsableKey) {
+        setLiveError(
+          liveTokenData?.warning ||
+            `${BYOK_MISSING_KEY_WARNING} (Canlı Sesli Koç için Google Gemini anahtarı gereklidir.)`
+        );
+        setConnectionState('idle');
+        return;
+      }
 
       let stream: MediaStream | null = null;
       if (navigator.mediaDevices?.getUserMedia) {
@@ -338,7 +424,9 @@ export function useGeminiLiveCoach({
           stream = null;
         }
       } else if (!isGemmaVoice) {
-        setLiveError('Tarayıcın mikrofon erişimini desteklemiyor. Canlı Ses modeli olarak Gemma 4 seçip yazılı + sesli yanıt kullanabilirsin.');
+        setLiveError(
+          'Tarayıcın mikrofon erişimini desteklemiyor. Canlı Ses modeli olarak Gemma 4 seçip yazılı + sesli yanıt kullanabilirsin.'
+        );
         setConnectionState('idle');
         return;
       }
@@ -349,118 +437,282 @@ export function useGeminiLiveCoach({
       try {
         const outputCtx = new AudioContext({ sampleRate: 24000 });
         outputCtxRef.current = outputCtx;
+        const analyser = outputCtx.createAnalyser();
+        analyser.fftSize = 32;
+        analyser.connect(outputCtx.destination);
+        outputAnalyserRef.current = analyser;
         nextStartTimeRef.current = outputCtx.currentTime;
 
-        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const query = isDemoMode || !accessToken
-          ? 'demo=1'
-          : `token=${encodeURIComponent(accessToken)}`;
-        const ws = new WebSocket(`${wsProto}//${window.location.host}/ws/live?${query}`);
-        wsRef.current = ws;
-
-        const chosenVoice = overrideVoice || voiceName;
-
-        ws.onopen = () => {
-          ws.send(
-            JSON.stringify({
-              type: 'session:start',
-              liveModel: chosenModel,
-              voiceName: chosenVoice,
-              demoApiKey: isDemoMode ? demoGeminiApiKey : undefined,
-              snapshot: latestSnapshotRef.current,
-            })
-          );
+        const freqData = new Uint8Array(analyser.frequencyBinCount);
+        const tickWaveform = () => {
+          if (!outputAnalyserRef.current) return;
+          outputAnalyserRef.current.getByteFrequencyData(freqData);
+          if (activeSourcesRef.current.size > 0) {
+            const bars = [0, 1, 2, 3, 4, 5].map((i) => {
+              const raw = freqData[Math.min(freqData.length - 1, i * 2)] ?? 0;
+              return Math.max(0.2, Math.min(1, raw / 180));
+            });
+            setWaveformBars(bars);
+          }
+          waveformRafRef.current = window.requestAnimationFrame(tickWaveform);
         };
+        waveformRafRef.current = window.requestAnimationFrame(tickWaveform);
 
-        ws.onmessage = (event) => {
-          try {
-            const msg = JSON.parse(event.data) as {
-              type: string;
-              data?: string;
-              model?: string;
-              role?: 'user' | 'assistant';
-              text?: string;
-              status?: 'in_progress' | 'idle';
-              message?: string;
-              reason?: string;
-              summary?: string;
-              blocks?: StudyBlock[];
-              profile?: UserProfile;
-              focusBlock?: StudyBlock;
-            };
+        const useDirectGeminiWs = !isGemmaVoice && Boolean(liveTokenData?.directWsUrl);
 
-            if (msg.type === 'live:ready') {
-              setActiveModelUsed(msg.model || chosenModel);
-              setConnectionState('listening');
-              if (initialTextCommand && ws.readyState === WebSocket.OPEN) {
-                appendTranscript('user', initialTextCommand);
-                ws.send(JSON.stringify({ type: 'text', text: initialTextCommand }));
+        if (useDirectGeminiWs && liveTokenData?.directWsUrl) {
+          transportModeRef.current = 'direct';
+          const ws = new WebSocket(liveTokenData.directWsUrl);
+          wsRef.current = ws;
+
+          ws.onopen = () => {
+            ws.send(
+              JSON.stringify({
+                setup: {
+                  model: `models/${chosenModel}`,
+                  generationConfig: {
+                    responseModalities: ['AUDIO'],
+                    speechConfig: {
+                      voiceConfig: {
+                        prebuiltVoiceConfig: {
+                          voiceName: chosenVoice,
+                        },
+                      },
+                    },
+                  },
+                  inputAudioTranscription: {},
+                  outputAudioTranscription: {},
+                  systemInstruction: {
+                    parts: [{ text: buildLiveCoachSystemInstruction(latestSnapshotRef.current) }],
+                  },
+                  tools: [{ functionDeclarations: LIVE_TOOL_DECLARATIONS_JSON }],
+                },
+              })
+            );
+          };
+
+          ws.onmessage = async (event) => {
+            try {
+              const rawPayload =
+                event.data instanceof Blob ? await event.data.text() : String(event.data);
+              const msg = JSON.parse(rawPayload) as DirectGeminiLiveMessage;
+
+              if (msg.error?.message) {
+                setLiveError(msg.error.message);
+                cleanupAudioAndSocket();
+                return;
               }
-              return;
-            }
 
-            if (msg.type === 'live:audio' && typeof msg.data === 'string') {
-              playOutputAudioChunk(msg.data);
-              return;
-            }
+              if (msg.setupComplete) {
+                setActiveModelUsed(chosenModel);
+                setConnectionState('listening');
+                if (initialTextCommand && ws.readyState === WebSocket.OPEN) {
+                  appendTranscript('user', initialTextCommand);
+                  ws.send(
+                    JSON.stringify({
+                      clientContent: {
+                        turns: [{ role: 'user', parts: [{ text: initialTextCommand }] }],
+                        turnComplete: true,
+                      },
+                    })
+                  );
+                }
+                return;
+              }
 
-            if (msg.type === 'live:transcript' && msg.text && msg.role) {
-              appendTranscript(msg.role, msg.text);
-              return;
-            }
-
-            if (msg.type === 'live:interrupted') {
-              stopPlaybackQueue();
-              setConnectionState('listening');
-              return;
-            }
-
-            if (msg.type === 'live:status') {
-              if (msg.status === 'in_progress') {
-                setConnectionState((prev) => (prev === 'speaking' ? 'speaking' : 'thinking'));
-              } else if (activeSourcesRef.current.size === 0) {
+              const content = msg.serverContent;
+              if (content?.inputTranscription?.text) {
+                appendTranscript('user', content.inputTranscription.text);
+              }
+              if (content?.outputTranscription?.text) {
+                appendTranscript('assistant', content.outputTranscription.text);
+              }
+              for (const part of content?.modelTurn?.parts ?? []) {
+                if (part.inlineData?.data) {
+                  playOutputAudioChunk(part.inlineData.data);
+                }
+              }
+              if (content?.interrupted) {
+                stopPlaybackQueue();
                 setConnectionState('listening');
               }
-              return;
-            }
 
-            if (msg.type === 'live:state_sync') {
-              if (msg.summary) {
-                appendTranscript('tool', msg.summary);
+              const calls = msg.toolCall?.functionCalls ?? [];
+              if (calls.length > 0) {
+                const functionResponses: Array<{
+                  id?: string;
+                  name?: string;
+                  response: Record<string, unknown>;
+                }> = [];
+                for (const call of calls) {
+                  const toolName = call.name ?? 'unknown';
+                  const outcome = executeLiveToolAction({
+                    name: toolName,
+                    args: (call.args ?? {}) as Record<string, unknown>,
+                    snapshot: latestSnapshotRef.current,
+                  });
+                  latestSnapshotRef.current = {
+                    ...latestSnapshotRef.current,
+                    profile: outcome.nextProfile,
+                    blocks: outcome.nextBlocks,
+                  };
+                  if (outcome.mutatedBlocks || outcome.mutatedProfile || outcome.focusBlock) {
+                    if (outcome.summary) {
+                      appendTranscript('tool', outcome.summary);
+                    }
+                    onStateSyncRef.current({
+                      profile: outcome.mutatedProfile ? outcome.nextProfile : undefined,
+                      blocks: outcome.mutatedBlocks ? outcome.nextBlocks : undefined,
+                      summary: outcome.summary,
+                      focusBlock: outcome.focusBlock,
+                      addedDraft: outcome.addedDraft,
+                    });
+                  }
+                  functionResponses.push({
+                    id: call.id,
+                    name: toolName,
+                    response: outcome.toolResponse,
+                  });
+                }
+                if (ws.readyState === WebSocket.OPEN && functionResponses.length > 0) {
+                  ws.send(
+                    JSON.stringify({
+                      toolResponse: { functionResponses },
+                    })
+                  );
+                }
               }
-              onStateSyncRef.current({
-                profile: msg.profile,
-                blocks: msg.blocks,
-                summary: msg.summary,
-                focusBlock: msg.focusBlock,
-              });
-              return;
+            } catch {
+              // yoksay
             }
+          };
 
-            if (msg.type === 'live:error') {
-              setLiveError(msg.message || 'Canlı sesli koç bağlantısında bir hata oluştu.');
-              cleanupAudioAndSocket();
-              return;
-            }
-
-            if (msg.type === 'live:closed') {
-              cleanupAudioAndSocket();
-            }
-          } catch {
-            // yoksay
-          }
-        };
-
-        ws.onerror = () => {
-          setLiveError('Canlı sesli koç WebSocket bağlantısı kurulamadı.');
-          cleanupAudioAndSocket();
-        };
-
-        ws.onclose = () => {
-          if (stateRef.current !== 'idle') {
+          ws.onerror = () => {
+            setLiveError(
+              'Gemini Live doğrudan WebSocket bağlantısı kurulamadı. API anahtarınızı ve model erişiminizi kontrol edin.'
+            );
             cleanupAudioAndSocket();
-          }
-        };
+          };
+
+          ws.onclose = () => {
+            if (stateRef.current !== 'idle') {
+              cleanupAudioAndSocket();
+            }
+          };
+        } else {
+          transportModeRef.current = 'bridge';
+          const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const query =
+            isDemoMode || !accessToken
+              ? 'demo=1'
+              : `token=${encodeURIComponent(accessToken)}`;
+          const ws = new WebSocket(`${wsProto}//${window.location.host}/ws/live?${query}`);
+          wsRef.current = ws;
+
+          ws.onopen = () => {
+            ws.send(
+              JSON.stringify({
+                type: 'session:start',
+                liveModel: chosenModel,
+                voiceName: chosenVoice,
+                liveToken: liveTokenData?.token,
+                userApiKey: userGeminiKey ?? undefined,
+                demoApiKey: userGeminiKey ?? undefined,
+                snapshot: latestSnapshotRef.current,
+              })
+            );
+          };
+
+          ws.onmessage = (event) => {
+            try {
+              const msg = JSON.parse(event.data) as {
+                type: string;
+                data?: string;
+                model?: string;
+                role?: 'user' | 'assistant';
+                text?: string;
+                status?: 'in_progress' | 'idle';
+                message?: string;
+                reason?: string;
+                summary?: string;
+                blocks?: StudyBlock[];
+                profile?: UserProfile;
+                focusBlock?: StudyBlock;
+              };
+
+              if (msg.type === 'live:ready') {
+                setActiveModelUsed(msg.model || chosenModel);
+                setConnectionState('listening');
+                if (initialTextCommand && ws.readyState === WebSocket.OPEN) {
+                  appendTranscript('user', initialTextCommand);
+                  ws.send(JSON.stringify({ type: 'text', text: initialTextCommand }));
+                }
+                return;
+              }
+
+              if (msg.type === 'live:audio' && typeof msg.data === 'string') {
+                playOutputAudioChunk(msg.data);
+                return;
+              }
+
+              if (msg.type === 'live:transcript' && msg.text && msg.role) {
+                appendTranscript(msg.role, msg.text);
+                return;
+              }
+
+              if (msg.type === 'live:interrupted') {
+                stopPlaybackQueue();
+                setConnectionState('listening');
+                return;
+              }
+
+              if (msg.type === 'live:status') {
+                if (msg.status === 'in_progress') {
+                  setConnectionState((prev) => (prev === 'speaking' ? 'speaking' : 'thinking'));
+                } else if (activeSourcesRef.current.size === 0) {
+                  setConnectionState('listening');
+                }
+                return;
+              }
+
+              if (msg.type === 'live:state_sync') {
+                if (msg.summary) {
+                  appendTranscript('tool', msg.summary);
+                }
+                onStateSyncRef.current({
+                  profile: msg.profile,
+                  blocks: msg.blocks,
+                  summary: msg.summary,
+                  focusBlock: msg.focusBlock,
+                });
+                return;
+              }
+
+              if (msg.type === 'live:error') {
+                setLiveError(msg.message || 'Canlı sesli koç bağlantısında bir hata oluştu.');
+                cleanupAudioAndSocket();
+                return;
+              }
+
+              if (msg.type === 'live:closed') {
+                cleanupAudioAndSocket();
+              }
+            } catch {
+              // yoksay
+            }
+          };
+
+          ws.onerror = () => {
+            setLiveError('Canlı sesli koç WebSocket bağlantısı kurulamadı.');
+            cleanupAudioAndSocket();
+          };
+
+          ws.onclose = () => {
+            if (stateRef.current !== 'idle') {
+              cleanupAudioAndSocket();
+            }
+          };
+        }
 
         if (stream) {
           const inputCtx = new AudioContext({ sampleRate: 16000 });
@@ -484,7 +736,22 @@ export function useGeminiLiveCoach({
               stateRef.current !== 'connecting'
             ) {
               const base64 = float32ToInt16Base64(channelData);
-              wsRef.current.send(JSON.stringify({ type: 'audio', data: base64 }));
+              if (transportModeRef.current === 'direct') {
+                wsRef.current.send(
+                  JSON.stringify({
+                    realtimeInput: {
+                      mediaChunks: [
+                        {
+                          mimeType: 'audio/pcm;rate=16000',
+                          data: base64,
+                        },
+                      ],
+                    },
+                  })
+                );
+              } else {
+                wsRef.current.send(JSON.stringify({ type: 'audio', data: base64 }));
+              }
             }
           };
 
@@ -548,10 +815,10 @@ export function useGeminiLiveCoach({
       accessToken,
       appendTranscript,
       cleanupAudioAndSocket,
-      demoGeminiApiKey,
       isDemoMode,
       liveModel,
       playOutputAudioChunk,
+      resolveUserGeminiApiKey,
       stopPlaybackQueue,
       voiceName,
     ]
@@ -600,7 +867,18 @@ export function useGeminiLiveCoach({
       if (!clean) return;
       if (wsRef.current?.readyState === WebSocket.OPEN && stateRef.current !== 'idle') {
         appendTranscript('user', clean);
-        wsRef.current.send(JSON.stringify({ type: 'text', text: clean }));
+        if (transportModeRef.current === 'direct') {
+          wsRef.current.send(
+            JSON.stringify({
+              clientContent: {
+                turns: [{ role: 'user', parts: [{ text: clean }] }],
+                turnComplete: true,
+              },
+            })
+          );
+        } else {
+          wsRef.current.send(JSON.stringify({ type: 'text', text: clean }));
+        }
       }
     },
     [appendTranscript]
@@ -620,7 +898,8 @@ export function useGeminiLiveCoach({
     if (
       wsRef.current?.readyState === WebSocket.OPEN &&
       connectionState !== 'idle' &&
-      connectionState !== 'connecting'
+      connectionState !== 'connecting' &&
+      transportModeRef.current === 'bridge'
     ) {
       wsRef.current.send(
         JSON.stringify({
@@ -643,6 +922,7 @@ export function useGeminiLiveCoach({
     isMuted,
     toggleMute,
     micLevel,
+    waveformBars,
     liveError,
     clearLiveError: () => setLiveError(null),
     serverGeminiConfigured,

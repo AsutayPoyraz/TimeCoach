@@ -21,9 +21,10 @@
         "./*"
       ]
     },
+    "strict": true,
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "exclude": ["dist"]
+  "exclude": ["dist", "supabase/functions"]
 }

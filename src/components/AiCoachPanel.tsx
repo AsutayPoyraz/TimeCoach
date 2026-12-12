@@ -102,6 +102,7 @@ interface AiCoachPanelProps {
     blocks?: StudyBlock[];
     summary?: string;
     focusBlock?: StudyBlock;
+    addedDraft?: Omit<StudyBlock, 'blockId' | 'userId'>;
   }) => void;
   onStartFocus: (block: StudyBlock) => void;
   onResetDemo: () => void;
@@ -342,8 +343,7 @@ export function AiCoachPanel({
   };
 
   const hasAnyGeminiKey =
-    liveCoach.serverGeminiConfigured === true ||
-    activeAiConnection?.saglayici === 'gemini' ||
+    (activeAiConnection?.saglayici === 'gemini' && !activeAiConnection.useServerKey) ||
     Boolean(demoGeminiApiKey);
 
   const executeLiveTextPrompt = (rawText: string) => {
@@ -881,19 +881,26 @@ export function AiCoachPanel({
             <div className="flex items-center gap-1.5" aria-hidden="true">
               <Volume2 className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
               <div className="flex items-end gap-0.5 h-4">
-                {[0.2, 0.45, 0.7, 0.9, 0.55, 0.3].map((threshold, idx) => {
-                  const active =
-                    liveCoach.connectionState === 'speaking' ||
-                    (liveCoach.isConnected && !liveCoach.isMuted && liveCoach.micLevel >= threshold * 0.65);
+                {liveCoach.waveformBars.map((barLevel, idx) => {
+                  const speakingActive = liveCoach.connectionState === 'speaking';
+                  const micThreshold = [0.2, 0.45, 0.7, 0.9, 0.55, 0.3][idx] ?? 0.5;
+                  const listeningActive =
+                    liveCoach.isConnected && !liveCoach.isMuted && liveCoach.micLevel >= micThreshold * 0.65;
+                  const heightPx = speakingActive
+                    ? Math.round(6 + barLevel * 10)
+                    : listeningActive
+                    ? 14
+                    : 6;
                   return (
                     <span
                       key={idx}
-                      className={`w-1 rounded-full transition-all duration-100 ${
-                        active
-                          ? liveCoach.connectionState === 'speaking'
-                            ? 'bg-emerald-500 h-4'
-                            : 'bg-sky-500 h-3.5'
-                          : 'bg-slate-300 dark:bg-[#252d3d] h-1.5'
+                      style={{ height: `${heightPx}px` }}
+                      className={`w-1 rounded-full transition-all duration-75 ${
+                        speakingActive
+                          ? 'bg-emerald-500'
+                          : listeningActive
+                          ? 'bg-sky-500'
+                          : 'bg-slate-300 dark:bg-[#252d3d]'
                       }`}
                     />
                   );
@@ -921,13 +928,33 @@ export function AiCoachPanel({
             className="flex flex-wrap items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-6 py-3 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
           >
             <span>{liveCoach.liveError}</span>
-            <button
-              type="button"
-              onClick={liveCoach.clearLiveError}
-              className="min-h-[40px] px-2 font-semibold underline underline-offset-2 shrink-0"
-            >
-              Kapat
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void liveCoach.startLiveSession()}
+                className="min-h-[36px] rounded-lg bg-red-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-900"
+              >
+                Yeniden Bağlan
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  liveCoach.clearLiveError();
+                  const input = document.getElementById('gemini-live-text-input');
+                  input?.focus();
+                }}
+                className="min-h-[36px] rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-900 hover:bg-red-100 dark:border-red-700 dark:bg-[#11161f] dark:text-red-200"
+              >
+                Yazılı Koça Geç
+              </button>
+              <button
+                type="button"
+                onClick={liveCoach.clearLiveError}
+                className="min-h-[36px] px-2 font-semibold underline underline-offset-2"
+              >
+                Kapat
+              </button>
+            </div>
           </div>
         )}
 
@@ -947,10 +974,10 @@ export function AiCoachPanel({
           </div>
         )}
 
-        {liveCoach.serverGeminiConfigured === false && !hasAnyGeminiKey && (
+        {!hasAnyGeminiKey && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 sm:px-6 py-3 text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200">
             <span>
-              Sesli oturumu başlatabilmek için Profilim bölümünden geçerli bir Google Gemini API anahtarı bağlayabilirsin. Metin kutusu mikrofon izni olmadan da çalışır.
+              Lütfen Profilim &gt; AI Sağlayıcı bölümünden API anahtarınızı girin. Canlı sesli oturum için Google Gemini anahtarı gerekir; metin kutusu anahtarsız da çalışır.
             </span>
             <button
               type="button"

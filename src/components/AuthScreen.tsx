@@ -402,7 +402,7 @@ export function AuthScreen({
                 <div
                   role="tablist"
                   aria-label="Hesap rolü seçimi"
-                  className={`grid grid-cols-1 gap-1 rounded-lg border p-1 md:grid-cols-3 ${
+                  className={`grid grid-cols-1 gap-1 rounded-lg border p-1 sm:grid-cols-3 ${
                     isDark ? 'border-[#1f2633] bg-[#07090d]' : 'border-slate-200 bg-slate-100'
                   }`}
                 >

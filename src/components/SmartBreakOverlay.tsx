@@ -3,7 +3,9 @@
 // göz dinlendirme (20-20-20 ve sonsuzluk bakışı) + boyun/omuz esnetme rehberi sunar.
 
 import { useEffect, useRef, useState } from 'react';
-import { Eye, PauseCircle, Sparkles } from 'lucide-react';
+import { Eye, HeartHandshake, PauseCircle, Sparkles, X } from 'lucide-react';
+import type { ParentCheerBadge } from '../types/timecoach';
+import { listParentCheers, markParentCheerSeen } from '../lib/v2Service';
 import { formatTimerClock } from '../utils/focus';
 
 interface SmartBreakOverlayProps {
@@ -24,6 +26,7 @@ export function SmartBreakOverlay({
   const [remainingSeconds, setRemainingSeconds] = useState(durationMinutes * 60);
   const [exerciseTab, setExerciseTab] = useState<ExerciseTab>('goz');
   const [breathPhase, setBreathPhase] = useState<'nefes_al' | 'tut' | 'ver'>('nefes_al');
+  const [unreadCheer, setUnreadCheer] = useState<ParentCheerBadge | null>(null);
   const onFinishBreakRef = useRef(onFinishBreak);
 
   useEffect(() => {
@@ -33,6 +36,13 @@ export function SmartBreakOverlay({
   useEffect(() => {
     if (!isOpen) return;
     setRemainingSeconds(Math.max(1, durationMinutes) * 60);
+    const cheers = listParentCheers().filter((c) => !c.seenAt);
+    if (cheers.length > 0) {
+      setUnreadCheer(cheers[0]);
+      markParentCheerSeen(cheers[0].id);
+    } else {
+      setUnreadCheer(null);
+    }
   }, [durationMinutes, isOpen]);
 
   useEffect(() => {
@@ -119,6 +129,29 @@ export function SmartBreakOverlay({
             </p>
           </div>
         </div>
+
+        {unreadCheer && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200"
+          >
+            <div className="flex items-center gap-2.5">
+              <HeartHandshake className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              <div>
+                <p className="font-bold">Velinden Mola Tebriği</p>
+                <p>{unreadCheer.message}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUnreadCheer(null)}
+              aria-label="Veli mesajını gizle"
+              className="rounded-md p-1 hover:bg-amber-200/60 dark:hover:bg-amber-900/40"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
         {/* Egzersiz seçici */}
         <div className="flex gap-2">

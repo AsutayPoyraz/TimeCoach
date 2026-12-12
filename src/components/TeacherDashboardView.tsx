@@ -22,7 +22,9 @@ import { computeGroupFilteredTeacherStats } from '../utils/phase3Features';
 import { buildMicroInterventionAssignmentDraft } from '../utils/smartFeatures';
 import { formatDateTime24h } from '../utils/timeFormat';
 import { ClassGroupsView } from './ClassGroupsView';
+import { ClassMasteryHeatmap, type RemedialOpenTarget } from './ClassMasteryHeatmap';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
+import { RemedialPackageBuilderModal } from './RemedialPackageBuilderModal';
 
 export type TeacherDashboardSection = 'classes' | 'assignments' | 'analytics' | 'profile';
 
@@ -143,6 +145,8 @@ export function TeacherDashboardView({
   const [assigningTestInterventionId, setAssigningTestInterventionId] = useState<string | null>(null);
   const [interventionNotice, setInterventionNotice] = useState<string | null>(null);
   const [interventionError, setInterventionError] = useState<string | null>(null);
+  const [remedialTarget, setRemedialTarget] = useState<RemedialOpenTarget | null>(null);
+  const [remedialDefaultGroupId, setRemedialDefaultGroupId] = useState<number | undefined>(undefined);
   const msgLockRef = useRef(false);
   const interventionLockRef = useRef(false);
 
@@ -467,6 +471,14 @@ export function TeacherDashboardView({
         </>
       )}
 
+      <ClassMasteryHeatmap
+        students={uniqueStudents}
+        onOpenRemedialBuilder={(target) => {
+          setRemedialDefaultGroupId(selectedGroupId === 'all' ? undefined : selectedGroupId);
+          setRemedialTarget(target);
+        }}
+      />
+
       {/* Özellik 1: Sınıf Yanlış Kutusu Kümeleme — Mikro Müdahale Önerisi */}
       {visibleInterventions.length > 0 && (
         <section
@@ -526,6 +538,26 @@ export function TeacherDashboardView({
                     )}
                   </div>
                   <div className="flex flex-wrap justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const struggling = item.studentIds.map((id, idx) => ({
+                          userId: id,
+                          adSoyad: item.studentNames[idx] ?? `Öğrenci #${id}`,
+                        }));
+                        setRemedialDefaultGroupId(item.grupId);
+                        setRemedialTarget({
+                          subject: item.dersAdi,
+                          topicId: `micro-${item.id}`,
+                          topicName: item.konu,
+                          strugglingStudents: struggling,
+                        });
+                      }}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200 dark:hover:bg-amber-950/60"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      Telafi Paketi Üret
+                    </button>
                     <button
                       type="button"
                       disabled={
@@ -798,6 +830,16 @@ export function TeacherDashboardView({
           />
         </div>
       )}
+      <RemedialPackageBuilderModal
+        isOpen={remedialTarget !== null}
+        initialTarget={remedialTarget}
+        classGroups={classGroups}
+        defaultGroupId={remedialDefaultGroupId}
+        preferEdge={authMode === 'supabase'}
+        onCreateAssignment={onCreateAssignment}
+        onAssignStudyBlocks={onAssignStudyBlocks}
+        onClose={() => setRemedialTarget(null)}
+      />
     </div>
   );
 }

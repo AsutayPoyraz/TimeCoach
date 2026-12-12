@@ -27,9 +27,11 @@ import { AI_PROVIDER_CATALOG, GRADE_OPTIONS } from '../utils/aiCatalog';
 import { maskEmailAddress } from '../utils/security';
 import { formatTime24h } from '../utils/timeFormat';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
+import { RewardProgressWallet } from './RewardProgressWallet';
 
 interface ProfileSetupViewProps {
   profile: UserProfile;
+  xpTotal?: number;
   authMode: 'supabase' | 'demo';
   isBusy: boolean;
   apiConnections: ApiConnectionInfo[];
@@ -78,6 +80,7 @@ const PROVIDER_ORDER: AiProviderName[] = ['gemini', 'nvidia', 'groq', 'evren'];
 
 export function ProfileSetupView({
   profile,
+  xpTotal = 140,
   authMode,
   isBusy,
   apiConnections,
@@ -570,6 +573,9 @@ export function ProfileSetupView({
           )}
         </div>
       </section>
+
+      {/* XP ve Ödül Cüzdanım (yalnızca öğrenci rolü) */}
+      {profile.rol === 'ogrenci' && <RewardProgressWallet xpTotal={xpTotal} />}
 
       {/* Bölüm 2: Veli Bağlantı Kodu (yalnızca öğrenci rolü) */}
       {profile.rol === 'ogrenci' && (

@@ -161,6 +161,14 @@ function AppContent() {
     updateCurriculumTopicStatus,
     addExamEvent,
     deleteExamEvent,
+    xpTotal,
+    awardXp,
+    requireParentFocusApproval,
+    setRequireParentFocusApproval,
+    reviewMistakeCardSM2,
+    updateMistakeCardFields,
+    bulkAddStudyBlocks,
+    applyRescuedBlocks,
     defaultAvailability,
   } = useTimeCoach();
 
@@ -524,6 +532,7 @@ function AppContent() {
       <SidebarShell
         role={profile.rol}
         userName={profile.adSoyad}
+        authMode={authMode}
         currentScreen={currentScreen}
         onNavigate={(screen) => navigateToScreen(screen)}
         onLogout={handleLogout}
@@ -578,6 +587,8 @@ function AppContent() {
               pendingFocusApprovals={pendingFocusApprovals}
               approvalHistory={approvalHistory}
               parentTeacherMessages={parentTeacherMessages}
+              requireParentFocusApproval={requireParentFocusApproval}
+              onToggleRequireParentFocusApproval={setRequireParentFocusApproval}
               isBusy={isBusy}
               onRedeemCode={redeemParentCode}
               onUnlinkStudent={unlinkStudentFromParent}
@@ -628,6 +639,7 @@ function AppContent() {
                 canAccessCapability(profile.rol, 'planner:read') && (
                   <WeeklyPlannerView
                     profile={profile}
+                    xpTotal={xpTotal}
                     blocks={blocks}
                     sessions={sessions}
                     analysis={analysis}
@@ -639,6 +651,8 @@ function AppContent() {
                     onAddBlock={addStudyBlock}
                     onUpdateBlock={updateStudyBlock}
                     onDeleteBlock={removeStudyBlock}
+                    onBulkAddBlocks={bulkAddStudyBlocks}
+                    onApplyRescueWeek={applyRescuedBlocks}
                     onApplyAutopilotPlan={applyAutopilotPlan}
                     onRespondCoach={respondToCoachLog}
                     onSaveAvailabilityAndGenerate={async (haftalikMusaitlik, smartBalance) => {
@@ -689,6 +703,8 @@ function AppContent() {
                   onAddMistakeCard={addMistakeCard}
                   onExtractMistakeCard={extractMistakeCardFromMedia}
                   onAdvanceMistakeCard={advanceMistakeCard}
+                  onReviewMistakeSM2={reviewMistakeCardSM2}
+                  onUpdateMistakeCardFields={updateMistakeCardFields}
                   onDeleteMistakeCard={deleteMistakeCard}
                   onScheduleMistakeReview={scheduleMistakeReviewBlock}
                   onGenerateMiniQuiz={generateMiniQuiz}
@@ -705,6 +721,7 @@ function AppContent() {
                   blockedSites={blockedSites}
                   activeBlock={activeFocusBlock}
                   hasLinkedParent={hasLinkedParent}
+                  requireParentFocusApproval={requireParentFocusApproval}
                   pendingFocusApprovals={pendingFocusApprovals}
                   onSelectBlock={setActiveFocusBlock}
                   onSessionSaved={async (payload) => {
@@ -716,6 +733,7 @@ function AppContent() {
                   }}
                   onUpdateSound={updateFocusSound}
                   onRunningChange={setIsFocusRunning}
+                  onAwardXp={awardXp}
                   activeAiConnection={activeAiConnection}
                   lastModelUsed={lastModelUsed}
                   onAskQuestion={askFocusCoachQuestion}
@@ -808,6 +826,7 @@ function AppContent() {
                   {communitySection === 'rooms' ? (
                     <FocusRoomsView
                       profile={profile}
+                      xpTotal={xpTotal}
                       rooms={focusRooms}
                       goalContract={goalContract}
                       totalFocusedMinutes={analysis.totalFocusedMinutes}
@@ -839,6 +858,7 @@ function AppContent() {
               {currentScreen === 'profile' && (
                 <ProfileSetupView
                   profile={profile}
+                  xpTotal={xpTotal}
                   authMode={authMode}
                   isBusy={isBusy}
                   apiConnections={apiConnections}

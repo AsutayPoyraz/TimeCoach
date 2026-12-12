@@ -6,6 +6,7 @@ import type {
   AcademicToolkitState,
   CurriculumTopicStatus,
   MiniQuizResult,
+  MistakeCard,
   MistakeDifficulty,
   MistakeExtractionResult,
   MistakeReason,
@@ -77,7 +78,7 @@ interface StudentReviewPageProps {
     ipucu?: string | null;
     notMetni: string;
     gorselUrl?: string | null;
-  }) => void;
+  }) => MistakeCard | void;
   onExtractMistakeCard?: (params: {
     mediaMimeType?: string | null;
     mediaBase64?: string | null;
@@ -85,6 +86,8 @@ interface StudentReviewPageProps {
     fileName?: string;
   }) => Promise<MistakeExtractionResult>;
   onAdvanceMistakeCard: (cardId: string) => void;
+  onReviewMistakeSM2?: (cardId: string, quality: 1 | 3 | 5) => Promise<unknown>;
+  onUpdateMistakeCardFields?: (cardId: string, updates: Partial<MistakeCard>) => void;
   onDeleteMistakeCard: (cardId: string) => void;
   onScheduleMistakeReview: (cardId: string) => Promise<void>;
   onGenerateMiniQuiz?: (params: {
@@ -106,6 +109,8 @@ export function StudentReviewPage({
   onAddMistakeCard,
   onExtractMistakeCard,
   onAdvanceMistakeCard,
+  onReviewMistakeSM2,
+  onUpdateMistakeCardFields,
   onDeleteMistakeCard,
   onScheduleMistakeReview,
   onGenerateMiniQuiz,
@@ -171,10 +176,14 @@ export function StudentReviewPage({
       {subTab === 'mistakes' ? (
         <MistakeBoxSection
           cards={academicState.mistakeCards}
+          examEvents={academicState.examEvents}
+          userUid={profile.uid}
           hasActiveAiProvider={hasActiveAiProvider}
           onAddCard={onAddMistakeCard}
           onExtractFromMedia={onExtractMistakeCard}
           onAdvanceStage={onAdvanceMistakeCard}
+          onReviewSM2={onReviewMistakeSM2}
+          onUpdateCardFields={onUpdateMistakeCardFields}
           onDeleteCard={onDeleteMistakeCard}
           onScheduleReview={onScheduleMistakeReview}
           onGenerateMiniQuiz={onGenerateMiniQuiz}

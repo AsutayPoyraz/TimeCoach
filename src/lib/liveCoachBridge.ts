@@ -23,7 +23,7 @@ import {
   getUserWorkspaceData,
   replacePendingRuleBlocks,
 } from '../db/studyRepository.ts';
-import { verifySupabaseAccessToken } from './supabase-admin.ts';
+import { getSupabaseAdmin, verifySupabaseAccessToken } from './supabase-admin.ts';
 import { checkAndIncrementDailyLimit } from './aiProviders.ts';
 import { DEFAULT_AVAILABILITY, createDemoState } from '../utils/demoSeed.ts';
 import {
@@ -50,24 +50,8 @@ export function extractPcm24kFromWavBase64(wavBase64: string): string {
   return wavBase64;
 }
 
-function getConfiguredServerGeminiKey(): string | null {
-  const raw = process.env.GEMINI_API_KEY?.trim();
-  if (!raw || raw === 'MY_GEMINI_API_KEY' || raw.length < 10) {
-    return null;
-  }
-  return raw;
-}
-
-// Live API (BidiGenerateContent) yalnızca v1beta üzerinde çalışır.
-export const liveAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+// Canlı Sesli Koç BYOK modelinde çalışır; sunucuda merkezi GEMINI_API_KEY tutulmaz.
+// Her oturum, kullanıcının /profil'de kaydettiği kendi Gemini API anahtarı ile v1beta üzerinden açılır.
 
 const LIVE_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
@@ -436,6 +420,24 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
         if (outcome.focusBlock) {
           outcome.focusBlock = serializeDbBlock(created);
         }
+        const supaAdmin = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ? getSupabaseAdmin() : null;
+        if (supaAdmin && authUser.uid) {
+          await supaAdmin
+            .from('study_blocks')
+            .insert({
+              student_id: authUser.uid,
+              subject: outcome.addedDraft.dersAdi,
+              topic: outcome.addedDraft.konuNotu ?? '',
+              notes: outcome.addedDraft.konuNotu ?? 'Sesli AI Koç ile eklendi',
+              start_at: outcome.addedDraft.baslangicZamani,
+              duration_min: outcome.addedDraft.sureDk,
+              status: 'pending',
+            })
+            .then(
+              () => undefined,
+              () => undefined
+            );
+        }
       } else if (outcome.deletedBlockIds && outcome.deletedBlockIds.length > 0) {
         for (const id of outcome.deletedBlockIds) {
           await deleteStudyBlock(authUser.id, id);
@@ -578,6 +580,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
     const startGeminiLiveSession = async (params: {
       liveModel?: string;
       voiceName?: string;
+      userApiKey?: string;
       demoApiKey?: string;
       snapshot?: Partial<LiveCoachSnapshot>;
     }) => {
@@ -615,48 +618,50 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
         return;
       }
 
-      let clientToUse: GoogleGenAI = liveAi;
-      const serverKey = getConfiguredServerGeminiKey();
+      let resolvedUserKey: string | null = null;
+      const providedClientKey =
+        typeof params.userApiKey === 'string' && params.userApiKey.trim().length > 10
+          ? params.userApiKey.trim()
+          : typeof params.demoApiKey === 'string' && params.demoApiKey.trim().length > 10
+          ? params.demoApiKey.trim()
+          : null;
 
-      if (!serverKey) {
-        let fallbackUserKey: string | null = null;
-        if (authUser) {
-          try {
-            const conn = await getActiveDecryptedApiConnection(authUser.id);
-            if (
-              conn?.saglayici === 'gemini' &&
-              conn.apiKey !== '__MANAGED_SERVER_GEMINI__' &&
-              conn.apiKey.trim().length > 10
-            ) {
-              fallbackUserKey = conn.apiKey.trim();
-            }
-          } catch {
-            // kullanıcının anahtarı çözülemediyse yoksay ve aşağıda net uyarı ver
+      if (providedClientKey) {
+        resolvedUserKey = providedClientKey;
+      } else if (authUser) {
+        try {
+          const conn = await getActiveDecryptedApiConnection(authUser.id);
+          if (
+            conn?.saglayici === 'gemini' &&
+            conn.apiKey !== '__MANAGED_SERVER_GEMINI__' &&
+            conn.apiKey.trim().length > 10
+          ) {
+            resolvedUserKey = conn.apiKey.trim();
           }
-        } else if (typeof params.demoApiKey === 'string' && params.demoApiKey.trim().length > 10) {
-          fallbackUserKey = params.demoApiKey.trim();
+        } catch {
+          // kullanıcının anahtarı çözülemediyse yoksay ve aşağıda net uyarı ver
         }
-
-        if (!fallbackUserKey) {
-          sendJson(clientWs, {
-            type: 'live:error',
-            code: 'NO_GEMINI_KEY',
-            message:
-              'Canlı sesli koç oturumu için sunucuda GEMINI_API_KEY tanımlı olmalı veya Profilim bölümünden geçerli bir Google Gemini API anahtarı bağlamalısın.',
-          });
-          return;
-        }
-
-        clientToUse = new GoogleGenAI({
-          apiKey: fallbackUserKey,
-          apiVersion: 'v1beta',
-          httpOptions: {
-            headers: {
-              'User-Agent': 'aistudio-build',
-            },
-          },
-        });
       }
+
+      if (!resolvedUserKey) {
+        sendJson(clientWs, {
+          type: 'live:error',
+          code: 'NO_GEMINI_KEY',
+          message:
+            'Lütfen Profilim > AI Sağlayıcı bölümünden geçerli bir Google Gemini API anahtarı girin.',
+        });
+        return;
+      }
+
+      const clientToUse = new GoogleGenAI({
+        apiKey: resolvedUserKey,
+        apiVersion: 'v1beta',
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
 
       const chosenVoice = sanitizeVoiceName(params.voiceName);
       const chosenLiveModel = sanitizeLiveModel(params.liveModel);
@@ -851,6 +856,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
           text?: string;
           liveModel?: string;
           voiceName?: string;
+          userApiKey?: string;
           demoApiKey?: string;
           snapshot?: Partial<LiveCoachSnapshot>;
         };
@@ -859,6 +865,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
           void startGeminiLiveSession({
             liveModel: msg.liveModel,
             voiceName: msg.voiceName,
+            userApiKey: msg.userApiKey,
             demoApiKey: msg.demoApiKey,
             snapshot: msg.snapshot,
           });

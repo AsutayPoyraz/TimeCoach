@@ -17,9 +17,11 @@ import {
   Play,
   Plus,
   Printer,
+  ScanLine,
   Sparkles,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   AcademicToolkitState,
@@ -57,6 +59,13 @@ import { DailyCheckinModal } from './DailyCheckinModal';
 import { FocusXrayCard } from './FocusXrayCard';
 import { TimePicker24h } from './TimePicker24h';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { ExamScheduleScannerModal } from './ExamScheduleScannerModal';
+import { RescueWeekBanner } from './RescueWeekBanner';
+import { RescheduleDiffPreviewModal } from './RescheduleDiffPreviewModal';
+import { MicroStartDrawer } from './MicroStartDrawer';
+import { RewardProgressWallet } from './RewardProgressWallet';
+import { callRescueWeekAi } from '../lib/v2Service';
+import type { RescuedBlockSuggestion } from '../types/timecoach';
 import {
   evaluateWellnessScheduleAdaptation,
   markDailyCheckinHandledToday,
@@ -69,6 +78,7 @@ import {
 
 interface WeeklyPlannerViewProps {
   profile: UserProfile;
+  xpTotal?: number;
   blocks: StudyBlock[];
   sessions?: FocusSession[];
   analysis: WeeklyAnalysis;
@@ -121,6 +131,16 @@ interface WeeklyPlannerViewProps {
   nudgePreview?: NudgeCopyResult | null;
   onToggleReminders?: () => Promise<{ ok: boolean; reason?: string }>;
   onSendSampleNudge?: () => Promise<{ ok: boolean; message: string }>;
+  onBulkAddBlocks?: (
+    drafts: Array<{
+      dersAdi: string;
+      konuNotu: string;
+      baslangicZamani: string;
+      sureDk: number;
+      molaDk?: number;
+    }>
+  ) => Promise<unknown>;
+  onApplyRescueWeek?: (suggestions: RescuedBlockSuggestion[]) => Promise<void>;
 }
 
 type FilterMode = 'today' | 'week';
@@ -143,6 +163,7 @@ function toDayKey(iso: string): string {
 
 export function WeeklyPlannerView({
   profile,
+  xpTotal = 140,
   blocks,
   sessions = [],
   analysis,
@@ -169,6 +190,8 @@ export function WeeklyPlannerView({
   nudgePreview = null,
   onToggleReminders,
   onSendSampleNudge,
+  onBulkAddBlocks,
+  onApplyRescueWeek,
 }: WeeklyPlannerViewProps) {
   const initialAvail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
   const addBlockFormRef = useRef<HTMLFormElement>(null);
@@ -192,6 +215,15 @@ export function WeeklyPlannerView({
     shouldAutoOpenDailyCheckin()
   );
   const [checkinAdaptationNote, setCheckinAdaptationNote] = useState<string | null>(null);
+  const [showExamScannerModal, setShowExamScannerModal] = useState(false);
+  const [microStartBlock, setMicroStartBlock] = useState<StudyBlock | null>(null);
+  const [rescueDismissed, setRescueDismissed] = useState(false);
+  const [isLoadingRescue, setIsLoadingRescue] = useState(false);
+  const [showRescueModal, setShowRescueModal] = useState(false);
+  const [rescueSuggestions, setRescueSuggestions] = useState<RescuedBlockSuggestion[]>([]);
+  const [rescueSummary, setRescueSummary] = useState('');
+  const [rescueSource, setRescueSource] = useState<'ai' | 'fallback'>('ai');
+  const [isApplyingRescue, setIsApplyingRescue] = useState(false);
   const [showExamForm, setShowExamForm] = useState(false);
   const [newExamTitle, setNewExamTitle] = useState('');
   const [newExamSubject, setNewExamSubject] = useState('Matematik');
@@ -427,10 +459,63 @@ export function WeeklyPlannerView({
 
   const todayKey = toDayKey(new Date().toISOString());
 
+  const overdueBlocks = useMemo(() => {
+    const nowMs = Date.now();
+    return blocks.filter(
+      (b) =>
+        b.durum === 'atlandi' ||
+        (b.durum === 'bekliyor' && new Date(b.baslangicZamani).getTime() < nowMs - 30 * 60 * 1000)
+    );
+  }, [blocks]);
+
+  const showRescueBanner = !rescueDismissed && overdueBlocks.length >= 2;
+
   const showCoachBanner =
+    !showRescueBanner &&
     latestCoachLog &&
     latestCoachLog.kullaniciTepkisi === null &&
     (latestCoachLog.tetikleyiciDurum === 'pasif_gun' || analysis.inactiveYesterday);
+
+  const handleOpenRescuePreview = async () => {
+    if (overdueBlocks.length < 2) return;
+    setIsLoadingRescue(true);
+    try {
+      const res = await callRescueWeekAi({
+        missedBlocks: overdueBlocks,
+        existingBlocks: blocks,
+        energyScore: todayCheckin?.energyScore ?? 3,
+      });
+      setRescueSuggestions(res.rescuedBlocks);
+      setRescueSummary(res.summary);
+      setRescueSource(res.source);
+      setShowRescueModal(true);
+    } finally {
+      setIsLoadingRescue(false);
+    }
+  };
+
+  const handleApplyRescue = async (edited: RescuedBlockSuggestion[]) => {
+    setIsApplyingRescue(true);
+    try {
+      if (onApplyRescueWeek) {
+        await onApplyRescueWeek(edited);
+      } else if (onBulkAddBlocks) {
+        await onBulkAddBlocks(
+          edited.map((s) => ({
+            dersAdi: s.dersAdi,
+            konuNotu: `[Kurtarma] ${s.konuNotu}`,
+            baslangicZamani: s.newStartIso,
+            sureDk: s.durationMin,
+            molaDk: 5,
+          }))
+        );
+      }
+      setShowRescueModal(false);
+      setRescueDismissed(true);
+    } finally {
+      setIsApplyingRescue(false);
+    }
+  };
 
   const filteredBlocks = useMemo(() => {
     const sorted = [...blocks].sort(
@@ -951,6 +1036,14 @@ export function WeeklyPlannerView({
           </button>
           <button
             type="button"
+            onClick={() => setShowExamScannerModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#14304a] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+          >
+            <ScanLine className="h-4 w-4" aria-hidden="true" />
+            Takvim Tara (PDF/Foto)
+          </button>
+          <button
+            type="button"
             aria-expanded={showPlanConfigDrawer}
             onClick={() => setShowPlanConfigDrawer(true)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
@@ -1031,6 +1124,18 @@ export function WeeklyPlannerView({
           </button>
         </div>
       )}
+
+      {showRescueBanner && (
+        <RescueWeekBanner
+          overdueBlocks={overdueBlocks}
+          energyScore={todayCheckin?.energyScore ?? 3}
+          isLoading={isLoadingRescue}
+          onOpenRescuePreview={() => void handleOpenRescuePreview()}
+          onDismiss={() => setRescueDismissed(true)}
+        />
+      )}
+
+      <RewardProgressWallet xpTotal={xpTotal} compact />
 
       {/* Pasif gün tespit edildiğinde empatik AI Koç bildirimi */}
       {showCoachBanner && latestCoachLog && (
@@ -1203,16 +1308,26 @@ export function WeeklyPlannerView({
                         </p>
                       </div>
 
-                      <div className="flex items-center justify-end gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
                         {!isDone && (
-                          <button
-                            type="button"
-                            onClick={() => onStartFocus(block)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
-                          >
-                            <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                            Odaklan
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setMicroStartBlock(block)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-500/45 dark:bg-emerald-950/35 dark:text-emerald-200 dark:hover:bg-emerald-950/60 whitespace-nowrap shrink-0 min-h-[40px]"
+                            >
+                              <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                              2 Dk ile Başla
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onStartFocus(block)}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
+                            >
+                              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                              Odaklan
+                            </button>
+                          </>
                         )}
                         <div data-block-action-menu className="relative">
                           <button
@@ -2217,6 +2332,45 @@ export function WeeklyPlannerView({
         existingCheckin={todayCheckin}
         onDismissToday={handleDismissDailyCheckin}
         onSaveCheckin={handleSaveDailyCheckin}
+      />
+
+      <ExamScheduleScannerModal
+        isOpen={showExamScannerModal}
+        onClose={() => setShowExamScannerModal(false)}
+        onCommitExams={async ({ examEvents, prepBlocks }) => {
+          examEvents.forEach((ev) => onAddExamEvent(ev));
+          if (onBulkAddBlocks) {
+            await onBulkAddBlocks(prepBlocks);
+          } else {
+            for (const blk of prepBlocks) {
+              await onAddBlock(blk);
+            }
+          }
+        }}
+      />
+
+      <RescheduleDiffPreviewModal
+        isOpen={showRescueModal}
+        summary={rescueSummary}
+        aiSource={rescueSource}
+        suggestions={rescueSuggestions}
+        isApplying={isApplyingRescue}
+        onRetryAi={() => void handleOpenRescuePreview()}
+        onApply={handleApplyRescue}
+        onClose={() => setShowRescueModal(false)}
+      />
+
+      <MicroStartDrawer
+        block={microStartBlock}
+        energyScore={todayCheckin?.energyScore ?? 3}
+        onClose={() => setMicroStartBlock(null)}
+        onLaunchFullFocus={(blk, customMin) => {
+          setMicroStartBlock(null);
+          onStartFocus({
+            ...blk,
+            sureDk: customMin ?? blk.sureDk,
+          });
+        }}
       />
     </div>
   );

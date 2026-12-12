@@ -2,10 +2,11 @@
 // TimeCoach AI frontend ve backend arasında paylaşılan veri tipleri.
 
 export type UserRole = 'ogrenci' | 'veli' | 'ogretmen';
+export type ThemeMode = 'light' | 'dark' | 'oled';
 export type AiProviderName = 'nvidia' | 'gemini' | 'groq' | 'evren';
 export type FocusSoundType = 'sessiz' | 'yagmur' | 'kafe' | 'sinav_ortami';
 export type ParentApprovalStatus = 'bekliyor' | 'onaylandi' | 'reddedildi' | 'onay_gerekmiyor';
-export type BlockStatus = 'bekliyor' | 'tamamlandi' | 'atlandi';
+export type BlockStatus = 'bekliyor' | 'tamamlandi' | 'atlandi' | 'kurtarildi';
 export type BlockSource = 'kural_motoru' | 'ai_oneri' | 'manuel' | 'ogretmen';
 export type CoachTrigger = 'pasif_gun' | 'basari' | 'dusuk_odak' | 'program_optimizasyon';
 export type CoachFeedback = 'kabul_etti' | 'ertele' | 'begenmedi';
@@ -40,6 +41,9 @@ export interface UserProfile {
   abonelikTipi: string;
   kvkkOnayTarihi?: string | null;
   haftalikMusaitlik: WeeklyAvailability | null;
+  themeMode?: ThemeMode;
+  xpTotal?: number;
+  requireParentFocusApproval?: boolean;
 }
 
 export interface ApiConnectionInfo {
@@ -293,6 +297,9 @@ export interface StudyBlock {
   molaDk: number;
   durum: BlockStatus;
   kaynak: BlockSource;
+  rescheduledFromId?: number | null;
+  compressionRatio?: number;
+  isRescueBlock?: boolean;
 }
 
 export interface FocusSession {
@@ -541,6 +548,13 @@ export interface MistakeCard {
   nextReviewDate: string; // YYYY-MM-DD
   createdAt: string;
   lastReviewedAt?: string | null;
+  curriculumTopicId?: string | null;
+  solutionSteps?: string[];
+  ocrText?: string | null;
+  twinQuestion?: TwinQuestionItem | null;
+  easeFactor?: number;
+  intervalDays?: number;
+  repetitionCount?: number;
 }
 
 export interface MiniQuizQuestion {
@@ -572,6 +586,7 @@ export interface ExamCalendarEvent {
   tarih: string; // YYYY-MM-DD
   tur: 'resmi_sinav' | 'okul_yazilisi' | 'deneme';
   not?: string;
+  sourceFileUrl?: string | null;
 }
 
 export interface AcademicToolkitState {
@@ -686,4 +701,146 @@ export interface ContractRewardProgress {
   odulTeslimTarihi: string | null;
   canParentDeliver: boolean;
 }
+
+export interface ParsedExamScheduleItem {
+  id: string;
+  subject: string;
+  examTitle: string;
+  date: string; // YYYY-MM-DD
+  topics: string[];
+  confidence: number;
+  needsReview: boolean;
+}
+
+export interface RescuedBlockSuggestion {
+  originalBlockId: number;
+  dersAdi: string;
+  konuNotu: string;
+  originalStartIso: string;
+  newStartIso: string;
+  durationMin: number;
+  compressionRatio: number;
+  strategy: string;
+  reason: string;
+}
+
+export interface MicroStartStep {
+  step: number;
+  action: string;
+  seconds: number;
+}
+
+export interface ProofQuizQuestionItem {
+  q: string;
+  options: string[];
+  correct_index: number;
+  explanation: string;
+}
+
+export interface TwinQuestionItem {
+  q: string;
+  options: string[];
+  correct_index: number;
+  explanation: string;
+}
+
+export interface DistractionTelemetryEvent {
+  id: string;
+  sessionId: string;
+  domain: string;
+  durationSec: number;
+  source: 'extension' | 'visibility_api' | 'manual';
+  createdAt: string;
+}
+
+export interface WeeklyParentDigest {
+  id: string;
+  studentId: string | number;
+  weekStart: string;
+  consistencyScore: number;
+  highlights: string[];
+  energyNote: string;
+  conversationStarter: string;
+  createdAt: string;
+}
+
+export interface FamilyRewardItem {
+  id: string;
+  parentId: string | number;
+  studentId: string | number;
+  title: string;
+  requiredXp: number;
+  status: 'active' | 'claimed' | 'fulfilled';
+  createdAt: string;
+}
+
+export interface ParentCheerBadge {
+  id: string;
+  parentId: string | number;
+  studentId: string | number;
+  badgeType: 'harika_gidiyorsun' | 'mola_zamani' | 'gurur_duydum';
+  message: string;
+  seenAt: string | null;
+  createdAt: string;
+}
+
+export interface InstitutionMemberRecord {
+  id: string;
+  fullName: string;
+  email: string;
+  role: 'admin' | 'teacher' | 'student';
+  className: string;
+  avgNet: number;
+  weeklyFocusMin: number;
+  active: boolean;
+}
+
+export interface InstitutionOverview {
+  id: string;
+  name: string;
+  seatLimit: number;
+  usedSeats: number;
+  members: InstitutionMemberRecord[];
+  classSummaries: Array<{
+    className: string;
+    studentCount: number;
+    teacherName: string;
+    avgNet: number;
+    avgFocusMin: number;
+    completionPct: number;
+  }>;
+}
+
+export interface MasteryHeatmapStudentRow {
+  studentId: number;
+  studentName: string;
+  scoresByTopic: Record<string, { score: number; mistakeCount: number }>;
+}
+
+export interface MasteryHeatmapTopicCol {
+  topicId: string;
+  subject: string;
+  topicName: string;
+}
+
+export interface RemedialPackagePayload {
+  title: string;
+  subject: string;
+  topicId: string;
+  topicName: string;
+  studyGuide: string;
+  studyDurationMin: number;
+  questions: ProofQuizQuestionItem[];
+  source: 'ai' | 'fallback';
+  warning?: string;
+}
+
+export interface XpLeagueEntry {
+  userId: string;
+  fullName: string;
+  weeklyXp: number;
+  tier: 'Altın' | 'Gümüş' | 'Bronz';
+  isCurrentUser?: boolean;
+}
+
 

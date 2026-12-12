@@ -23,6 +23,10 @@ test('parseAppRoute distinguishes known screens, login, root, and 404', () => {
   assert.deepEqual(parseAppRoute('/tekrar'), { kind: 'screen', path: '/tekrar' });
   assert.deepEqual(parseAppRoute('/onaylar'), { kind: 'screen', path: '/onaylar' });
   assert.deepEqual(parseAppRoute('/analiz'), { kind: 'screen', path: '/analiz' });
+  assert.deepEqual(parseAppRoute('/kurum'), {
+    kind: 'not_found',
+    path: '/kurum',
+  });
   assert.deepEqual(parseAppRoute('/bilinmeyen-rota'), {
     kind: 'not_found',
     path: '/bilinmeyen-rota',

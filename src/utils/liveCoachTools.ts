@@ -695,3 +695,137 @@ export function executeLiveToolAction(params: {
     mutatedBlocks: false,
   };
 }
+
+export const LIVE_TOOL_DECLARATIONS_JSON = [
+  {
+    name: 'generate_weekly_plan',
+    description:
+      'Öğrencinin belirttiği müsait günler, başlangıç/bitiş saatleri, günlük hedef dakika, blok süresi ve derslere göre haftalık ders çalışma programını oluşturur veya yeniler.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        musaitGunler: {
+          type: 'ARRAY',
+          items: { type: 'INTEGER' },
+          description: '0=Pazartesi, 1=Salı, 2=Çarşamba, 3=Perşembe, 4=Cuma, 5=Cumartesi, 6=Pazar.',
+        },
+        baslangicSaati: { type: 'STRING', description: 'HH:mm biçiminde başlangıç saati.' },
+        bitisSaati: { type: 'STRING', description: 'HH:mm biçiminde bitiş saati.' },
+        gunlukHedefDk: { type: 'INTEGER', description: 'Günlük toplam çalışma hedefi (30-480 dakika).' },
+        oturumSuresiDk: { type: 'INTEGER', description: 'Tek çalışma bloğu süresi (15-90 dakika).' },
+        molaSuresiDk: { type: 'INTEGER', description: 'Bloklar arası mola süresi (5-30 dakika).' },
+        dersler: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              dersAdi: { type: 'STRING' },
+              haftalikSaatHedefi: { type: 'INTEGER' },
+              oncelik: { type: 'STRING' },
+            },
+            required: ['dersAdi', 'haftalikSaatHedefi'],
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'modify_schedule',
+    description:
+      'Mevcut haftalık programda belirli bir günü hafifletir, bir dersin saatini değiştirir, blok sürelerini günceller veya tekil blok ekler.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        operations: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            properties: {
+              type: { type: 'STRING' },
+              dayIndex: { type: 'INTEGER' },
+              targetDurationDk: { type: 'INTEGER' },
+              maxBlocks: { type: 'INTEGER' },
+              dersAdi: { type: 'STRING' },
+              hour: { type: 'INTEGER' },
+              minute: { type: 'INTEGER' },
+              dayOffsetFromToday: { type: 'INTEGER' },
+              sureDk: { type: 'INTEGER' },
+              konuNotu: { type: 'STRING' },
+            },
+            required: ['type'],
+          },
+        },
+      },
+      required: ['operations'],
+    },
+  },
+  {
+    name: 'add_study_block',
+    description: 'Belirtilen gün ve saatte programa yeni bir ders çalışma bloğu ekler.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        dersAdi: { type: 'STRING' },
+        konuNotu: { type: 'STRING' },
+        dayIndex: { type: 'INTEGER' },
+        dayOffsetFromToday: { type: 'INTEGER' },
+        hour: { type: 'INTEGER' },
+        minute: { type: 'INTEGER' },
+        sureDk: { type: 'INTEGER' },
+      },
+      required: ['dersAdi'],
+    },
+  },
+  {
+    name: 'delete_study_block',
+    description: 'Belirtilen blok kimliğine, derse veya güne uyan bekleyen çalışma bloklarını siler.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        blockId: { type: 'INTEGER' },
+        dersAdi: { type: 'STRING' },
+        dayIndex: { type: 'INTEGER' },
+      },
+    },
+  },
+  {
+    name: 'update_study_profile',
+    description:
+      'Öğrencinin hedef sınavını, sınıf düzeyini, günlük çalışma hedefini, oturum/mola süresini veya odak sesini günceller.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        adSoyad: { type: 'STRING' },
+        sinifDuzeyi: { type: 'STRING' },
+        hedefSinav: { type: 'STRING' },
+        gunlukHedefDk: { type: 'INTEGER' },
+        oturumSuresiDk: { type: 'INTEGER' },
+        molaSuresiDk: { type: 'INTEGER' },
+        odakSesiTercihi: { type: 'STRING' },
+      },
+    },
+  },
+  {
+    name: 'get_current_schedule',
+    description: 'Öğrencinin mevcut çalışma bloklarını, haftalık ilerlemesini ve profil ayarlarını okur.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        dayIndex: { type: 'INTEGER' },
+      },
+    },
+  },
+  {
+    name: 'start_focus_block',
+    description: 'Öğrenci hemen çalışmaya başlamak istediğinde seçilen ders için Odak Modunu başlatır.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        blockId: { type: 'INTEGER' },
+        dersAdi: { type: 'STRING' },
+        sureDk: { type: 'INTEGER' },
+      },
+    },
+  },
+];
+

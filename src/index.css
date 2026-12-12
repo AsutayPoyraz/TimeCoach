@@ -53,19 +53,257 @@
 
   /* 2030 Blueprint arka plan ızgarası */
   .tc-blueprint-grid-dark {
-    background-color: #07090d;
+    background-color: #040914;
     background-image:
-      linear-gradient(to right, rgba(255, 255, 255, var(--tc-grid-alpha-dark)) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(255, 255, 255, var(--tc-grid-alpha-dark)) 1px, transparent 1px);
+      linear-gradient(to right, rgba(56, 189, 248, var(--tc-grid-alpha-dark)) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(56, 189, 248, var(--tc-grid-alpha-dark)) 1px, transparent 1px);
     background-size: 36px 36px;
   }
 
   .tc-blueprint-grid-light {
-    background-color: #f8fafc;
+    background-color: #f4f7fb;
     background-image:
       linear-gradient(to right, rgba(15, 23, 42, var(--tc-grid-alpha-light)) 1px, transparent 1px),
       linear-gradient(to bottom, rgba(15, 23, 42, var(--tc-grid-alpha-light)) 1px, transparent 1px);
     background-size: 36px 36px;
+  }
+
+  /* Cam Kapsül (Glassmorphic Segmented Track & Active Pill) */
+  .tc-glass-track {
+    background: rgba(226, 232, 240, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.45);
+    box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.08);
+    backdrop-filter: blur(12px);
+  }
+
+  .dark .tc-glass-track {
+    background: rgba(3, 9, 20, 0.92);
+    border: 1px solid rgba(56, 189, 248, 0.18);
+    box-shadow:
+      inset 0 2px 8px rgba(0, 0, 0, 0.72),
+      0 1px 0 rgba(186, 230, 253, 0.06);
+  }
+
+  html[data-theme="oled"] .tc-glass-track {
+    background: rgba(2, 6, 10, 0.96);
+    border-color: rgba(56, 189, 248, 0.24);
+  }
+
+  .tc-glass-active-pill {
+    background: linear-gradient(180deg, #38bdf8 0%, #0284c7 52%, #0369a1 100%);
+    border: 1px solid rgba(2, 132, 199, 0.9);
+    box-shadow:
+      inset 0 1px 1.5px rgba(255, 255, 255, 0.72),
+      inset 0 -1px 2px rgba(3, 105, 161, 0.4),
+      0 4px 14px rgba(2, 132, 199, 0.28);
+  }
+
+  .dark .tc-glass-active-pill {
+    background:
+      radial-gradient(ellipse at 50% 0%, rgba(186, 230, 253, 0.42) 0%, rgba(56, 189, 248, 0.18) 45%, transparent 72%),
+      linear-gradient(180deg, rgba(148, 197, 235, 0.34) 0%, rgba(20, 74, 118, 0.8) 46%, rgba(8, 33, 62, 0.95) 100%);
+    border: 1px solid rgba(110, 198, 255, 0.75);
+    box-shadow:
+      inset 0 1px 1.5px rgba(255, 255, 255, 0.68),
+      inset 0 -1px 2px rgba(56, 189, 248, 0.35),
+      0 0 18px rgba(14, 165, 233, 0.35),
+      0 4px 12px rgba(2, 132, 199, 0.28);
+  }
+
+  html[data-theme="oled"] .tc-glass-active-pill {
+    box-shadow:
+      inset 0 1px 1.5px rgba(255, 255, 255, 0.65),
+      inset 0 -1px 2px rgba(56, 189, 248, 0.3),
+      0 0 16px rgba(14, 165, 233, 0.32);
+  }
+
+  /* Sağ Panel Cam Kart Yüzeyleri */
+  .tc-glass-panel {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 252, 0.96) 100%);
+    border: 1px solid rgba(203, 213, 225, 0.9);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 1),
+      0 14px 36px -20px rgba(15, 23, 42, 0.14);
+  }
+
+  .dark .tc-glass-panel {
+    background: linear-gradient(180deg, rgba(9, 20, 38, 0.92) 0%, rgba(5, 12, 24, 0.96) 100%);
+    border: 1px solid rgba(56, 189, 248, 0.16);
+    box-shadow:
+      inset 0 1px 0 rgba(186, 230, 253, 0.09),
+      0 22px 54px -26px rgba(2, 132, 199, 0.3);
+    backdrop-filter: blur(14px);
+  }
+
+  html[data-theme="oled"] .tc-glass-panel {
+    background: linear-gradient(180deg, rgba(8, 12, 16, 0.96) 0%, rgba(3, 5, 8, 0.98) 100%);
+    border-color: rgba(16, 185, 129, 0.22);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  .tc-glass-summary-card {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(241, 245, 249, 0.92) 100%);
+    border: 1px solid rgba(203, 213, 225, 0.9);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 1),
+      0 10px 26px -18px rgba(15, 23, 42, 0.12);
+  }
+
+  .dark .tc-glass-summary-card {
+    background: linear-gradient(180deg, rgba(8, 19, 36, 0.9) 0%, rgba(5, 12, 24, 0.94) 100%);
+    border: 1px solid rgba(56, 189, 248, 0.15);
+    box-shadow:
+      inset 0 1px 0 rgba(186, 230, 253, 0.08),
+      0 16px 40px -24px rgba(14, 165, 233, 0.25);
+    backdrop-filter: blur(12px);
+  }
+
+  html[data-theme="oled"] .tc-glass-summary-card {
+    background: linear-gradient(180deg, rgba(7, 11, 15, 0.96) 0%, rgba(2, 4, 7, 0.98) 100%);
+    border-color: rgba(16, 185, 129, 0.2);
+  }
+
+  /* Cam Kapsül Aksiyon Düğmeleri */
+  .tc-glass-btn {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+    transition:
+      box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      filter 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .tc-glass-btn-primary {
+    background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 52%, #0369a1 100%);
+    border: 1px solid rgba(125, 211, 252, 0.55);
+    color: #ffffff;
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.5),
+      0 0 20px rgba(14, 165, 233, 0.32),
+      0 6px 16px -6px rgba(2, 132, 199, 0.55);
+  }
+
+  .tc-glass-btn-primary:hover:not(:disabled) {
+    border-color: rgba(186, 230, 253, 0.8);
+    box-shadow:
+      inset 0 1px 1.5px rgba(255, 255, 255, 0.65),
+      0 0 26px rgba(56, 189, 248, 0.48),
+      0 8px 20px -6px rgba(14, 165, 233, 0.65);
+  }
+
+  .tc-glass-btn-secondary {
+    background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+    border: 1px solid rgba(148, 163, 184, 0.5);
+    color: #0f172a;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      0 2px 8px -2px rgba(15, 23, 42, 0.08);
+  }
+
+  .tc-glass-btn-secondary:hover:not(:disabled) {
+    border-color: rgba(14, 165, 233, 0.55);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 1),
+      0 4px 12px -4px rgba(14, 165, 233, 0.22);
+  }
+
+  .dark .tc-glass-btn-secondary {
+    background: linear-gradient(180deg, rgba(24, 39, 63, 0.78) 0%, rgba(11, 21, 38, 0.94) 100%);
+    border: 1px solid rgba(148, 163, 184, 0.26);
+    color: #f1f5f9;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      0 4px 14px -4px rgba(0, 0, 0, 0.45);
+  }
+
+  .dark .tc-glass-btn-secondary:hover:not(:disabled) {
+    border-color: rgba(110, 198, 255, 0.5);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.25),
+      0 0 16px rgba(56, 189, 248, 0.18),
+      0 6px 16px -4px rgba(0, 0, 0, 0.55);
+  }
+
+  .tc-glass-btn-sky {
+    background: linear-gradient(180deg, #f0f9ff 0%, #e0f2fe 100%);
+    border: 1px solid rgba(14, 165, 233, 0.42);
+    color: #0c4a6e;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 2px 8px -3px rgba(14, 165, 233, 0.18);
+  }
+
+  .dark .tc-glass-btn-sky {
+    background: linear-gradient(180deg, rgba(24, 78, 124, 0.62) 0%, rgba(11, 40, 72, 0.88) 100%);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #e0f2fe;
+    box-shadow:
+      inset 0 1px 0 rgba(186, 230, 253, 0.3),
+      0 0 14px rgba(14, 165, 233, 0.2);
+  }
+
+  .dark .tc-glass-btn-sky:hover:not(:disabled) {
+    border-color: rgba(125, 211, 252, 0.72);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.42),
+      0 0 20px rgba(56, 189, 248, 0.3);
+  }
+
+  .tc-glass-btn-emerald {
+    background: linear-gradient(180deg, #ecfdf5 0%, #d1fae5 100%);
+    border: 1px solid rgba(16, 185, 129, 0.48);
+    color: #064e3b;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 2px 8px -3px rgba(16, 185, 129, 0.18);
+  }
+
+  .dark .tc-glass-btn-emerald {
+    background: linear-gradient(180deg, rgba(16, 95, 72, 0.56) 0%, rgba(5, 48, 36, 0.88) 100%);
+    border: 1px solid rgba(16, 185, 129, 0.48);
+    color: #a7f3d0;
+    box-shadow:
+      inset 0 1px 0 rgba(167, 243, 208, 0.28),
+      0 0 16px rgba(16, 185, 129, 0.18);
+  }
+
+  .dark .tc-glass-btn-emerald:hover:not(:disabled) {
+    border-color: rgba(52, 211, 153, 0.75);
+    box-shadow:
+      inset 0 1px 0 rgba(167, 243, 208, 0.4),
+      0 0 22px rgba(16, 185, 129, 0.3);
+  }
+
+  .tc-glass-btn-danger {
+    background: linear-gradient(180deg, #ef4444 0%, #dc2626 52%, #b91c1c 100%);
+    border: 1px solid rgba(252, 165, 165, 0.55);
+    color: #ffffff;
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, 0.4),
+      0 0 16px rgba(239, 68, 68, 0.3);
+  }
+
+  .tc-glass-sheen::after {
+    content: "";
+    position: absolute;
+    inset: -20% -60%;
+    background: linear-gradient(
+      115deg,
+      transparent 35%,
+      rgba(255, 255, 255, 0.24) 48%,
+      rgba(186, 230, 253, 0.36) 50%,
+      rgba(255, 255, 255, 0.24) 52%,
+      transparent 65%
+    );
+    transform: translateX(-110%);
+    transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .tc-glass-sheen:hover:not(:disabled)::after {
+    transform: translateX(110%);
   }
 
   /* Apple Control Center tarzı saydamlık çubuğu */
@@ -154,5 +392,48 @@
     letter-spacing: 0.03em;
     word-spacing: 0.08em;
     line-height: 1.65;
+  }
+
+  /* Özellik 7: OLED Gece Çalışma Modu (#000000 zemin, #0a0a0a kart yüzeyi, düşük parlamalı #10b981 / #f59e0b vurgular) */
+  html[data-theme="oled"],
+  html[data-theme="oled"] body {
+    --tc-bg: #000000;
+    --tc-surface: #0a0a0a;
+    --tc-text: #d1fae5;
+    --tc-border: #171717;
+    background-color: #000000 !important;
+    color: #e5e7eb !important;
+  }
+
+  html[data-theme="oled"] .tc-blueprint-grid-dark {
+    background-color: #000000 !important;
+    background-image:
+      linear-gradient(to right, rgba(16, 185, 129, var(--tc-grid-alpha-dark)) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(16, 185, 129, var(--tc-grid-alpha-dark)) 1px, transparent 1px);
+  }
+
+  html[data-theme="oled"] .dark\:bg-\[\#0a0d12\],
+  html[data-theme="oled"] .dark\:bg-\[\#07090d\] {
+    background-color: #000000 !important;
+  }
+
+  html[data-theme="oled"] .dark\:bg-\[\#11161f\],
+  html[data-theme="oled"] .dark\:bg-\[\#0d1017\],
+  html[data-theme="oled"] .dark\:bg-\[\#151821\] {
+    background-color: #0a0a0a !important;
+  }
+
+  html[data-theme="oled"] .dark\:border-\[\#1a202c\],
+  html[data-theme="oled"] .dark\:border-\[\#1f2633\],
+  html[data-theme="oled"] .dark\:border-\[\#252d3d\] {
+    border-color: #1a1a1a !important;
+  }
+
+  html[data-theme="oled"] .oled-accent-emerald {
+    color: #10b981 !important;
+  }
+
+  html[data-theme="oled"] .oled-accent-amber {
+    color: #f59e0b !important;
   }
 }

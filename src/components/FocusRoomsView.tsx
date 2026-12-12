@@ -20,6 +20,7 @@ import {
   Shield,
   Sparkles,
   Timer,
+  Trophy,
   UserCheck,
   UserMinus,
   Users,
@@ -27,14 +28,23 @@ import {
   X,
 } from 'lucide-react';
 import type { FocusRoomDetail, ParentGoalContract, UserProfile } from '../types/timecoach';
+import { supabase } from '../lib/supabase';
+import { getWeeklyXpLeague } from '../lib/v2Service';
 import { useThemeA11y } from '../hooks/useThemeA11y';
 import { computeSyncedRoomRemainingSeconds } from '../utils/academicFeatures';
 import { computeRoomSocialSyncState } from '../utils/phase4Features';
 import { formatTime24h } from '../utils/timeFormat';
 import { ContractRewardBar } from './ContractRewardBar';
 
+interface RoomPresencePeer {
+  userId: number;
+  name: string;
+  status: 'focusing' | 'break' | 'ready';
+}
+
 interface FocusRoomsViewProps {
   profile: UserProfile;
+  xpTotal?: number;
   rooms: FocusRoomDetail[];
   goalContract?: ParentGoalContract | null;
   totalFocusedMinutes?: number;
@@ -64,6 +74,7 @@ function formatClockMmSs(totalSeconds: number): string {
 
 export function FocusRoomsView({
   profile,
+  xpTotal = 140,
   rooms,
   goalContract = null,
   totalFocusedMinutes = 0,
@@ -75,6 +86,7 @@ export function FocusRoomsView({
   onControlRoomTimer,
 }: FocusRoomsViewProps) {
   const { reduceMotion } = useThemeA11y();
+  const [presencePeers, setPresencePeers] = useState<RoomPresencePeer[]>([]);
   const [selectedRoomId, setSelectedRoomId] = useState<number>(rooms[0]?.odaId ?? 0);
   const [newRoomName, setNewRoomName] = useState('');
   const [inviteCode, setInviteCode] = useState('');
@@ -133,6 +145,58 @@ export function FocusRoomsView({
     }, 1000);
     return () => window.clearInterval(timerId);
   }, [activeRoom?.odaId, activeRoom?.timer?.status, activeRoom?.timer?.phaseEndsAt]);
+
+  // Gerçek zamanlı oda varlık (Supabase Realtime Presence / Yerel oturum durumu)
+  useEffect(() => {
+    if (!activeRoom) {
+      setPresencePeers([]);
+      return;
+    }
+    const myStatus: RoomPresencePeer['status'] =
+      activeRoom.timer?.status === 'running'
+        ? activeRoom.timer.phase === 'mola'
+          ? 'break'
+          : 'focusing'
+        : 'ready';
+
+    if (!supabase) {
+      setPresencePeers([{ userId: profile.id, name: profile.adSoyad, status: myStatus }]);
+      return;
+    }
+
+    const channel = supabase.channel(`room:${activeRoom.odaId}`, {
+      config: { presence: { key: String(profile.id) } },
+    });
+
+    channel
+      .on('presence', { event: 'sync' }, () => {
+        const state = channel.presenceState<RoomPresencePeer>();
+        const list: RoomPresencePeer[] = [];
+        for (const entries of Object.values(state)) {
+          for (const item of entries) {
+            if (typeof item.userId === 'number') {
+              list.push(item);
+            }
+          }
+        }
+        setPresencePeers(
+          list.length > 0 ? list : [{ userId: profile.id, name: profile.adSoyad, status: myStatus }]
+        );
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void channel.track({
+            userId: profile.id,
+            name: profile.adSoyad,
+            status: myStatus,
+          });
+        }
+      });
+
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [activeRoom?.odaId, activeRoom?.timer?.status, activeRoom?.timer?.phase, profile.adSoyad, profile.id]);
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -500,13 +564,30 @@ export function FocusRoomsView({
                         activeParticipantCount: approvedMembers.length,
                         updatedAt: new Date().toISOString(),
                       };
-                      const memberSync = computeRoomSocialSyncState({
-                        timer: roomTimerForMember,
-                        approvedMembers,
-                        currentUserId: profile.id,
-                        messageCount: activeRoom.messages.length,
-                        nowMs,
-                      }).participants.find((p) => p.userId === member.userId);
+                      const remainingMemberSec = computeSyncedRoomRemainingSeconds(roomTimerForMember, nowMs);
+                      const realElapsedMin = Math.max(
+                        1,
+                        Math.floor(
+                          ((roomTimerForMember.phase === 'odak'
+                            ? roomTimerForMember.focusMinutes
+                            : roomTimerForMember.breakMinutes) *
+                            60 -
+                            remainingMemberSec) /
+                            60
+                        ) + 1
+                      );
+                      const presenceMatch = presencePeers.find((p) => p.userId === member.userId);
+                      const isOnlinePresence = Boolean(presenceMatch) || member.userId === profile.id;
+                      const memberBadge =
+                        roomTimerForMember.status === 'running'
+                          ? roomTimerForMember.phase === 'mola'
+                            ? 'Ortak Molada'
+                            : isOnlinePresence
+                            ? `${realElapsedMin}. dk · Çevrimiçi Odakta`
+                            : 'Senkronize'
+                          : isOnlinePresence
+                          ? 'Çevrimiçi Hazır'
+                          : 'Odada Kayıtlı';
 
                       return (
                       <div
@@ -520,17 +601,15 @@ export function FocusRoomsView({
                               · Kurucu
                             </span>
                           )}
-                          {memberSync && (
-                            <span
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                memberSync.isActiveFocus
-                                  ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                  : 'bg-slate-100 text-slate-700 dark:bg-[#11161f] dark:text-slate-300'
-                              }`}
-                            >
-                              {memberSync.badgeText}
-                            </span>
-                          )}
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              roomTimerForMember.status === 'running' && isOnlinePresence
+                                ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-slate-100 text-slate-700 dark:bg-[#11161f] dark:text-slate-300'
+                            }`}
+                          >
+                            {memberBadge}
+                          </span>
                           {member.susturulduMu && (
                             <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
                               · Susturuldu
@@ -670,9 +749,11 @@ export function FocusRoomsView({
                     };
                     const remainingSec = computeSyncedRoomRemainingSeconds(roomTimer, nowMs);
                     const isRunning = roomTimer.status === 'running';
-                    const activeFocusUsers = isRunning
-                      ? Math.max(roomTimer.activeParticipantCount, approvedMembers.length)
-                      : 0;
+                    const liveOnlineCount = Math.max(
+                      1,
+                      presencePeers.length > 0 ? presencePeers.length : approvedMembers.length
+                    );
+                    const activeFocusUsers = isRunning ? liveOnlineCount : 0;
                     const socialSync = computeRoomSocialSyncState({
                       timer: roomTimer,
                       approvedMembers,
@@ -767,22 +848,29 @@ export function FocusRoomsView({
                           </div>
                         </div>
 
-                        {/* 5.4 Canlı Katılımcı İlerleme & Sosyal Senkronizasyon Rozetleri */}
+                        {/* 5.4 Gerçek Zamanlı Presence & Sosyal Senkronizasyon Rozetleri */}
                         <div className="space-y-2 border-t border-slate-700/80 pt-3">
-                          {socialSync.participants.length > 0 && (
+                          {presencePeers.length > 0 && (
                             <div className="flex flex-wrap gap-2">
-                              {socialSync.participants.map((p) => (
+                              {presencePeers.map((peer) => (
                                 <span
-                                  key={p.userId}
+                                  key={peer.userId}
                                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] text-slate-200"
                                 >
                                   <Flame
                                     className={`h-3 w-3 shrink-0 ${
-                                      p.isActiveFocus ? 'text-amber-400' : 'text-sky-400'
+                                      peer.status === 'focusing' ? 'text-amber-400' : 'text-sky-400'
                                     }`}
                                     aria-hidden="true"
                                   />
-                                  <span>{p.liveActivityLabel}</span>
+                                  <span>
+                                    {peer.name} ·{' '}
+                                    {peer.status === 'focusing'
+                                      ? `${socialSync.elapsedFocusMinutes}. dk Odakta`
+                                      : peer.status === 'break'
+                                      ? 'Ortak Molada'
+                                      : 'Odada Çevrimiçi'}
+                                  </span>
                                 </span>
                               ))}
                             </div>
@@ -932,6 +1020,72 @@ export function FocusRoomsView({
           )}
         </div>
       )}
+
+      {/* Haftalık XP Ligi (Altın / Gümüş / Bronz) */}
+      {(() => {
+        const leagueEntries = getWeeklyXpLeague({
+          uid: String(profile.id),
+          fullName: profile.adSoyad,
+          currentXp: xpTotal,
+        });
+        return (
+          <section
+            aria-label="Haftalık XP Ligi"
+            className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trophy className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                  Haftalık XP Ligi
+                </h2>
+              </div>
+              <span className="font-mono-tabular text-xs font-semibold text-sky-800 dark:text-sky-300">
+                Bakiyen: {xpTotal} XP
+              </span>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {leagueEntries.map((entry, idx) => {
+                const tierCls =
+                  entry.tier === 'Altın'
+                    ? 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200'
+                    : entry.tier === 'Gümüş'
+                    ? 'border-slate-300 bg-slate-100 text-slate-800 dark:border-slate-500/40 dark:bg-slate-800/60 dark:text-slate-200'
+                    : 'border-orange-300 bg-orange-50 text-orange-950 dark:border-orange-500/40 dark:bg-orange-950/35 dark:text-orange-200';
+                return (
+                  <div
+                    key={entry.userId}
+                    className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                      entry.isCurrentUser
+                        ? 'border-sky-500 bg-sky-50/70 dark:border-sky-400 dark:bg-[#102538]'
+                        : 'border-slate-200 bg-slate-50/50 dark:border-[#1f2633] dark:bg-[#07090d]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-mono-tabular font-bold text-slate-500 dark:text-slate-400">
+                        #{idx + 1}
+                      </span>
+                      <span className="font-semibold text-slate-900 dark:text-white truncate">
+                        {entry.fullName}
+                        {entry.isCurrentUser ? ' (Sen)' : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${tierCls}`}>
+                        {entry.tier}
+                      </span>
+                      <span className="font-mono-tabular font-bold text-slate-900 dark:text-white">
+                        {entry.weeklyXp} XP
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
     </div>
   );
 }

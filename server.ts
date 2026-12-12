@@ -4,10 +4,12 @@
 // sosyal odak odaları ve sınıf/dershane grupları.
 
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
 import { enforceRole, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { deleteUserByUid, getOrCreateUser, updateUserProfile } from './src/db/users.ts';
 import {
@@ -114,7 +116,7 @@ import {
 } from './src/utils/aiCatalog.ts';
 import { attachWebSocketHub, disconnectUserSockets, emitToUsers } from './src/lib/wsHub.ts';
 import { createLiveCoachWebSocketServer } from './src/lib/liveCoachBridge.ts';
-import { getSupabaseAdmin } from './src/lib/supabase-admin.ts';
+import { getSupabaseAdmin, verifySupabaseAccessToken } from './src/lib/supabase-admin.ts';
 import { buildKvkkExportPayload, sanitizePublicErrorMessage } from './src/utils/security.ts';
 import { DEFAULT_AVAILABILITY } from './src/utils/demoSeed.ts';
 import type {
@@ -128,6 +130,22 @@ import type {
   UserRole,
   WeeklyAnalysis,
 } from './src/types/timecoach.ts';
+import {
+  buildFallbackExamScanner,
+  buildFallbackMicroSteps,
+  buildFallbackParentDigest,
+  buildFallbackProofQuiz,
+  buildFallbackRemedialPackage,
+  buildFallbackRescueWeek,
+  buildFallbackTwinQuestion,
+  validateExamScannerJson,
+  validateMicroStepsJson,
+  validateParentDigestJson,
+  validateProofQuizJson,
+  validateRemedialPackageJson,
+  validateRescueWeekJson,
+  validateTwinQuestionJson,
+} from './src/lib/aiV2Schemas.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -138,11 +156,8 @@ const SAFE_MEDIA_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'appl
 const SERVER_GEMINI_SENTINEL = '__MANAGED_SERVER_GEMINI__';
 
 function getConfiguredServerGeminiKey(): string | null {
-  const rawKey = process.env.GEMINI_API_KEY?.trim();
-  if (!rawKey || rawKey === 'MY_GEMINI_API_KEY' || rawKey.length < 10) {
-    return null;
-  }
-  return rawKey;
+  // BYOK mimarisi: Sunucuda merkezi GEMINI_API_KEY tutulmaz.
+  return null;
 }
 
 function resolveEffectiveConnection(
@@ -258,9 +273,9 @@ async function startServer() {
   });
 
   app.get('/api/live-coach/status', (_req, res) => {
-    const serverGeminiConfigured = Boolean(getConfiguredServerGeminiKey());
     res.json({
-      serverGeminiConfigured,
+      serverGeminiConfigured: false,
+      mode: 'byok',
       model: DEFAULT_LIVE_MODEL,
       liveModels: LIVE_COACH_MODELS,
       geminiModels: AI_PROVIDER_CATALOG.gemini.models,
@@ -2878,6 +2893,446 @@ async function startServer() {
         error: sanitizePublicErrorMessage(error, 'Mesaj gönderilemedi.'),
       });
     }
+  });
+
+  // =========================================================================
+  // TimeCoach AI v2 Routes (/api/v2/*) — Pure BYOK (Header / DB User Key) + Fallback
+  // =========================================================================
+  const BYOK_MISSING_KEY_WARNING =
+    'Lütfen Profilim > AI Sağlayıcı bölümünden API anahtarınızı girin.';
+
+  interface V2ByokResolved {
+    provider: AiProviderName;
+    apiKey: string;
+    model: string | null;
+    source: 'header' | 'db';
+  }
+
+  function extractJsonPayloadFromText(rawText: string): unknown {
+    const trimmed = rawText.trim();
+    const cleaned = trimmed
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    try {
+      return JSON.parse(cleaned) as unknown;
+    } catch {
+      const start = cleaned.indexOf('{');
+      const end = cleaned.lastIndexOf('}');
+      if (start >= 0 && end > start) {
+        return JSON.parse(cleaned.slice(start, end + 1)) as unknown;
+      }
+      throw new Error('INVALID_AI_JSON');
+    }
+  }
+
+  async function resolveV2ByokCredential(req: express.Request): Promise<V2ByokResolved | null> {
+    const rawHeaderKey = req.headers['x-user-api-key'];
+    const headerKey =
+      typeof rawHeaderKey === 'string'
+        ? rawHeaderKey.trim()
+        : Array.isArray(rawHeaderKey) && typeof rawHeaderKey[0] === 'string'
+          ? rawHeaderKey[0].trim()
+          : '';
+    const rawHeaderProvider = req.headers['x-user-ai-provider'];
+    const headerProviderRaw =
+      typeof rawHeaderProvider === 'string'
+        ? rawHeaderProvider.trim().toLowerCase()
+        : Array.isArray(rawHeaderProvider) && typeof rawHeaderProvider[0] === 'string'
+          ? rawHeaderProvider[0].trim().toLowerCase()
+          : '';
+    const rawHeaderModel = req.headers['x-user-ai-model'];
+    const headerModel =
+      typeof rawHeaderModel === 'string' && rawHeaderModel.trim()
+        ? rawHeaderModel.trim()
+        : Array.isArray(rawHeaderModel) && typeof rawHeaderModel[0] === 'string' && rawHeaderModel[0].trim()
+          ? rawHeaderModel[0].trim()
+          : null;
+
+    const resolvedHeaderProvider: AiProviderName =
+      headerProviderRaw === 'groq' ||
+      headerProviderRaw === 'nvidia' ||
+      headerProviderRaw === 'evren' ||
+      headerProviderRaw === 'gemini'
+        ? headerProviderRaw
+        : 'gemini';
+
+    if (headerKey.length >= 6) {
+      return {
+        provider: resolvedHeaderProvider,
+        apiKey: headerKey,
+        model: headerModel,
+        source: 'header',
+      };
+    }
+
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice('Bearer '.length).trim();
+      if (token) {
+        try {
+          const verified = await verifySupabaseAccessToken(token);
+          const dbUser = await getOrCreateUser(verified.uid, verified.email, {
+            adSoyad: verified.name,
+          });
+          const activeDb = await getActiveDecryptedApiConnection(dbUser.id);
+          if (activeDb && activeDb.apiKey && activeDb.apiKey !== SERVER_GEMINI_SENTINEL) {
+            return {
+              provider: activeDb.saglayici,
+              apiKey: activeDb.apiKey,
+              model: headerModel ?? activeDb.seciliModel,
+              source: 'db',
+            };
+          }
+        } catch {
+          // geçersiz veya anonim oturumda fallback uyarı döndürülür
+        }
+      }
+    }
+
+    return null;
+  }
+
+  class ByokKeyMissingError extends Error {
+    constructor() {
+      super(BYOK_MISSING_KEY_WARNING);
+      this.name = 'ByokKeyMissingError';
+    }
+  }
+
+  async function callV2ByokJson(
+    req: express.Request,
+    params: {
+      systemInstruction: string;
+      promptText: string;
+      inlineBase64?: string;
+      inlineMimeType?: string;
+    }
+  ): Promise<unknown> {
+    const creds = await resolveV2ByokCredential(req);
+    if (!creds) {
+      throw new ByokKeyMissingError();
+    }
+
+    if (creds.provider === 'gemini') {
+      const ai = new GoogleGenAI({
+        apiKey: creds.apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+      if (params.inlineBase64 && params.inlineMimeType) {
+        parts.push({
+          inlineData: {
+            mimeType: params.inlineMimeType,
+            data: params.inlineBase64,
+          },
+        });
+      }
+      parts.push({ text: params.promptText });
+
+      const response = await ai.models.generateContent({
+        model: creds.model || AI_PROVIDER_CATALOG.gemini.defaultModel,
+        contents: [{ role: 'user', parts }],
+        config: {
+          systemInstruction: params.systemInstruction,
+          responseMimeType: 'application/json',
+        },
+      });
+      const text = response.text?.trim();
+      if (!text) throw new Error('EMPTY_AI_RESPONSE');
+      return extractJsonPayloadFromText(text);
+    }
+
+    const media =
+      params.inlineBase64 && params.inlineMimeType
+        ? { mimeType: params.inlineMimeType, base64Data: params.inlineBase64 }
+        : null;
+    const generated = await generateWithUserProviderDetailed({
+      provider: creds.provider,
+      apiKey: creds.apiKey,
+      model: creds.model,
+      systemInstruction: `${params.systemInstruction}\nYanıtını yalnızca geçerli bir JSON nesnesi olarak döndür, ek açıklama yazma.`,
+      userPrompt: params.promptText,
+      maxTokens: 1200,
+      media,
+    });
+    return extractJsonPayloadFromText(generated.text);
+  }
+
+  function resolveV2FallbackWarning(err: unknown): string {
+    if (err instanceof ByokKeyMissingError) {
+      return err.message;
+    }
+    return err instanceof Error && err.message
+      ? `AI isteği tamamlanamadı (${err.message}); kural tabanlı yedek gösteriliyor.`
+      : BYOK_MISSING_KEY_WARNING;
+  }
+
+  app.post('/api/v2/exam-scanner', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      rawText?: string;
+      imageBase64?: string;
+      mimeType?: string;
+    };
+    let warning: string | undefined;
+    try {
+      const parsedJson = await callV2ByokJson(req, {
+        systemInstruction:
+          'Sen Türk öğrencilerin sınav takvimi ve müfredat belgelerini ayrıştıran bir asistansın. Yalnızca JSON döndür.',
+        promptText: `Aşağıdaki sınav takvimi metnini veya görselini analiz et ve {"exams": [{"subject": string, "examTitle": string, "date": "YYYY-MM-DD", "topics": string[], "confidence": number, "needsReview": boolean}]} şemasında döndür. Tarih veya ders belirsizse confidence < 0.8 ve needsReview: true yap. Metin:\n${String(body.rawText ?? '').slice(0, 4000)}`,
+        inlineBase64: typeof body.imageBase64 === 'string' ? body.imageBase64 : undefined,
+        inlineMimeType: typeof body.mimeType === 'string' ? body.mimeType : undefined,
+      });
+      const validated = validateExamScannerJson(parsedJson);
+      if (validated) {
+        res.json({ exams: validated, source: 'ai' });
+        return;
+      }
+    } catch (err) {
+      warning = resolveV2FallbackWarning(err);
+    }
+    const fallback = buildFallbackExamScanner(body.rawText);
+    res.json({ ...fallback, ...(warning ? { warning } : {}) });
+  });
+
+  app.post('/api/v2/micro-steps', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      subject?: string;
+      topic?: string;
+      energyScore?: number;
+    };
+    const subject = typeof body.subject === 'string' && body.subject.trim() ? body.subject.trim() : 'Matematik';
+    const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+    let warning: string | undefined;
+    try {
+      const parsedJson = await callV2ByokJson(req, {
+        systemInstruction:
+          'Erteleme yaşayan öğrenciyi ilk 120 saniyede masaya oturtan, son derece somut fiziksel 3 mikro adım üret. Yalnızca JSON döndür.',
+        promptText: `Ders: ${subject}, Konu: ${topic || 'Genel'}, Enerji (1-5): ${Number(body.energyScore || 3)}. Şema: {"steps": [{"step": 1, "action": string, "seconds": 40}, {"step": 2, "action": string, "seconds": 40}, {"step": 3, "action": string, "seconds": 40}]}. Toplam süre ~120 saniye olsun.`,
+      });
+      const validated = validateMicroStepsJson(parsedJson);
+      if (validated) {
+        res.json({ steps: validated, source: 'ai' });
+        return;
+      }
+    } catch (err) {
+      warning = resolveV2FallbackWarning(err);
+    }
+    const fallback = buildFallbackMicroSteps(subject, topic);
+    res.json({ ...fallback, ...(warning ? { warning } : {}) });
+  });
+
+  app.post('/api/v2/rescue-week', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      missedBlocks?: StudyBlock[];
+      existingBlocks?: StudyBlock[];
+      energyScore?: number;
+    };
+    const missedBlocks = Array.isArray(body.missedBlocks) ? body.missedBlocks : [];
+    const existingBlocks = Array.isArray(body.existingBlocks) ? body.existingBlocks : [];
+    const energyScore = Number(body.energyScore || 3);
+    let warning: string | undefined;
+    try {
+      const parsedJson = await callV2ByokJson(req, {
+        systemInstruction:
+          'Suçluluk yaratmayan, bilişsel yük sınırını (+60 dk/gün) aşmadan kaçırılan blokları %70 süreye sıkıştırıp sonraki 5 güne dağıtan planlayıcısın. Yalnızca JSON döndür.',
+        promptText: `Enerji skoru (1-5): ${energyScore}. Kaçırılan bloklar: ${JSON.stringify(
+          missedBlocks.map((b) => ({
+            blockId: b.blockId,
+            dersAdi: b.dersAdi,
+            konuNotu: b.konuNotu,
+            originalStartIso: b.baslangicZamani,
+            sureDk: b.sureDk,
+          }))
+        )}. Şema: {"summary": string, "rescuedBlocks": [{"originalBlockId": number, "dersAdi": string, "konuNotu": string, "originalStartIso": string, "newStartIso": ISOString, "durationMin": number, "compressionRatio": 0.7, "strategy": string, "reason": string}]}.`,
+      });
+      const validated = validateRescueWeekJson(parsedJson);
+      if (validated) {
+        res.json({ ...validated, source: 'ai' });
+        return;
+      }
+    } catch (err) {
+      warning = resolveV2FallbackWarning(err);
+    }
+    const fallback = buildFallbackRescueWeek({ missedBlocks, existingBlocks, energyScore });
+    res.json({ ...fallback, ...(warning ? { warning } : {}) });
+  });
+
+  app.post('/api/v2/proof-quiz', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      subject?: string;
+      topic?: string;
+      durationMin?: number;
+    };
+    const subject = typeof body.subject === 'string' && body.subject.trim() ? body.subject.trim() : 'Matematik';
+    const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
+    let warning: string | undefined;
+    try {
+      const parsedJson = await callV2ByokJson(req, {
+        systemInstruction:
+          'Odak oturumu sonunda öğrencinin gerçekten çalıştığını doğrulayan 3 adet kısa çoktan seçmeli Türkçe soru üret. Yalnızca JSON döndür.',
+        promptText: `Ders: ${subject}, Konu: ${topic || 'Genel'}, Süre: ${Number(body.durationMin || 25)} dk. Şema: {"questions": [{"q": string, "options": [string, string, string, string], "correct_index": number, "explanation": string}]} (tam 3 soru).`,
+      });
+      const validated = validateProofQuizJson(parsedJson);
+      if (validated) {
+        res.json({ questions: validated, source: 'ai' });
+        return;
+      }
+    } catch (err) {
+      warning = resolveV2FallbackWarning(err);
+    }
+    const fallback = buildFallbackProofQuiz(subject, topic);
+    res.json({ ...fallback, ...(warning ? { warning } : {}) });
+  });
+
+  app.post('/api/v2/twin-question', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      subject?: string;
+      topic?: string;
+      noteText?: string;
+      imageBase64?: string;
+      mimeType?: string;
+    };
+    const subject = typeof body.subject === 'string' && body.subject.trim() ? body.subject.trim() : 'Matematik';
+    const topic = typeof body.topic === 'string' && body.topic.trim() ? body.topic.trim() : 'Genel Konu';
+    const noteText = typeof body.noteText === 'string' ? body.noteText.trim() : '';
+    let warning: string | undefined;
+    try {
+      const parsedJson = await callV2ByokJson(req, {
+        systemInstruction:
+          'Yanlış yapılan soru görselini veya notunu OCR ile oku, adım adım Türkçe çözüm ve aynı mantığı ölçen 1 adet ikiz çoktan seçmeli soru üret. Yalnızca JSON döndür.',
+        promptText: `Ders: ${subject}, Konu: ${topic}, Not: ${noteText}. Şema: {"ocrText": string, "solutionSteps": string[], "twinQuestion": {"q": string, "options": [string, string, string, string], "correct_index": number, "explanation": string}}.`,
+        inlineBase64: typeof body.imageBase64 === 'string' ? body.imageBase64 : undefined,
+        inlineMimeType: typeof body.mimeType === 'string' ? body.mimeType : undefined,
+      });
+      const validated = validateTwinQuestionJson(parsedJson);
+      if (validated) {
+        res.json({ ...validated, source: 'ai' });
+        return;
+      }
+    } catch (err) {
+      warning = resolveV2FallbackWarning(err);
+    }
+    const fallback = buildFallbackTwinQuestion({ subject, topic, noteText });
+    res.json({ ...fallback, ...(warning ? { warning } : {}) });
+  });
+
+  app.post('/api/v2/parent-digest', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      studentName?: string;
+      completedSessions?: number;
+      totalMinutes?: number;
+      topSubject?: string;
+      energySummary?: string;
+    };
+    const studentName = typeof body.studentName === 'string' && body.studentName.trim() ? body.studentName.trim() : 'Öğrenci';
+    const completedSessions = Number(body.completedSessions || 0);
+    const totalMinutes = Number(body.totalMinutes || 0);
+    const topSubject = typeof body.topSubject === 'string' ? body.topSubject : 'Matematik';
+    let warning: string | undefined;
+    try {
+      const parsedJson = await callV2ByokJson(req, {
+        systemInstruction:
+          'Veliye çocuğunu yargılamadan, suçlamadan, pozitif ve destekleyici bir dille haftalık özet hazırlayan eğitim koçusun. Yalnızca JSON döndür.',
+        promptText: `Öğrenci: ${studentName}, Tamamlanan oturum: ${completedSessions}, Toplam odak: ${totalMinutes} dk, Öne çıkan ders: ${topSubject}, Enerji notu: ${body.energySummary ?? 'Dengeli'}. Şema: {"consistencyScore": number, "highlights": [string, string, string], "energyNote": string, "conversationStarter": string}.`,
+      });
+      const validated = validateParentDigestJson(parsedJson);
+      if (validated) {
+        res.json({ ...validated, source: 'ai' });
+        return;
+      }
+    } catch (err) {
+      warning = resolveV2FallbackWarning(err);
+    }
+    const fallback = buildFallbackParentDigest({ studentName, completedSessions, totalMinutes, topSubject });
+    res.json({ ...fallback, ...(warning ? { warning } : {}) });
+  });
+
+  app.post('/api/v2/remedial-package', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      subject?: string;
+      topicId?: string;
+      topicName?: string;
+      strugglingCount?: number;
+    };
+    const subject = typeof body.subject === 'string' && body.subject.trim() ? body.subject.trim() : 'Matematik';
+    const topicId = typeof body.topicId === 'string' && body.topicId.trim() ? body.topicId.trim() : 'genel';
+    const topicName = typeof body.topicName === 'string' && body.topicName.trim() ? body.topicName.trim() : 'Temel Konu';
+    let warning: string | undefined;
+    try {
+      const parsedJson = await callV2ByokJson(req, {
+        systemInstruction:
+          'Sınıfında belirli bir konuda zorlanan öğrenciler için 25 dakikalık telafi çalışma rehberi ve 5 tarama sorusu hazırlayan öğretmensin. Yalnızca JSON döndür.',
+        promptText: `Ders: ${subject}, Konu: ${topicName}, Zorlanan öğrenci sayısı: ${Number(body.strugglingCount || 3)}. Şema: {"title": string, "studyGuide": string, "studyDurationMin": 25, "questions": [{"q": string, "options": [string, string, string, string], "correct_index": number, "explanation": string}]} (5 soru).`,
+      });
+      const validated = validateRemedialPackageJson(parsedJson, subject, topicId, topicName);
+      if (validated) {
+        res.json(validated);
+        return;
+      }
+    } catch (err) {
+      warning = resolveV2FallbackWarning(err);
+    }
+    const fallback = buildFallbackRemedialPackage({ subject, topicId, topicName });
+    res.json({ ...fallback, ...(warning ? { warning } : {}) });
+  });
+
+  app.all('/api/v2/live-token', async (req, res) => {
+    const creds = await resolveV2ByokCredential(req);
+    const body = (req.body ?? {}) as { model?: string; voiceName?: string };
+    const requestedModel =
+      typeof body.model === 'string' && body.model.trim() ? body.model.trim() : DEFAULT_LIVE_MODEL;
+    const voiceName =
+      typeof body.voiceName === 'string' && body.voiceName.trim() ? body.voiceName.trim() : 'Aoede';
+
+    const exp = Date.now() + 5 * 60 * 1000;
+    const secret = process.env.SESSION_SECRET || 'timecoach-live-local-secret';
+    const payload = Buffer.from(JSON.stringify({ exp, iat: Date.now() })).toString('base64url');
+    const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+    const token = `${payload}.${sig}`;
+    const host = req.get('host') || 'localhost:3000';
+    const proto = req.protocol === 'https' ? 'wss' : 'ws';
+    const wsUrl = `${proto}://${host}/ws/live`;
+
+    if (!creds || creds.provider !== 'gemini') {
+      res.json({
+        token,
+        expiresAt: new Date(exp).toISOString(),
+        model: requestedModel,
+        voiceName,
+        wsUrl,
+        directWsUrl: null,
+        mode: 'byok_missing',
+        serverGeminiConfigured: false,
+        userApiKeyConfigured: false,
+        warning:
+          'Lütfen Profilim > AI Sağlayıcı bölümünden Google Gemini API anahtarınızı girin.',
+      });
+      return;
+    }
+
+    const directWsUrl =
+      creds.source === 'header'
+        ? `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(creds.apiKey)}`
+        : null;
+
+    res.json({
+      token,
+      expiresAt: new Date(exp).toISOString(),
+      model: requestedModel,
+      voiceName,
+      wsUrl,
+      directWsUrl,
+      signedUrl: directWsUrl ?? wsUrl,
+      mode: directWsUrl ? 'byok_direct' : 'bridge',
+      serverGeminiConfigured: false,
+      userApiKeyConfigured: true,
+    });
   });
 
   const httpServer = http.createServer(app);

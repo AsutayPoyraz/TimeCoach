@@ -18,8 +18,9 @@ export function ThemeA11yControls({
   buttonLabel = 'Görünüm Ayarları',
 }: ThemeA11yControlsProps = {}) {
   const {
+    themeMode,
+    setThemeMode,
     isDark,
-    setIsDark,
     highContrast,
     setHighContrast,
     largeText,
@@ -100,7 +101,9 @@ export function ThemeA11yControls({
           role="dialog"
           aria-label="Görünüm ve Erişilebilirlik Ayarları"
           className={`${popoverPositionClass} z-50 rounded-2xl border p-4 shadow-2xl space-y-3.5 ${
-            isDark
+            themeMode === 'oled'
+              ? 'border-[#1f2937] bg-[#0a0a0a] shadow-black'
+              : isDark
               ? 'border-[#2d3748] bg-[#11161f] shadow-black/80'
               : 'border-slate-300 bg-white shadow-slate-900/20'
           }`}
@@ -115,35 +118,51 @@ export function ThemeA11yControls({
             <div
               role="group"
               aria-label="Tema seçimi"
-              className={`grid grid-cols-2 gap-1 rounded-xl border p-1 ${
-                isDark ? 'border-[#1f2633] bg-[#0a0d12]' : 'border-slate-200 bg-slate-100'
+              className={`grid grid-cols-3 gap-1 rounded-xl border p-1 ${
+                isDark ? 'border-[#1f2633] bg-[#000000]' : 'border-slate-200 bg-slate-100'
               }`}
             >
               <button
                 type="button"
-                aria-pressed={!isDark}
-                onClick={() => setIsDark(false)}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold min-h-[36px] transition-colors ${
-                  !isDark
+                aria-pressed={themeMode === 'light'}
+                onClick={() => setThemeMode('light')}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold min-h-[36px] transition-colors ${
+                  themeMode === 'light'
                     ? 'bg-white text-sky-900 shadow-xs'
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-                Açık Mod
+                <Sun className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Açık
               </button>
               <button
                 type="button"
-                aria-pressed={isDark}
-                onClick={() => setIsDark(true)}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold min-h-[36px] transition-colors ${
-                  isDark
+                aria-pressed={themeMode === 'dark'}
+                onClick={() => setThemeMode('dark')}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold min-h-[36px] transition-colors ${
+                  themeMode === 'dark'
                     ? 'bg-[#102538] text-sky-300 shadow-xs'
+                    : isDark
+                    ? 'text-slate-300 hover:text-white'
                     : 'text-slate-700 hover:text-slate-950'
                 }`}
               >
-                <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-                Koyu Mod
+                <Moon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                Koyu
+              </button>
+              <button
+                type="button"
+                aria-pressed={themeMode === 'oled'}
+                onClick={() => setThemeMode('oled')}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold min-h-[36px] transition-colors ${
+                  themeMode === 'oled'
+                    ? 'bg-[#06281e] text-emerald-400 border border-emerald-500/40'
+                    : isDark
+                    ? 'text-slate-300 hover:text-emerald-300'
+                    : 'text-slate-700 hover:text-slate-950'
+                }`}
+              >
+                OLED Gece
               </button>
             </div>
           </div>

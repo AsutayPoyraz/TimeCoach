@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type {
   CurriculumTopicStatus,
+  ExamCalendarEvent,
   MiniQuizResult,
   MistakeCard,
   MistakeDifficulty,
@@ -44,7 +45,9 @@ import {
 } from '../utils/academicFeatures';
 import { simulateWhatIfExamOutcome } from '../utils/phase4Features';
 import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
-import { MiniQuizPanel } from './MiniQuizPanel';
+import { callTwinQuestionAi, uploadMistakeImageToStorage } from '../lib/v2Service';
+import { RecallQualityButtons, SpacedRepetitionQueue } from './SpacedRepetitionQueue';
+import { TwinQuestionQuizModal } from './TwinQuestionQuizModal';
 
 interface TrialExamsSectionProps {
   exams: TrialExamRecord[];
@@ -1007,6 +1010,8 @@ export function TrialExamsSection({
 
 interface MistakeBoxSectionProps {
   cards: MistakeCard[];
+  examEvents?: ExamCalendarEvent[];
+  userUid?: string;
   hasActiveAiProvider?: boolean;
   onAddCard: (input: {
     dersAdi: string;
@@ -1016,7 +1021,7 @@ interface MistakeBoxSectionProps {
     ipucu?: string | null;
     notMetni: string;
     gorselUrl?: string | null;
-  }) => void;
+  }) => MistakeCard | void;
   onExtractFromMedia?: (params: {
     mediaMimeType?: string | null;
     mediaBase64?: string | null;
@@ -1024,6 +1029,8 @@ interface MistakeBoxSectionProps {
     fileName?: string;
   }) => Promise<MistakeExtractionResult>;
   onAdvanceStage: (cardId: string) => void;
+  onReviewSM2?: (cardId: string, quality: 1 | 3 | 5) => Promise<unknown>;
+  onUpdateCardFields?: (cardId: string, updates: Partial<MistakeCard>) => void;
   onDeleteCard: (cardId: string) => void;
   onScheduleReview: (cardId: string) => Promise<void>;
   onGenerateMiniQuiz?: (params: {
@@ -1043,10 +1050,14 @@ const DIFFICULTY_LABELS: Record<MistakeDifficulty, string> = {
 
 export function MistakeBoxSection({
   cards,
+  examEvents = [],
+  userUid = 'local-user',
   hasActiveAiProvider = false,
   onAddCard,
   onExtractFromMedia,
   onAdvanceStage,
+  onReviewSM2,
+  onUpdateCardFields,
   onDeleteCard,
   onScheduleReview,
   onGenerateMiniQuiz,
@@ -1059,6 +1070,7 @@ export function MistakeBoxSection({
   const [ipucu, setIpucu] = useState('');
   const [notMetni, setNotMetni] = useState('');
   const [gorselUrl, setGorselUrl] = useState<string | null>(null);
+  const [pickedImageFile, setPickedImageFile] = useState<File | null>(null);
   const [pickedMimeType, setPickedMimeType] = useState<string | null>(null);
   const [pickedBase64, setPickedBase64] = useState<string | null>(null);
   const [pickedFileName, setPickedFileName] = useState<string>('');
@@ -1068,6 +1080,7 @@ export function MistakeBoxSection({
   const [failedImageFile, setFailedImageFile] = useState<File | null>(null);
   const [isSubmittingCard, setIsSubmittingCard] = useState(false);
   const [schedulingCardId, setSchedulingCardId] = useState<string | null>(null);
+  const [sm2BusyCardId, setSm2BusyCardId] = useState<string | null>(null);
   const [activeQuizCard, setActiveQuizCard] = useState<MistakeCard | null>(null);
   const [revealedHintIds, setRevealedHintIds] = useState<Record<string, boolean>>({});
   const [revealedSolutionIds, setRevealedSolutionIds] = useState<Record<string, boolean>>({});
@@ -1103,6 +1116,7 @@ export function MistakeBoxSection({
         const commaIdx = dataUrl.indexOf(',');
         const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
         setFailedImageFile(null);
+        setPickedImageFile(file);
         setGorselUrl(dataUrl);
         setPickedMimeType(file.type || 'image/png');
         setPickedBase64(b64 || null);
@@ -1168,8 +1182,15 @@ export function MistakeBoxSection({
     }
     cardLockRef.current = true;
     setIsSubmittingCard(true);
+    const submittedFile = pickedImageFile;
+    const submittedBase64 = pickedBase64 ?? undefined;
+    const submittedMime = pickedMimeType ?? undefined;
+    const submittedSubject = dersAdi;
+    const submittedTopic = konu;
+    const submittedNote = notMetni;
+
     try {
-      onAddCard({
+      const created = onAddCard({
         dersAdi,
         konu,
         hataNedeni,
@@ -1178,11 +1199,40 @@ export function MistakeBoxSection({
         notMetni,
         gorselUrl,
       });
+
+      if (created && onUpdateCardFields) {
+        if (submittedFile) {
+          void uploadMistakeImageToStorage({ file: submittedFile, userId: userUid })
+            .then((up) => {
+              if (up.publicUrl) {
+                onUpdateCardFields(created.id, { gorselUrl: up.publicUrl });
+              }
+            })
+            .catch(() => undefined);
+        }
+        void callTwinQuestionAi({
+          subject: submittedSubject,
+          topic: submittedTopic,
+          noteText: submittedNote,
+          imageBase64: submittedBase64,
+          mimeType: submittedMime,
+        })
+          .then((twin) => {
+            onUpdateCardFields(created.id, {
+              ocrText: twin.ocrText,
+              solutionSteps: twin.solutionSteps,
+              twinQuestion: twin.twinQuestion,
+            });
+          })
+          .catch(() => undefined);
+      }
+
       setKonu('');
       setIpucu('');
       setNotMetni('');
       setZorlukSeviyesi('orta');
       setGorselUrl(null);
+      setPickedImageFile(null);
       setPickedMimeType(null);
       setPickedBase64(null);
       setPickedFileName('');
@@ -1255,6 +1305,15 @@ export function MistakeBoxSection({
           </p>
         </div>
       </div>
+
+      {onReviewSM2 && (
+        <SpacedRepetitionQueue
+          cards={cards}
+          examEvents={examEvents}
+          onReviewSM2={onReviewSM2}
+          onOpenTwinQuiz={(card) => setActiveQuizCard(card)}
+        />
+      )}
 
       {showForm && (
         <form
@@ -1392,6 +1451,7 @@ export function MistakeBoxSection({
                     type="button"
                     onClick={() => {
                       setGorselUrl(null);
+                      setPickedImageFile(null);
                       setPickedMimeType(null);
                       setPickedBase64(null);
                       setPickedFileName('');
@@ -1589,20 +1649,20 @@ export function MistakeBoxSection({
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-[#1f2633]">
                   <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
                     {getMistakeStageLabel(card.stage)} ·{' '}
-                    {card.stage < 3 ? `Hedef: ${card.nextReviewDate}` : 'Tamamlandı'}
+                    {card.stage < 3
+                      ? `Hedef: ${card.nextReviewDate} · EF ${(card.easeFactor ?? 2.5).toFixed(2)}`
+                      : 'Tamamlandı'}
                   </span>
 
                   <div className="flex flex-wrap gap-2">
-                    {onGenerateMiniQuiz && (
-                      <button
-                        type="button"
-                        onClick={() => setActiveQuizCard(card)}
-                        className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-300 dark:hover:bg-[#16344f]"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                        Flashcard &amp; Mini Quiz
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setActiveQuizCard(card)}
+                      className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-300 dark:hover:bg-[#16344f]"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                      İkiz Soru &amp; Quiz
+                    </button>
                     {card.stage < 3 && (
                       <>
                         <button
@@ -1618,37 +1678,48 @@ export function MistakeBoxSection({
                           )}
                           Programa Ekle (25 dk)
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onAdvanceStage(card.id)}
-                          className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          Tekrarı Tamamla
-                        </button>
+                        {!onReviewSM2 && (
+                          <button
+                            type="button"
+                            onClick={() => onAdvanceStage(card.id)}
+                            className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            Tekrarı Tamamla
+                          </button>
+                        )}
                       </>
                     )}
                   </div>
                 </div>
+
+                {onReviewSM2 && card.stage < 3 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 dark:border-[#1f2633] dark:bg-[#07090d]">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      SM-2 Tekrar Puanı:
+                    </span>
+                    <RecallQualityButtons
+                      disabled={sm2BusyCardId === card.id}
+                      onSelect={(quality) => {
+                        setSm2BusyCardId(card.id);
+                        void onReviewSM2(card.id, quality).finally(() => setSm2BusyCardId(null));
+                      }}
+                    />
+                  </div>
+                )}
               </article>
             );
           })}
         </div>
       )}
 
-      {onGenerateMiniQuiz && activeQuizCard && (
-        <MiniQuizPanel
-          isOpen={true}
-          dersAdi={activeQuizCard.dersAdi}
-          konu={activeQuizCard.konu}
-          notMetni={activeQuizCard.notMetni}
-          hataNedeni={activeQuizCard.hataNedeni}
-          gorselUrl={activeQuizCard.gorselUrl}
+      {activeQuizCard && (
+        <TwinQuestionQuizModal
+          card={activeQuizCard}
           hasActiveAiProvider={hasActiveAiProvider}
-          canAdvanceStage={activeQuizCard.stage < 3}
-          stageLabel={getMistakeStageLabel(activeQuizCard.stage)}
+          onSaveTwinFields={(cardId, updates) => onUpdateCardFields?.(cardId, updates)}
+          onReviewSM2={onReviewSM2}
           onGenerateMiniQuiz={onGenerateMiniQuiz}
-          onAdvanceStage={() => onAdvanceStage(activeQuizCard.id)}
           onClose={() => setActiveQuizCard(null)}
         />
       )}

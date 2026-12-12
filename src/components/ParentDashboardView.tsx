@@ -54,6 +54,9 @@ import { buildParentDailyFocusTrend } from '../utils/phase3Features';
 import { validateGoalContractInput } from '../utils/smartFeatures';
 import { formatDateTime24h, formatTime24h } from '../utils/timeFormat';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
+import { ParentTrustDigestCard } from './ParentTrustDigestCard';
+import { QuickCheerBar } from './QuickCheerBar';
+import { RewardPoolManager } from './RewardPoolManager';
 
 export type ParentDashboardSection = 'overview' | 'approvals' | 'announcements' | 'profile';
 
@@ -65,6 +68,8 @@ interface ParentDashboardViewProps {
   pendingFocusApprovals: FocusApprovalRequest[];
   approvalHistory?: FocusApprovalRequest[];
   parentTeacherMessages?: ParentTeacherMessage[];
+  requireParentFocusApproval?: boolean;
+  onToggleRequireParentFocusApproval?: (enabled: boolean) => void;
   isBusy: boolean;
   onRedeemCode: (code: string) => Promise<void>;
   onUnlinkStudent?: (baglantiId: number) => Promise<void>;
@@ -118,6 +123,8 @@ export function ParentDashboardView({
   pendingFocusApprovals,
   approvalHistory = [],
   parentTeacherMessages = [],
+  requireParentFocusApproval = false,
+  onToggleRequireParentFocusApproval,
   isBusy,
   onRedeemCode,
   onUnlinkStudent,
@@ -436,6 +443,10 @@ export function ParentDashboardView({
           ) : (
             <div className="space-y-6">
               {renderStudentSelector(true)}
+              <ParentTrustDigestCard
+                student={activeStudent}
+                preferEdge={authMode === 'supabase'}
+              />
               <ParentStudentCard
                 key={`overview-${activeStudent.baglantiId}`}
                 student={activeStudent}
@@ -451,6 +462,41 @@ export function ParentDashboardView({
 
       {activeSection === 'approvals' && (
         <div className="space-y-6">
+          {/* Özellik 10: Opsiyonel Odak Oturumu Onay Ayarı */}
+          {onToggleRequireParentFocusApproval && (
+            <section
+              aria-label="Odak oturumu veli onay tercihi"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+            >
+              <div>
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                  Erken Oturum Kapatmada Veli Onayı İste
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Açık olduğunda öğrenci odak oturumunu erken bitirmek için sizden onay ister. Güven odaklı esnek kullanım için kapalı bırakabilirsiniz.
+                </p>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={requireParentFocusApproval}
+                  onChange={(e) => onToggleRequireParentFocusApproval(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-600"
+                />
+                <span>{requireParentFocusApproval ? 'Zorunlu Onay Açık' : 'Esnek Mod (Kapalı)'}</span>
+              </label>
+            </section>
+          )}
+
+          {/* Özellik 12: Tek Tıkla Tebrik & Destek */}
+          {activeStudent && (
+            <QuickCheerBar
+              parentId={profile.id}
+              studentId={activeStudent.ogrenciUserId}
+              studentName={activeStudent.adSoyad}
+            />
+          )}
+
           {/* A3: Odak Oturumu Kapatma Onay İstekleri */}
           <section
             aria-label="Bekleyen odak oturumu kapatma onayları"
@@ -464,7 +510,9 @@ export function ParentDashboardView({
                 </h2>
               </div>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Varsayılan kural: Veli yanıtlayana kadar oturum açık kalır
+                {requireParentFocusApproval
+                  ? 'Onay açık: Veli yanıtlayana kadar oturum kapanmaz'
+                  : 'Esnek mod aktif: Yalnızca gönüllü talepler burada görünür'}
               </span>
             </div>
 
@@ -625,10 +673,15 @@ export function ParentDashboardView({
             )}
           </section>
 
-          {/* Haftalık Hedef Sözleşmesi */}
+          {/* Özellik 11: Aile Ödül Havuzu & Haftalık Hedef Sözleşmesi */}
           {activeStudent ? (
-            <div className="space-y-4">
+            <div className="space-y-6">
               {linkedStudents.length > 1 && renderStudentSelector(false)}
+              <RewardPoolManager
+                parentId={profile.id}
+                studentId={activeStudent.ogrenciUserId}
+                studentName={activeStudent.adSoyad}
+              />
               <ParentStudentCard
                 key={`contract-${activeStudent.baglantiId}`}
                 student={activeStudent}

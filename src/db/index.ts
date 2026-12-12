@@ -190,12 +190,19 @@ function createInMemoryDrizzleMock(): NodePgDatabase<typeof schema> {
       return allowed.includes(row[key]);
     }
 
+    const isNotEqual = chunks.some(
+      (c) =>
+        Boolean(c && typeof c === 'object' && 'value' in c) &&
+        Array.isArray((c as { value?: unknown[] }).value) &&
+        (c as { value: string[] }).value.some((v) => v.includes('<>') || v.includes('!='))
+    );
+
     const paramChunk = chunks.find(
       (c) =>
         Boolean(c && typeof c === 'object' && c.constructor?.name === 'Param' && 'value' in c)
     ) as { value?: unknown } | undefined;
     if (paramChunk) {
-      return row[key] === paramChunk.value;
+      return isNotEqual ? row[key] !== paramChunk.value : row[key] === paramChunk.value;
     }
 
     return true;

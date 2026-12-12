@@ -114,6 +114,20 @@ import {
 } from '../utils/crossRoleSync';
 
 import { useNotifications } from './useNotifications';
+import {
+  awardUserXp,
+  awardXpToSupabaseProfile,
+  clearClientByokCredentials,
+  getClientByokCredentials,
+  getUserXpBalance,
+  setClientByokCredentials,
+  syncExamScheduleToSupabase,
+  syncStudyBlockToSupabase,
+} from '../lib/v2Service';
+import {
+  applySM2ToMistakeCard,
+  buildSM2ReviewStudyBlockDraft,
+} from '../lib/sm2';
 
 export type AuthMode = 'loading' | 'unauthenticated' | 'supabase' | 'demo';
 
@@ -209,6 +223,23 @@ export function useTimeCoach() {
   const [goalContract, setGoalContract] = useState<ParentGoalContract | null>(null);
   const [parentTeacherMessages, setParentTeacherMessages] = useState<ParentTeacherMessage[]>([]);
   const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
+  const [xpTotal, setXpTotal] = useState<number>(140);
+  const [requireParentFocusApproval, setRequireParentFocusApprovalState] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('timecoach_require_parent_focus_approval_v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
+  const setRequireParentFocusApproval = useCallback((enabled: boolean) => {
+    setRequireParentFocusApprovalState(enabled);
+    try {
+      window.localStorage.setItem('timecoach_require_parent_focus_approval_v1', String(enabled));
+    } catch {
+      // yoksay
+    }
+  }, []);
 
   const [isBusy, setIsBusy] = useState(false);
   const {
@@ -471,8 +502,28 @@ export function useTimeCoach() {
       setCoachLogs(
         Array.isArray(restoredStored?.coachLogs) ? restoredStored.coachLogs : initial.coachLogs
       );
-      setApiConnections([]);
-      setDemoRawApiKey(null);
+      const restoredByok = getClientByokCredentials();
+      if (restoredByok) {
+        const masked =
+          restoredByok.apiKey.length <= 4
+            ? '••••'
+            : `••••${restoredByok.apiKey.slice(-4)}`;
+        setDemoRawApiKey(restoredByok.apiKey);
+        setApiConnections([
+          {
+            baglantiId: Date.now(),
+            saglayici: restoredByok.provider,
+            seciliModel:
+              restoredByok.model || AI_PROVIDER_CATALOG[restoredByok.provider].defaultModel,
+            maskeliAnahtar: masked,
+            useServerKey: false,
+            aktifMi: true,
+          },
+        ]);
+      } else {
+        setApiConnections([]);
+        setDemoRawApiKey(null);
+      }
       setAutoSeededServerGemini(false);
       setLastModelUsed(null);
       setHasLinkedParent(initial.hasLinkedParent);
@@ -523,6 +574,7 @@ export function useTimeCoach() {
         sinifDuzeyi: roleProfile.sinifDuzeyi,
       });
       setAuthMode('demo');
+      setXpTotal(getUserXpBalance(roleProfile.uid, 140));
       clearAllNotifications();
     },
     [clearAllNotifications]
@@ -618,7 +670,9 @@ export function useTimeCoach() {
     if (params.get('autostart') === '1') {
       const roleParam = params.get('role') as UserRole | null;
       const role: UserRole =
-        roleParam === 'veli' || roleParam === 'ogretmen' ? roleParam : 'ogrenci';
+        roleParam === 'veli' || roleParam === 'ogretmen'
+          ? roleParam
+          : 'ogrenci';
       enterDemoMode(role);
       return;
     }
@@ -679,7 +733,9 @@ export function useTimeCoach() {
         if (!reg && (typeof meta.rol === 'string' || typeof meta.ad_soyad === 'string')) {
           reg = {
             rol:
-              meta.rol === 'veli' || meta.rol === 'ogretmen' ? meta.rol : 'ogrenci',
+              meta.rol === 'veli' || meta.rol === 'ogretmen'
+                ? meta.rol
+                : 'ogrenci',
             sinifDuzeyi: typeof meta.sinif_duzeyi === 'string' ? meta.sinif_duzeyi : undefined,
             adSoyad: typeof meta.ad_soyad === 'string' ? meta.ad_soyad : undefined,
             telefon: typeof meta.telefon === 'string' ? meta.telefon : undefined,
@@ -723,10 +779,25 @@ export function useTimeCoach() {
 
         const syncedProfile = data.profile as UserProfile;
         setProfile(syncedProfile);
+        setXpTotal(getUserXpBalance(syncedProfile.uid, syncedProfile.xpTotal ?? 140));
         setBlocks(data.blocks ?? []);
         setSessions(data.sessions ?? []);
         setCoachLogs(data.coachLogs ?? []);
-        setApiConnections(data.apiConnections ?? []);
+        const syncedConnections = (data.apiConnections ?? []) as ApiConnectionInfo[];
+        setApiConnections(syncedConnections);
+        const activeSynced = syncedConnections.find((c) => c.aktifMi);
+        const currentByok = getClientByokCredentials();
+        if (!activeSynced) {
+          clearClientByokCredentials();
+        } else if (currentByok && currentByok.provider !== activeSynced.saglayici) {
+          clearClientByokCredentials();
+        } else if (currentByok && currentByok.provider === activeSynced.saglayici) {
+          setClientByokCredentials({
+            provider: activeSynced.saglayici,
+            apiKey: currentByok.apiKey,
+            model: activeSynced.seciliModel || currentByok.model,
+          });
+        }
         setHasLinkedParent(Boolean(data.hasLinkedParent));
         setPendingFocusApprovals(data.pendingFocusApprovals ?? []);
         setGuideMessages([]);
@@ -1125,6 +1196,7 @@ export function useTimeCoach() {
     setCoachLogs([]);
     setApiConnections([]);
     setDemoRawApiKey(null);
+    clearClientByokCredentials();
     setParentInvite(null);
     setApprovedParents([]);
     setHasLinkedParent(false);
@@ -1273,6 +1345,7 @@ export function useTimeCoach() {
       setCoachLogs([]);
       setApiConnections([]);
       setDemoRawApiKey(null);
+      clearClientByokCredentials();
       setLinkedStudents([]);
       setTeacherStats(null);
       setGuideMessages([]);
@@ -1506,6 +1579,7 @@ export function useTimeCoach() {
           method: 'POST',
           body: JSON.stringify({ ...draft, kaynak: 'manuel' }),
         });
+        void syncStudyBlockToSupabase(draft);
         setBlocks((prev) => [...prev, res.block]);
         setStatusNotice(`${draft.dersAdi} bloğu programa eklendi.`);
         return res.block as StudyBlock;
@@ -1625,7 +1699,8 @@ export function useTimeCoach() {
     }): Promise<{ status: 'saved' | 'awaiting_parent'; approvalRequest?: FocusApprovalRequest }> => {
       setErrorMessage(null);
       const shouldAskParent =
-        payload.requireParentApproval ?? (hasLinkedParent && !payload.completed);
+        payload.requireParentApproval ??
+        (hasLinkedParent && requireParentFocusApproval && !payload.completed);
       const prevFocusedTotal = sessions.reduce(
         (sum, s) => sum + Math.max(0, s.gerceklesenSure || 0),
         0
@@ -1992,6 +2067,11 @@ export function useTimeCoach() {
             body: JSON.stringify({ saglayici, apiKey: rawApiKey, seciliModel: chosenModel }),
           });
           setApiConnections(res.connections ?? []);
+          setClientByokCredentials({
+            provider: saglayici,
+            apiKey: rawApiKey.trim(),
+            model: chosenModel,
+          });
           setStatusNotice('AI sağlayıcı ve seçili model şifrelenerek kaydedildi.');
           return;
         }
@@ -1999,6 +2079,11 @@ export function useTimeCoach() {
         const clean = rawApiKey.trim();
         const masked = clean.length <= 4 ? '••••' : `••••${clean.slice(-4)}`;
         setDemoRawApiKey(clean);
+        setClientByokCredentials({
+          provider: saglayici,
+          apiKey: clean,
+          model: chosenModel,
+        });
         setApiConnections((prev) => {
           const inactivePrev = prev.map((c) => ({ ...c, aktifMi: false }));
           const existingIdx = inactivePrev.findIndex((c) => c.saglayici === saglayici);
@@ -2087,16 +2172,28 @@ export function useTimeCoach() {
           method: 'PATCH',
           body: JSON.stringify({ seciliModel }),
         });
-        setApiConnections(res.connections ?? []);
+        const nextConns = (res.connections ?? []) as ApiConnectionInfo[];
+        setApiConnections(nextConns);
+        const activeConn = nextConns.find((c) => c.aktifMi);
+        const creds = getClientByokCredentials();
+        if (activeConn && creds && creds.provider === activeConn.saglayici) {
+          setClientByokCredentials({ ...creds, model: seciliModel });
+        }
         setStatusNotice(`Model "${seciliModel}" olarak güncellendi.`);
         return;
       }
-      setApiConnections((prev) =>
-        prev.map((c) => (c.baglantiId === baglantiId ? { ...c, seciliModel } : c))
+      const nextList = apiConnections.map((c) =>
+        c.baglantiId === baglantiId ? { ...c, seciliModel } : c
       );
+      setApiConnections(nextList);
+      const activeConn = nextList.find((c) => c.aktifMi);
+      const creds = getClientByokCredentials();
+      if (activeConn && creds && creds.provider === activeConn.saglayici) {
+        setClientByokCredentials({ ...creds, model: seciliModel });
+      }
       setStatusNotice(`Model "${seciliModel}" olarak güncellendi.`);
     },
-    [authFetch, authMode]
+    [apiConnections, authFetch, authMode]
   );
 
   const activateAiConnection = useCallback(
@@ -2107,14 +2204,40 @@ export function useTimeCoach() {
         const res = await authFetch(`/api/ai-connections/${baglantiId}/activate`, {
           method: 'PATCH',
         });
-        setApiConnections(res.connections ?? []);
+        const nextConns = (res.connections ?? []) as ApiConnectionInfo[];
+        setApiConnections(nextConns);
+        const activeConn = nextConns.find((c) => c.aktifMi);
+        const creds = getClientByokCredentials();
+        if (!activeConn) {
+          clearClientByokCredentials();
+        } else if (creds && creds.provider !== activeConn.saglayici) {
+          clearClientByokCredentials();
+        } else if (creds && creds.provider === activeConn.saglayici) {
+          setClientByokCredentials({
+            ...creds,
+            model: activeConn.seciliModel || creds.model,
+          });
+        }
         return;
       }
-      setApiConnections((prev) =>
-        prev.map((c) => ({ ...c, aktifMi: c.baglantiId === baglantiId }))
-      );
+      const nextList = apiConnections.map((c) => ({
+        ...c,
+        aktifMi: c.baglantiId === baglantiId,
+      }));
+      setApiConnections(nextList);
+      const activeConn = nextList.find((c) => c.aktifMi);
+      const creds = getClientByokCredentials();
+      if (!activeConn || (creds && creds.provider !== activeConn.saglayici)) {
+        clearClientByokCredentials();
+        setDemoRawApiKey(null);
+      } else if (creds) {
+        setClientByokCredentials({
+          ...creds,
+          model: activeConn.seciliModel || creds.model,
+        });
+      }
     },
-    [authFetch, authMode]
+    [apiConnections, authFetch, authMode]
   );
 
   const removeAiConnection = useCallback(
@@ -2125,13 +2248,21 @@ export function useTimeCoach() {
         const res = await authFetch(`/api/ai-connections/${baglantiId}`, {
           method: 'DELETE',
         });
-        setApiConnections(res.connections ?? []);
+        const nextConns = (res.connections ?? []) as ApiConnectionInfo[];
+        setApiConnections(nextConns);
+        if (!nextConns.some((c) => c.aktifMi)) {
+          clearClientByokCredentials();
+        }
         return;
       }
-      setApiConnections((prev) => prev.filter((c) => c.baglantiId !== baglantiId));
-      setDemoRawApiKey(null);
+      const nextList = apiConnections.filter((c) => c.baglantiId !== baglantiId);
+      setApiConnections(nextList);
+      if (!nextList.some((c) => c.aktifMi)) {
+        setDemoRawApiKey(null);
+        clearClientByokCredentials();
+      }
     },
-    [authFetch, authMode]
+    [apiConnections, authFetch, authMode]
   );
 
   const requestAiCoachMessage = useCallback(
@@ -3866,6 +3997,176 @@ export function useTimeCoach() {
     [persistAcademicState, setStatusNotice]
   );
 
+  const awardXp = useCallback(
+    (deltaXp: number, reason: string) => {
+      if (!profile?.uid) return 0;
+      const next = awardUserXp(profile.uid, deltaXp);
+      setXpTotal(next);
+      if (authMode === 'supabase') {
+        void awardXpToSupabaseProfile(deltaXp, reason);
+      }
+      return next;
+    },
+    [authMode, profile?.uid]
+  );
+
+  const reviewMistakeCardSM2 = useCallback(
+    async (cardId: string, quality: 1 | 3 | 5, scheduleAutoBlock = true) => {
+      const target = academicState.mistakeCards.find((c) => c.id === cardId);
+      if (!target) return null;
+      const { updatedCard, sm2 } = applySM2ToMistakeCard(
+        target,
+        quality,
+        academicState.examEvents
+      );
+      persistAcademicState((prev) => ({
+        ...prev,
+        mistakeCards: prev.mistakeCards.map((c) => (c.id === cardId ? updatedCard : c)),
+      }));
+      if (scheduleAutoBlock) {
+        const draft = buildSM2ReviewStudyBlockDraft(updatedCard, sm2.nextReviewDate);
+        await addStudyBlock(draft);
+      }
+      awardXp(quality === 5 ? 20 : quality === 3 ? 15 : 10, 'SM-2 tekrar kartı');
+      setStatusNotice(
+        sm2.compressedByExam
+          ? `SM-2 güncellendi! Yaklaşan sınav (${sm2.daysToExam} gün) nedeniyle tekrar ${sm2.nextReviewDate} tarihine sıkıştırıldı ve 15 dk blok eklendi.`
+          : `SM-2 güncellendi: Sonraki tekrar ${sm2.nextReviewDate} (${sm2.interval} gün sonra).`
+      );
+      return sm2;
+    },
+    [academicState.examEvents, academicState.mistakeCards, addStudyBlock, awardXp, persistAcademicState, setStatusNotice]
+  );
+
+  const updateMistakeCardFields = useCallback(
+    (cardId: string, updates: Partial<AcademicToolkitState['mistakeCards'][number]>) => {
+      persistAcademicState((prev) => ({
+        ...prev,
+        mistakeCards: prev.mistakeCards.map((c) => (c.id === cardId ? { ...c, ...updates } : c)),
+      }));
+    },
+    [persistAcademicState]
+  );
+
+  const bulkAddStudyBlocks = useCallback(
+    async (
+      drafts: Array<{
+        dersAdi: string;
+        konuNotu: string;
+        baslangicZamani: string;
+        sureDk: number;
+        molaDk?: number;
+        isRescueBlock?: boolean;
+        compressionRatio?: number;
+        rescheduledFromId?: number | null;
+      }>
+    ) => {
+      if (drafts.length === 0) return;
+      const baseId = Date.now();
+      const created: StudyBlock[] = [];
+      if (authMode === 'supabase') {
+        for (const d of drafts) {
+          const blk = await addStudyBlock({
+            dersAdi: d.dersAdi,
+            konuNotu: d.konuNotu,
+            baslangicZamani: d.baslangicZamani,
+            sureDk: d.sureDk,
+            molaDk: d.molaDk ?? 5,
+          });
+          created.push(blk);
+        }
+        return created;
+      }
+      const newBlocks: StudyBlock[] = drafts.map((d, idx) => ({
+        blockId: baseId + idx + 1,
+        userId: profile?.id ?? 1,
+        dersAdi: d.dersAdi,
+        konuNotu: d.konuNotu,
+        baslangicZamani: d.baslangicZamani,
+        sureDk: d.sureDk,
+        molaDk: d.molaDk ?? 5,
+        durum: 'bekliyor',
+        kaynak: d.isRescueBlock ? 'ai_oneri' : 'kural_motoru',
+        isRescueBlock: d.isRescueBlock,
+        compressionRatio: d.compressionRatio,
+        rescheduledFromId: d.rescheduledFromId ?? null,
+      }));
+      if (profile?.rol === 'ogrenci') {
+        mutateDemoWorld((w) => ({
+          ...w,
+          studentBlocks: [...w.studentBlocks, ...newBlocks],
+        }));
+      } else {
+        setBlocks((prev) => [...prev, ...newBlocks]);
+      }
+      return newBlocks;
+    },
+    [addStudyBlock, authMode, mutateDemoWorld, profile?.id, profile?.rol]
+  );
+
+  const applyRescuedBlocks = useCallback(
+    async (
+      suggestions: Array<{
+        originalBlockId: number;
+        dersAdi: string;
+        konuNotu: string;
+        newStartIso: string;
+        durationMin: number;
+        compressionRatio: number;
+      }>
+    ) => {
+      if (suggestions.length === 0) return;
+      const rescuedOriginalIds = new Set(suggestions.map((s) => s.originalBlockId));
+      if (authMode === 'supabase') {
+        for (const s of suggestions) {
+          await addStudyBlock({
+            dersAdi: s.dersAdi,
+            konuNotu: `[Kurtarma %${Math.round(s.compressionRatio * 100)}] ${s.konuNotu}`,
+            baslangicZamani: s.newStartIso,
+            sureDk: s.durationMin,
+            molaDk: 5,
+          });
+          await removeStudyBlock(s.originalBlockId).catch(() => undefined);
+        }
+        setStatusNotice(`${suggestions.length} blok suçluluk yaratmadan yeniden dengelendi.`);
+        return;
+      }
+
+      const baseId = Date.now();
+      const applyToList = (list: StudyBlock[]): StudyBlock[] => {
+        const updated = list.map((b) =>
+          rescuedOriginalIds.has(b.blockId) ? { ...b, durum: 'kurtarildi' as const } : b
+        );
+        const added: StudyBlock[] = suggestions.map((s, idx) => ({
+          blockId: baseId + idx + 1,
+          userId: profile?.id ?? 1,
+          dersAdi: s.dersAdi,
+          konuNotu: `[Kurtarma] ${s.konuNotu}`,
+          baslangicZamani: s.newStartIso,
+          sureDk: s.durationMin,
+          molaDk: 5,
+          durum: 'bekliyor',
+          kaynak: 'ai_oneri',
+          rescheduledFromId: s.originalBlockId,
+          compressionRatio: s.compressionRatio,
+          isRescueBlock: true,
+        }));
+        return [...updated, ...added];
+      };
+
+      if (profile?.rol === 'ogrenci') {
+        mutateDemoWorld((w) => ({
+          ...w,
+          studentBlocks: applyToList(w.studentBlocks),
+        }));
+      } else {
+        setBlocks(applyToList);
+      }
+      setStatusNotice(`${suggestions.length} blok %70 süreye sıkıştırılarak haftaya güvenle dağıtıldı.`);
+    },
+    [addStudyBlock, authMode, mutateDemoWorld, profile?.id, profile?.rol, removeStudyBlock, setStatusNotice]
+  );
+
   const deleteMistakeCard = useCallback(
     (cardId: string) => {
       persistAcademicState((prev) => ({
@@ -3909,9 +4210,12 @@ export function useTimeCoach() {
         ...prev,
         examEvents: [...prev.examEvents, nextEv],
       }));
+      if (authMode === 'supabase') {
+        void syncExamScheduleToSupabase(nextEv);
+      }
       setStatusNotice(`"${nextEv.baslik}" sınav takvimine eklendi.`);
     },
-    [persistAcademicState, setStatusNotice]
+    [authMode, persistAcademicState, setStatusNotice]
   );
 
   const deleteExamEvent = useCallback(
@@ -3929,6 +4233,7 @@ export function useTimeCoach() {
       profile?: UserProfile;
       blocks?: StudyBlock[];
       summary?: string;
+      addedDraft?: Omit<StudyBlock, 'blockId' | 'userId'>;
     }) => {
       if (authMode === 'demo' && profile?.rol === 'ogrenci') {
         mutateDemoWorld((w) => ({
@@ -3940,7 +4245,12 @@ export function useTimeCoach() {
         if (payload.profile) {
           setProfile(payload.profile);
         }
-        if (payload.blocks) {
+        if (authMode === 'supabase' && payload.addedDraft) {
+          void addStudyBlock({
+            ...payload.addedDraft,
+            konuNotu: payload.addedDraft.konuNotu ?? '',
+          });
+        } else if (payload.blocks) {
           setBlocks(payload.blocks);
         }
       }
@@ -3948,7 +4258,7 @@ export function useTimeCoach() {
         setStatusNotice(payload.summary);
       }
     },
-    [authMode, mutateDemoWorld, profile?.rol]
+    [addStudyBlock, authMode, mutateDemoWorld, profile?.rol]
   );
 
   return {
@@ -4025,7 +4335,10 @@ export function useTimeCoach() {
     accessToken: supabaseSession?.access_token ?? null,
     demoGeminiApiKey:
       activeAiConnection?.saglayici === 'gemini' && !activeAiConnection.useServerKey
-        ? demoRawApiKey
+        ? demoRawApiKey ||
+          (getClientByokCredentials()?.provider === 'gemini'
+            ? getClientByokCredentials()!.apiKey
+            : null)
         : null,
     generateParentCode,
     revokeParentLink,
@@ -4064,6 +4377,14 @@ export function useTimeCoach() {
     updateCurriculumTopicStatus,
     addExamEvent,
     deleteExamEvent,
+    xpTotal,
+    awardXp,
+    requireParentFocusApproval,
+    setRequireParentFocusApproval,
+    reviewMistakeCardSM2,
+    updateMistakeCardFields,
+    bulkAddStudyBlocks,
+    applyRescuedBlocks,
     defaultAvailability: DEFAULT_AVAILABILITY,
   };
 }

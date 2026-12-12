@@ -6,13 +6,19 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  Award,
   CheckCircle2,
+  Flame,
   Loader2,
   Lock,
+  Maximize2,
+  Minimize2,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Square,
   Volume2,
@@ -28,6 +34,7 @@ import type {
   MistakeExtractionResult,
   MistakeReason,
   StudyBlock,
+  ThemeMode,
   UserProfile,
 } from '../types/timecoach';
 import {
@@ -36,9 +43,14 @@ import {
   matchesDistractionSite,
 } from '../utils/focus';
 import { createResetFocusTimerSnapshot } from '../utils/phase3Features';
+import { readTodayWellnessCheckin } from '../utils/phase4Features';
 import { focusSoundEngine } from '../utils/focusAudio';
 import { formatTimeWithSeconds24h } from '../utils/timeFormat';
+import { useThemeA11y } from '../hooks/useThemeA11y';
+import { useFocusLockdownBridge } from '../hooks/useFocusLockdownBridge';
+import { MicroStartDrawer } from './MicroStartDrawer';
 import { MiniQuizPanel } from './MiniQuizPanel';
+import { ProofOfStudyQuizModal } from './ProofOfStudyQuizModal';
 import { QuestionSolverCard } from './QuestionSolverCard';
 import { SmartBreakOverlay } from './SmartBreakOverlay';
 import { FocusXrayCard } from './FocusXrayCard';
@@ -50,6 +62,7 @@ interface FocusModeViewProps {
   blockedSites: string[];
   activeBlock: StudyBlock | null;
   hasLinkedParent: boolean;
+  requireParentFocusApproval?: boolean;
   pendingFocusApprovals: FocusApprovalRequest[];
   onSelectBlock: (block: StudyBlock) => void;
   onSessionSaved: (payload: {
@@ -66,6 +79,7 @@ interface FocusModeViewProps {
   }) => Promise<{ status: 'saved' | 'awaiting_parent'; approvalRequest?: FocusApprovalRequest } | void>;
   onUpdateSound: (sound: FocusSoundType) => Promise<void>;
   onRunningChange: (running: boolean) => void;
+  onAwardXp?: (deltaXp: number, reason: string) => void;
   activeAiConnection?: ApiConnectionInfo | null;
   lastModelUsed?: string | null;
   onAskQuestion?: (params: {
@@ -119,11 +133,13 @@ export function FocusModeView({
   blockedSites,
   activeBlock,
   hasLinkedParent,
+  requireParentFocusApproval = false,
   pendingFocusApprovals,
   onSelectBlock,
   onSessionSaved,
   onUpdateSound,
   onRunningChange,
+  onAwardXp,
   activeAiConnection,
   lastModelUsed,
   onAskQuestion,
@@ -132,6 +148,7 @@ export function FocusModeView({
   onGenerateMiniQuiz,
   onOpenAiSettings,
 }: FocusModeViewProps) {
+  const { themeMode, setThemeMode } = useThemeA11y();
   const waitingBlocks = blocks.filter((b) => b.durum === 'bekliyor');
   const selectedBlock = activeBlock ?? waitingBlocks[0] ?? null;
 
@@ -151,11 +168,39 @@ export function FocusModeView({
   );
   const [previewAudio, setPreviewAudio] = useState(false);
 
-  // D2: Akıllı Mola & Madde 5: Konu Pekiştirme Mini Quizi
+  // D2: Akıllı Mola & Madde 5: Konu Pekiştirme Mini Quizi & V2 özellikler
   const [showSmartBreak, setShowSmartBreak] = useState(false);
   const [breakSubjectName, setBreakSubjectName] = useState<string | undefined>(undefined);
   const [showMiniQuiz, setShowMiniQuiz] = useState(false);
+  const [showMicroStart, setShowMicroStart] = useState(false);
+  const [proofLockEnabled, setProofLockEnabled] = useState(true);
+  const [showProofQuiz, setShowProofQuiz] = useState(false);
+  const [proofBadgeNotice, setProofBadgeNotice] = useState<string | null>(null);
+  const [isOledFullscreen, setIsOledFullscreen] = useState(false);
+  const prevThemeBeforeOledRef = useRef<ThemeMode>(themeMode);
   const hasAutoCompletedRef = useRef(false);
+
+  const needsParentApproval = hasLinkedParent && requireParentFocusApproval;
+
+  const lockdownBridge = useFocusLockdownBridge({
+    isRunning,
+    sessionId: String(selectedBlock?.blockId ?? 'default'),
+    blockedSites,
+    onDistractionLogged: (ev) => {
+      const timeStr = formatTimeWithSeconds24h(Date.now());
+      setWarnings((prev) => [
+        {
+          id: Date.now() + Math.floor(Math.random() * 100),
+          time: timeStr,
+          reason:
+            ev.source === 'extension'
+              ? `Eklenti Koruması: ${ev.domain} (${ev.durationSec} sn)`
+              : `Sekmeden uzaklaşıldı (${ev.durationSec} sn)`,
+        },
+        ...prev.slice(0, 4),
+      ]);
+    },
+  });
 
   // Şeffaf tarayıcı sınırı bilgilendirmesi istendiğinde kapatılabilir ve geri açılabilir
   const [isBrowserNoticeDismissed, setIsBrowserNoticeDismissed] = useState<boolean>(() => {
@@ -259,12 +304,16 @@ export function FocusModeView({
     return () => window.clearInterval(timer);
   }, [isRunning]);
 
-  // Süre sıfırlandığında otomatik kaydet ve Akıllı Molayı başlat
+  // Süre sıfırlandığında otomatik kaydet (veya Kanıtlı Odak Kilidi açıksa quiz iste)
   useEffect(() => {
     if (isRunning && remainingSeconds === 0 && selectedBlock && !hasAutoCompletedRef.current) {
       hasAutoCompletedRef.current = true;
-      const completedSubject = selectedBlock.dersAdi;
       setIsRunning(false);
+      if (proofLockEnabled) {
+        setShowProofQuiz(true);
+        return;
+      }
+      const completedSubject = selectedBlock.dersAdi;
       const outcome = calculateSessionOutcome({
         targetMinutes: selectedBlock.sureDk,
         elapsedSeconds: selectedBlock.sureDk * 60,
@@ -282,7 +331,15 @@ export function FocusModeView({
         }
       });
     }
-  }, [collectTotalPausedMinutes, distractionCount, isRunning, onSessionSaved, remainingSeconds, selectedBlock]);
+  }, [
+    collectTotalPausedMinutes,
+    distractionCount,
+    isRunning,
+    onSessionSaved,
+    proofLockEnabled,
+    remainingSeconds,
+    selectedBlock,
+  ]);
 
   // Gerçek tarayıcı sekme değişimi (visibilitychange) ve pencere odak kaybı (blur) dinleyicisi
   useEffect(() => {
@@ -373,12 +430,16 @@ export function FocusModeView({
     setSimulatedUrl('');
   };
 
-  const handleCompleteNow = async () => {
+  const finalizeSessionAndBreak = async (bonusXp = 0) => {
     if (!selectedBlock || isSaving) return;
     const completedSubject = selectedBlock.dersAdi;
     setIsSaving(true);
     setIsRunning(false);
     try {
+      if (bonusXp > 0) {
+        onAwardXp?.(bonusXp, 'Kanıtlı Odak Kilidi');
+        setProofBadgeNotice(`Kanıtlanmış Odak (+${bonusXp} XP) rozeti kazanıldı!`);
+      }
       const outcome = calculateSessionOutcome({
         targetMinutes: selectedBlock.sureDk,
         elapsedSeconds: Math.max(60, elapsedSeconds),
@@ -390,7 +451,7 @@ export function FocusModeView({
         molaVerilenDk: collectTotalPausedMinutes(),
         ...outcome,
         completed: true,
-        requireParentApproval: hasLinkedParent,
+        requireParentApproval: needsParentApproval,
       });
       if (!res || res.status === 'saved') {
         setBreakSubjectName(completedSubject);
@@ -398,6 +459,33 @@ export function FocusModeView({
       }
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleCompleteNow = async () => {
+    if (!selectedBlock || isSaving) return;
+    if (proofLockEnabled) {
+      setIsRunning(false);
+      setShowProofQuiz(true);
+      return;
+    }
+    await finalizeSessionAndBreak(0);
+  };
+
+  const handleToggleOledFullscreen = () => {
+    if (!isOledFullscreen) {
+      prevThemeBeforeOledRef.current = themeMode;
+      setThemeMode('oled');
+      setIsOledFullscreen(true);
+      if (document.documentElement.requestFullscreen) {
+        void document.documentElement.requestFullscreen().catch(() => undefined);
+      }
+    } else {
+      setThemeMode(prevThemeBeforeOledRef.current === 'oled' ? 'dark' : prevThemeBeforeOledRef.current);
+      setIsOledFullscreen(false);
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => undefined);
+      }
     }
   };
 
@@ -436,7 +524,7 @@ export function FocusModeView({
         molaVerilenDk: collectTotalPausedMinutes(),
         ...outcome,
         completed: false,
-        requireParentApproval: hasLinkedParent,
+        requireParentApproval: needsParentApproval,
       });
       setShowEarlyStopModal(false);
     } finally {
@@ -456,6 +544,27 @@ export function FocusModeView({
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleToggleOledFullscreen}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+              isOledFullscreen
+                ? 'border-emerald-500 bg-black text-emerald-400'
+                : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100'
+            }`}
+          >
+            {isOledFullscreen ? (
+              <>
+                <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Tam Ekran OLED Açık
+              </>
+            ) : (
+              <>
+                <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Tam Ekran OLED
+              </>
+            )}
+          </button>
           {isBrowserNoticeDismissed && (
             <button
               type="button"
@@ -488,6 +597,21 @@ export function FocusModeView({
           )}
         </div>
       </div>
+
+      {proofBadgeNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Award className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            {proofBadgeNotice}
+          </span>
+          <button type="button" onClick={() => setProofBadgeNotice(null)} aria-label="Bildirimi kapat">
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {/* Şeffaf tarayıcı kısıtı bilgilendirmesi (kullanıcı istediği zaman kapatabilir) */}
       {!isBrowserNoticeDismissed && (
@@ -603,6 +727,20 @@ export function FocusModeView({
                       style={{ width: `${progressPct}%` }}
                     />
                   </div>
+
+                  {/* Özellik 8: Kanıtlı Odak Kilidi (3 Soru) */}
+                  <div className="mt-4 flex justify-center">
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={proofLockEnabled}
+                        onChange={(e) => setProofLockEnabled(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                      <span>Kanıtlı Odak Kilidi (3 Soru · +50 XP)</span>
+                    </label>
+                  </div>
                 </div>
 
                 {/* D3: Arka Plan Odak Sesleri */}
@@ -675,6 +813,17 @@ export function FocusModeView({
                     )}
                   </button>
 
+                  {!isRunning && elapsedSeconds === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowMicroStart(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200 min-h-[44px]"
+                    >
+                      <Flame className="h-4 w-4" aria-hidden="true" />
+                      2 Dk ile Başla
+                    </button>
+                  )}
+
                   {!isRunning && elapsedSeconds > 0 && (
                     <button
                       type="button"
@@ -695,7 +844,7 @@ export function FocusModeView({
                     className="inline-flex items-center gap-2 rounded-lg border border-emerald-800 bg-emerald-800 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-60 min-h-[44px]"
                   >
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                    {hasLinkedParent ? 'Veli Onaylı Tamamla' : 'Oturumu Tamamla'}
+                    {needsParentApproval ? 'Veli Onaylı Tamamla' : 'Oturumu Tamamla'}
                   </button>
 
                   <button
@@ -705,7 +854,7 @@ export function FocusModeView({
                     className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[44px]"
                   >
                     <Square className="h-4 w-4" aria-hidden="true" />
-                    {hasLinkedParent ? 'Oturumu Kapat (Veli Onayı)' : 'Erken Bitir'}
+                    {needsParentApproval ? 'Oturumu Kapat (Veli Onayı)' : 'Erken Bitir'}
                   </button>
                 </div>
 
@@ -715,7 +864,7 @@ export function FocusModeView({
                       htmlFor="early-stop-reason"
                       className="block text-xs font-semibold text-slate-800 dark:text-slate-200"
                     >
-                      {hasLinkedParent
+                      {needsParentApproval
                         ? 'Veli Onayına Gönderilecek Kapatma Nedeni'
                         : 'Kesinti Nedeni (AI Koç bunu yargılamadan analiz eder)'}
                     </label>
@@ -751,7 +900,7 @@ export function FocusModeView({
                         className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60"
                       >
                         {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-                        {hasLinkedParent ? 'Veliden Onay İste' : 'Kesintiyi Kaydet'}
+                        {needsParentApproval ? 'Veliden Onay İste' : 'Kesintiyi Kaydet'}
                       </button>
                     </div>
                   </div>
@@ -781,8 +930,65 @@ export function FocusModeView({
           />
         </section>
 
-        {/* Sağ: Dikkat dağıtıcı site uyarısı ve canlı uyarı günlüğü */}
+        {/* Sağ: Canlı Sekme Koruması, Dikkat Dağıtıcı Site Uyarısı ve Günlük */}
         <section className="space-y-6 lg:col-span-5">
+          {/* Özellik 6: Canlı Sekme Koruması & Eklenti Köprüsü */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Radio
+                  className={`h-4 w-4 ${
+                    lockdownBridge.extensionConnected
+                      ? 'text-emerald-500'
+                      : isRunning
+                      ? 'text-sky-500'
+                      : 'text-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                  Canlı Sekme Koruması &amp; Eklenti Köprüsü
+                </h2>
+              </div>
+              <span
+                className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                  lockdownBridge.extensionConnected
+                    ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200'
+                    : 'bg-slate-100 text-slate-700 dark:bg-[#1f2633] dark:text-slate-300'
+                }`}
+              >
+                {lockdownBridge.extensionConnected ? 'Eklenti Bağlı' : 'Tarayıcı İzleme Aktif'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+              <span className="font-mono-tabular">
+                Bu Oturumda Sekme Dışı Süre: {lockdownBridge.awaySecondsTotal} sn
+              </span>
+              <button
+                type="button"
+                onClick={lockdownBridge.pingExtension}
+                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200"
+              >
+                Köprüyü Doğrula
+              </button>
+            </div>
+            {lockdownBridge.recentTelemetry.length > 0 && (
+              <div className="space-y-1 border-t border-slate-100 pt-2 dark:border-[#1f2633]">
+                {lockdownBridge.recentTelemetry.slice(0, 3).map((ev) => (
+                  <p
+                    key={ev.id}
+                    className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400"
+                  >
+                    <span>
+                      {ev.domain} ({ev.source === 'extension' ? 'Eklenti' : 'Sekme API'})
+                    </span>
+                    <span className="font-mono-tabular">{ev.durationSec} sn</span>
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Dikkat Dağıtıcı Site Kontrolü
@@ -901,6 +1107,39 @@ export function FocusModeView({
           onClose={() => setShowMiniQuiz(false)}
         />
       )}
+
+      {showMicroStart && selectedBlock && (
+        <MicroStartDrawer
+          block={selectedBlock}
+          energyScore={readTodayWellnessCheckin()?.energyScore ?? 3}
+          onClose={() => setShowMicroStart(false)}
+          onLaunchFullFocus={(_blk, customMinutes) => {
+            setShowMicroStart(false);
+            if (customMinutes && customMinutes > 0) {
+              setRemainingSeconds(customMinutes * 60);
+            }
+            setIsRunning(true);
+          }}
+        />
+      )}
+
+      <ProofOfStudyQuizModal
+        isOpen={showProofQuiz}
+        subject={selectedBlock?.dersAdi || 'Matematik'}
+        topic={selectedBlock?.konuNotu}
+        durationMin={Math.max(1, Math.round(elapsedSeconds / 60) || selectedBlock?.sureDk || 25)}
+        onPassed={(xp) => {
+          setShowProofQuiz(false);
+          void finalizeSessionAndBreak(xp);
+        }}
+        onReturnToExtraStudy={() => {
+          setShowProofQuiz(false);
+          hasAutoCompletedRef.current = false;
+          setRemainingSeconds((prev) => prev + 300);
+          setIsRunning(true);
+        }}
+        onClose={() => setShowProofQuiz(false)}
+      />
     </div>
   );
 }

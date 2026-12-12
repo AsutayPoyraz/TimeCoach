@@ -1,0 +1,1167 @@
+// src/lib/v2Service.ts
+// TimeCoach AI v2 istemci servis katmanı:
+// - Tüm AI çağrılarını önce Supabase Edge Functions (veya Express /api/v2/*) üzerinden yapar,
+//   ağ/kota hatasında kullanıcıya zarif kural tabanlı fallback + retry bilgisi döner.
+// - Tüm v2 verilerini (exam_schedules, distraction_events, family_rewards, parent_cheers,
+//   curriculum_mastery, user_xp_ledger, institutions, parent_links) hem Supabase hem localStorage ile senkronize eder.
+
+import { supabase } from './supabase';
+import {
+  buildFallbackExamScanner,
+  buildFallbackMicroSteps,
+  buildFallbackParentDigest,
+  buildFallbackProofQuiz,
+  buildFallbackRemedialPackage,
+  buildFallbackRescueWeek,
+  buildFallbackTwinQuestion,
+  validateExamScannerJson,
+  validateMicroStepsJson,
+  validateParentDigestJson,
+  validateProofQuizJson,
+  validateRemedialPackageJson,
+  validateRescueWeekJson,
+  validateTwinQuestionJson,
+  type ExamScannerResponsePayload,
+  type MicroStepsResponsePayload,
+  type ParentDigestResponsePayload,
+  type ProofQuizResponsePayload,
+  type RescueWeekResponsePayload,
+  type TwinQuestionResponsePayload,
+} from './aiV2Schemas';
+import type {
+  AiProviderName,
+  DistractionTelemetryEvent,
+  FamilyRewardItem,
+  InstitutionMemberRecord,
+  InstitutionOverview,
+  MasteryHeatmapStudentRow,
+  MasteryHeatmapTopicCol,
+  ParentCheerBadge,
+  RemedialPackagePayload,
+  StudyBlock,
+  WeeklyParentDigest,
+  XpLeagueEntry,
+} from '../types/timecoach';
+
+export const BYOK_MISSING_KEY_WARNING =
+  'Lütfen Profilim > AI Sağlayıcı bölümünden API anahtarınızı girin.';
+
+const BYOK_SESSION_STORAGE_KEY = 'timecoach_byok_active_v1';
+
+export interface ClientByokCredentials {
+  provider: AiProviderName;
+  apiKey: string;
+  model?: string | null;
+}
+
+let inMemoryByokCredentials: ClientByokCredentials | null = null;
+
+export function setClientByokCredentials(creds: ClientByokCredentials | null): void {
+  if (!creds || !creds.apiKey.trim()) {
+    inMemoryByokCredentials = null;
+    try {
+      window.sessionStorage.removeItem(BYOK_SESSION_STORAGE_KEY);
+    } catch {
+      // yoksay
+    }
+    return;
+  }
+  const normalized: ClientByokCredentials = {
+    provider: creds.provider,
+    apiKey: creds.apiKey.trim(),
+    model: creds.model?.trim() || null,
+  };
+  inMemoryByokCredentials = normalized;
+  try {
+    window.sessionStorage.setItem(BYOK_SESSION_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // yoksay
+  }
+}
+
+export function clearClientByokCredentials(): void {
+  setClientByokCredentials(null);
+}
+
+export function getClientByokCredentials(): ClientByokCredentials | null {
+  if (inMemoryByokCredentials?.apiKey) {
+    return inMemoryByokCredentials;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(BYOK_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ClientByokCredentials>;
+    if (
+      parsed &&
+      typeof parsed.apiKey === 'string' &&
+      parsed.apiKey.trim().length >= 6 &&
+      (parsed.provider === 'gemini' ||
+        parsed.provider === 'groq' ||
+        parsed.provider === 'nvidia' ||
+        parsed.provider === 'evren')
+    ) {
+      inMemoryByokCredentials = {
+        provider: parsed.provider,
+        apiKey: parsed.apiKey.trim(),
+        model: typeof parsed.model === 'string' ? parsed.model.trim() || null : null,
+      };
+      return inMemoryByokCredentials;
+    }
+  } catch {
+    // yoksay
+  }
+  return null;
+}
+
+export function buildByokHeaders(
+  override?: Partial<ClientByokCredentials> | null
+): Record<string, string> {
+  const creds = getClientByokCredentials();
+  const provider = override?.provider ?? creds?.provider;
+  const apiKey = override?.apiKey?.trim() || creds?.apiKey?.trim() || '';
+  const model = override?.model?.trim() || creds?.model?.trim() || '';
+
+  const headers: Record<string, string> = {};
+  if (apiKey) {
+    headers['x-user-api-key'] = apiKey;
+  }
+  if (provider) {
+    headers['x-user-ai-provider'] = provider;
+  }
+  if (model) {
+    headers['x-user-ai-model'] = model;
+  }
+  return headers;
+}
+
+const V2_STORAGE_KEYS = {
+  distractions: 'timecoach_v2_distractions_v1',
+  rewards: 'timecoach_v2_rewards_v1',
+  cheers: 'timecoach_v2_cheers_v1',
+  digest: 'timecoach_v2_parent_digest_v1',
+  institution: 'timecoach_v2_institution_v1',
+  xpLedger: 'timecoach_v2_xp_ledger_v1',
+  mastery: 'timecoach_v2_mastery_v1',
+  microLogs: 'timecoach_v2_micro_logs_v1',
+  demoInvitesV2: 'timecoach_v2_parent_invites_v1',
+} as const;
+
+async function getOptionalSupabaseBearerHeader(): Promise<Record<string, string>> {
+  if (!supabase) return {};
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (token) {
+      return { Authorization: `Bearer ${token}` };
+    }
+  } catch {
+    // yoksay
+  }
+  return {};
+}
+
+async function invokeAiBackend<T extends Record<string, unknown>>(
+  edgeFnName: string,
+  expressPath: string,
+  body: Record<string, unknown>,
+  preferEdge: boolean
+): Promise<(T & { warning?: string }) | null> {
+  const byokHeaders = buildByokHeaders();
+  let lastWarning: string | undefined;
+
+  if (preferEdge && supabase) {
+    try {
+      const { data, error } = await supabase.functions.invoke<T & { error?: string; warning?: string }>(
+        edgeFnName,
+        {
+          body,
+          headers: byokHeaders,
+        }
+      );
+      if (!error && data) {
+        return data;
+      }
+      if (error && typeof error.message === 'string' && error.message.includes('400')) {
+        lastWarning = BYOK_MISSING_KEY_WARNING;
+      }
+    } catch {
+      // Express /api/v2/* proxy'sine düş
+    }
+  }
+
+  try {
+    const authHeader = await getOptionalSupabaseBearerHeader();
+    const res = await fetch(expressPath, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeader,
+        ...byokHeaders,
+      },
+      body: JSON.stringify(body),
+    });
+    const parsed = (await res.json().catch(() => null)) as
+      | (T & { error?: string; warning?: string })
+      | null;
+    if (!res.ok) {
+      if (parsed?.error || parsed?.warning || res.status === 400 || res.status === 401) {
+        return {
+          warning: parsed?.warning || parsed?.error || lastWarning || BYOK_MISSING_KEY_WARNING,
+        } as T & { warning?: string };
+      }
+      return null;
+    }
+    if (parsed && !parsed.warning && lastWarning) {
+      parsed.warning = lastWarning;
+    }
+    return parsed;
+  } catch {
+    if (lastWarning) {
+      return { warning: lastWarning } as T & { warning?: string };
+    }
+    return null;
+  }
+}
+
+function resolveFallbackWarning(raw: { warning?: unknown } | null): string | undefined {
+  if (typeof raw?.warning === 'string' && raw.warning.trim()) {
+    return raw.warning;
+  }
+  if (!getClientByokCredentials()?.apiKey) {
+    return BYOK_MISSING_KEY_WARNING;
+  }
+  return undefined;
+}
+
+export async function callExamScannerAi(params: {
+  rawText?: string;
+  imageBase64?: string;
+  mimeType?: string;
+  preferEdge?: boolean;
+}): Promise<ExamScannerResponsePayload> {
+  const raw = await invokeAiBackend<Record<string, unknown>>(
+    'ai-exam-scanner',
+    '/api/v2/exam-scanner',
+    {
+      rawText: params.rawText ?? '',
+      imageBase64: params.imageBase64,
+      mimeType: params.mimeType,
+    },
+    Boolean(params.preferEdge)
+  );
+  const validated = validateExamScannerJson(raw);
+  if (validated) {
+    return {
+      exams: validated,
+      source: raw?.source === 'fallback' ? 'fallback' : 'ai',
+      warning: typeof raw?.warning === 'string' ? raw.warning : undefined,
+    };
+  }
+  const fb = buildFallbackExamScanner(params.rawText);
+  return {
+    ...fb,
+    warning: resolveFallbackWarning(raw) ?? fb.warning,
+  };
+}
+
+export async function callMicroStepsAi(params: {
+  subject: string;
+  topic?: string | null;
+  energyScore?: number;
+  preferEdge?: boolean;
+}): Promise<MicroStepsResponsePayload> {
+  const raw = await invokeAiBackend<Record<string, unknown>>(
+    'ai-micro-steps',
+    '/api/v2/micro-steps',
+    {
+      subject: params.subject,
+      topic: params.topic ?? '',
+      energyScore: params.energyScore ?? 3,
+    },
+    Boolean(params.preferEdge)
+  );
+  const validated = validateMicroStepsJson(raw);
+  if (validated) {
+    return {
+      steps: validated,
+      source: raw?.source === 'fallback' ? 'fallback' : 'ai',
+      warning: typeof raw?.warning === 'string' ? raw.warning : undefined,
+    };
+  }
+  const fb = buildFallbackMicroSteps(params.subject, params.topic);
+  return {
+    ...fb,
+    warning: resolveFallbackWarning(raw) ?? fb.warning,
+  };
+}
+
+export async function callRescueWeekAi(params: {
+  missedBlocks: StudyBlock[];
+  existingBlocks: StudyBlock[];
+  energyScore: number;
+  preferEdge?: boolean;
+}): Promise<RescueWeekResponsePayload> {
+  const raw = await invokeAiBackend<Record<string, unknown>>(
+    'ai-rescue-week',
+    '/api/v2/rescue-week',
+    {
+      missedBlocks: params.missedBlocks,
+      existingBlocks: params.existingBlocks,
+      energyScore: params.energyScore,
+    },
+    Boolean(params.preferEdge)
+  );
+  const validated = validateRescueWeekJson(raw);
+  if (validated) {
+    return {
+      ...validated,
+      source: raw?.source === 'fallback' ? 'fallback' : 'ai',
+      warning: typeof raw?.warning === 'string' ? raw.warning : undefined,
+    };
+  }
+  const fb = buildFallbackRescueWeek(params);
+  return {
+    ...fb,
+    warning: resolveFallbackWarning(raw) ?? fb.warning,
+  };
+}
+
+export async function callProofQuizAi(params: {
+  subject: string;
+  topic?: string | null;
+  durationMin: number;
+  preferEdge?: boolean;
+}): Promise<ProofQuizResponsePayload> {
+  const raw = await invokeAiBackend<Record<string, unknown>>(
+    'ai-proof-quiz',
+    '/api/v2/proof-quiz',
+    {
+      subject: params.subject,
+      topic: params.topic ?? '',
+      durationMin: params.durationMin,
+    },
+    Boolean(params.preferEdge)
+  );
+  const validated = validateProofQuizJson(raw);
+  if (validated) {
+    return {
+      questions: validated,
+      source: raw?.source === 'fallback' ? 'fallback' : 'ai',
+      warning: typeof raw?.warning === 'string' ? raw.warning : undefined,
+    };
+  }
+  const fb = buildFallbackProofQuiz(params.subject, params.topic);
+  return {
+    ...fb,
+    warning: resolveFallbackWarning(raw) ?? fb.warning,
+  };
+}
+
+export async function callTwinQuestionAi(params: {
+  subject: string;
+  topic: string;
+  noteText?: string;
+  imageBase64?: string;
+  mimeType?: string;
+  preferEdge?: boolean;
+}): Promise<TwinQuestionResponsePayload> {
+  const raw = await invokeAiBackend<Record<string, unknown>>(
+    'ai-twin-question',
+    '/api/v2/twin-question',
+    {
+      subject: params.subject,
+      topic: params.topic,
+      noteText: params.noteText ?? '',
+      imageBase64: params.imageBase64,
+      mimeType: params.mimeType,
+    },
+    Boolean(params.preferEdge)
+  );
+  const validated = validateTwinQuestionJson(raw);
+  if (validated) {
+    return {
+      ...validated,
+      source: raw?.source === 'fallback' ? 'fallback' : 'ai',
+      warning: typeof raw?.warning === 'string' ? raw.warning : undefined,
+    };
+  }
+  const fb = buildFallbackTwinQuestion(params);
+  return {
+    ...fb,
+    warning: resolveFallbackWarning(raw) ?? fb.warning,
+  };
+}
+
+export async function callParentDigestAi(params: {
+  studentName: string;
+  completedSessions: number;
+  totalMinutes: number;
+  topSubject?: string;
+  energySummary?: string;
+  preferEdge?: boolean;
+}): Promise<ParentDigestResponsePayload> {
+  const raw = await invokeAiBackend<Record<string, unknown>>(
+    'ai-parent-digest',
+    '/api/v2/parent-digest',
+    {
+      studentName: params.studentName,
+      completedSessions: params.completedSessions,
+      totalMinutes: params.totalMinutes,
+      topSubject: params.topSubject ?? 'Matematik',
+      energySummary: params.energySummary ?? 'Dengeli',
+    },
+    Boolean(params.preferEdge)
+  );
+  const validated = validateParentDigestJson(raw);
+  if (validated) {
+    return {
+      ...validated,
+      source: raw?.source === 'fallback' ? 'fallback' : 'ai',
+      warning: typeof raw?.warning === 'string' ? raw.warning : undefined,
+    };
+  }
+  const fb = buildFallbackParentDigest(params);
+  return {
+    ...fb,
+    warning: resolveFallbackWarning(raw) ?? fb.warning,
+  };
+}
+
+export async function callRemedialPackageAi(params: {
+  subject: string;
+  topicId: string;
+  topicName: string;
+  strugglingCount: number;
+  preferEdge?: boolean;
+}): Promise<RemedialPackagePayload> {
+  const raw = await invokeAiBackend<Record<string, unknown>>(
+    'ai-remedial-package',
+    '/api/v2/remedial-package',
+    {
+      subject: params.subject,
+      topicId: params.topicId,
+      topicName: params.topicName,
+      strugglingCount: params.strugglingCount,
+    },
+    Boolean(params.preferEdge)
+  );
+  const validated = validateRemedialPackageJson(
+    raw,
+    params.subject,
+    params.topicId,
+    params.topicName
+  );
+  if (validated) {
+    return {
+      ...validated,
+      source: raw?.source === 'fallback' ? 'fallback' : 'ai',
+      warning: typeof raw?.warning === 'string' ? raw.warning : undefined,
+    };
+  }
+  const fb = buildFallbackRemedialPackage(params);
+  return {
+    ...fb,
+    warning: resolveFallbackWarning(raw) ?? fb.warning,
+  };
+}
+
+export interface LiveTokenResponse {
+  token: string;
+  expiresAt: string;
+  model: string;
+  wsUrl: string;
+  directWsUrl?: string;
+  mode?: 'byok_direct' | 'bridge';
+  serverGeminiConfigured: boolean;
+  userApiKeyConfigured?: boolean;
+  warning?: string;
+}
+
+export async function fetchLiveVoiceToken(
+  preferEdge = false,
+  options?: {
+    model?: string;
+    voiceName?: string;
+    userGeminiApiKey?: string | null;
+  }
+): Promise<LiveTokenResponse | null> {
+  const overrideCreds = options?.userGeminiApiKey?.trim()
+    ? {
+        provider: 'gemini' as const,
+        apiKey: options.userGeminiApiKey.trim(),
+        model: options.model ?? null,
+      }
+    : null;
+  const byokHeaders = buildByokHeaders(overrideCreds);
+  const payload = {
+    model: options?.model,
+    voiceName: options?.voiceName,
+  };
+
+  if (preferEdge && supabase) {
+    try {
+      const { data, error } = await supabase.functions.invoke<LiveTokenResponse>(
+        'gemini-live-token',
+        {
+          body: payload,
+          headers: byokHeaders,
+        }
+      );
+      if (!error && data?.directWsUrl) {
+        return data;
+      }
+    } catch {
+      // Express /api/v2/live-token'a düş
+    }
+  }
+  try {
+    const authHeader = await getOptionalSupabaseBearerHeader();
+    const res = await fetch('/api/v2/live-token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeader,
+        ...byokHeaders,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as LiveTokenResponse;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Storage Upload (mistake-images & exam-schedules buckets + base64 fallback)
+// ---------------------------------------------------------------------------
+async function fileToBase64(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const str = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = str.indexOf(',');
+      resolve(commaIdx >= 0 ? str.slice(commaIdx + 1) : str);
+    };
+    reader.onerror = () => reject(new Error('Dosya okunamadı.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadToPrivateBucket(params: {
+  bucket: 'mistake-images' | 'exam-schedules';
+  file: File;
+}): Promise<{ publicUrl: string | null; base64: string; mimeType: string }> {
+  const mimeType = params.file.type || 'image/jpeg';
+  const base64 = await fileToBase64(params.file);
+
+  if (supabase) {
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const authUid = sessionData.session?.user?.id;
+      if (authUid) {
+        const ext = params.file.name.split('.').pop() || 'jpg';
+        const objectPath = `${authUid}/${Date.now()}.${ext}`;
+        const { error } = await supabase.storage
+          .from(params.bucket)
+          .upload(objectPath, params.file, { upsert: true });
+        if (!error) {
+          const { data: signedData } = await supabase.storage
+            .from(params.bucket)
+            .createSignedUrl(objectPath, 60 * 60 * 24 * 7);
+          if (signedData?.signedUrl) {
+            return { publicUrl: signedData.signedUrl, base64, mimeType };
+          }
+          const { data: urlData } = supabase.storage
+            .from(params.bucket)
+            .getPublicUrl(objectPath);
+          if (urlData?.publicUrl) {
+            return { publicUrl: urlData.publicUrl, base64, mimeType };
+          }
+        }
+      }
+    } catch {
+      // Yerel data URL fallback
+    }
+  }
+
+  return {
+    publicUrl: `data:${mimeType};base64,${base64}`,
+    base64,
+    mimeType,
+  };
+}
+
+export async function uploadMistakeImageToStorage(params: {
+  file: File;
+  userId: string;
+}): Promise<{ publicUrl: string | null; base64: string; mimeType: string }> {
+  return uploadToPrivateBucket({ bucket: 'mistake-images', file: params.file });
+}
+
+export async function uploadExamScheduleToStorage(params: {
+  file: File;
+  userId?: string;
+}): Promise<{ publicUrl: string | null; base64: string; mimeType: string }> {
+  return uploadToPrivateBucket({ bucket: 'exam-schedules', file: params.file });
+}
+
+export async function syncStudyBlockToSupabase(draft: {
+  dersAdi: string;
+  konuNotu?: string | null;
+  baslangicZamani: string;
+  sureDk: number;
+}): Promise<void> {
+  if (!supabase) return;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const uid = data.session?.user?.id;
+    if (!uid) return;
+    await supabase.from('study_blocks').insert({
+      student_id: uid,
+      subject: draft.dersAdi,
+      topic: draft.konuNotu ?? '',
+      notes: draft.konuNotu ?? '',
+      start_at: draft.baslangicZamani,
+      duration_min: Math.max(5, Math.min(240, Math.round(draft.sureDk))),
+      status: 'pending',
+    });
+  } catch {
+    // Migration henüz deploy edilmediyse sessiz geç
+  }
+}
+
+export async function syncExamScheduleToSupabase(ev: {
+  baslik: string;
+  dersAdi: string;
+  tarih: string;
+  not?: string;
+  sourceFileUrl?: string | null;
+}): Promise<void> {
+  if (!supabase) return;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const uid = data.session?.user?.id;
+    if (!uid) return;
+    await supabase.from('exam_schedules').insert({
+      student_id: uid,
+      exam_title: ev.baslik,
+      subject: ev.dersAdi,
+      exam_date: new Date(`${ev.tarih}T09:00:00`).toISOString(),
+      topics: ev.not
+        ? ev.not
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : [],
+      source_file_url: ev.sourceFileUrl ?? null,
+    });
+  } catch {
+    // Migration henüz deploy edilmediyse sessiz geç
+  }
+}
+
+// ---------------------------------------------------------------------------
+// LocalStorage + Supabase Senkronize V2 Veri Depoları
+// ---------------------------------------------------------------------------
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson<T>(key: string, value: T): T {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // yoksay
+  }
+  return value;
+}
+
+// Distraction Events
+export function listDistractionEvents(): DistractionTelemetryEvent[] {
+  return readJson<DistractionTelemetryEvent[]>(V2_STORAGE_KEYS.distractions, []);
+}
+
+export async function recordDistractionEvent(
+  event: Omit<DistractionTelemetryEvent, 'id' | 'createdAt'>,
+  syncSupabase = false
+): Promise<DistractionTelemetryEvent> {
+  const next: DistractionTelemetryEvent = {
+    ...event,
+    id: `dist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: new Date().toISOString(),
+  };
+  const current = listDistractionEvents();
+  writeJson(V2_STORAGE_KEYS.distractions, [next, ...current].slice(0, 100));
+
+  if (syncSupabase && supabase) {
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      if (sess.session?.user?.id) {
+        await supabase.from('distraction_events').insert({
+          student_id: sess.session.user.id,
+          domain: next.domain,
+          duration_sec: next.durationSec,
+          source: next.source,
+        });
+      }
+    } catch {
+      // yoksay
+    }
+  }
+  return next;
+}
+
+// Micro-Start Logs
+export function logMicroStartSession(entry: {
+  blockId: number;
+  stepsCount: number;
+  convertedToFullSession: boolean;
+}): void {
+  const prev = readJson<Array<typeof entry & { createdAt: string }>>(
+    V2_STORAGE_KEYS.microLogs,
+    []
+  );
+  writeJson(
+    V2_STORAGE_KEYS.microLogs,
+    [{ ...entry, createdAt: new Date().toISOString() }, ...prev].slice(0, 50)
+  );
+}
+
+// Family Rewards Pool
+const DEFAULT_REWARDS: FamilyRewardItem[] = [
+  {
+    id: 'rew-1',
+    parentId: 1,
+    studentId: 1,
+    title: 'Hafta Sonu Sinema & Kahve Molası',
+    requiredXp: 150,
+    status: 'active',
+    createdAt: new Date().toISOString(),
+  },
+  {
+    id: 'rew-2',
+    parentId: 1,
+    studentId: 1,
+    title: 'Sevdiğin Roman / Çizgi Roman Hediyesi',
+    requiredXp: 300,
+    status: 'active',
+    createdAt: new Date().toISOString(),
+  },
+];
+
+export function listFamilyRewards(): FamilyRewardItem[] {
+  const items = readJson<FamilyRewardItem[] | null>(V2_STORAGE_KEYS.rewards, null);
+  if (!items) {
+    return writeJson(V2_STORAGE_KEYS.rewards, DEFAULT_REWARDS);
+  }
+  return items;
+}
+
+export function createFamilyReward(input: {
+  parentId: string | number;
+  studentId: string | number;
+  title: string;
+  requiredXp: number;
+}): FamilyRewardItem[] {
+  const current = listFamilyRewards();
+  const next: FamilyRewardItem = {
+    id: `rew-${Date.now()}`,
+    parentId: input.parentId,
+    studentId: input.studentId,
+    title: input.title.trim(),
+    requiredXp: Math.max(50, Math.round(input.requiredXp)),
+    status: 'active',
+    createdAt: new Date().toISOString(),
+  };
+  return writeJson(V2_STORAGE_KEYS.rewards, [next, ...current]);
+}
+
+export function updateFamilyRewardStatus(
+  rewardId: string,
+  status: FamilyRewardItem['status']
+): FamilyRewardItem[] {
+  const current = listFamilyRewards();
+  const next = current.map((item) => (item.id === rewardId ? { ...item, status } : item));
+  return writeJson(V2_STORAGE_KEYS.rewards, next);
+}
+
+// Parent Cheers
+export function listParentCheers(): ParentCheerBadge[] {
+  return readJson<ParentCheerBadge[]>(V2_STORAGE_KEYS.cheers, []);
+}
+
+export function sendParentCheer(input: {
+  parentId: string | number;
+  studentId: string | number;
+  badgeType: ParentCheerBadge['badgeType'];
+  message: string;
+}): ParentCheerBadge[] {
+  const current = listParentCheers();
+  const next: ParentCheerBadge = {
+    id: `cheer-${Date.now()}`,
+    parentId: input.parentId,
+    studentId: input.studentId,
+    badgeType: input.badgeType,
+    message: input.message,
+    seenAt: null,
+    createdAt: new Date().toISOString(),
+  };
+  return writeJson(V2_STORAGE_KEYS.cheers, [next, ...current].slice(0, 30));
+}
+
+export function markParentCheerSeen(cheerId: string): ParentCheerBadge[] {
+  const current = listParentCheers();
+  const now = new Date().toISOString();
+  const next = current.map((c) => (c.id === cheerId && !c.seenAt ? { ...c, seenAt: now } : c));
+  return writeJson(V2_STORAGE_KEYS.cheers, next);
+}
+
+// Weekly Parent Digest Cache
+export function getCachedParentDigest(): WeeklyParentDigest | null {
+  return readJson<WeeklyParentDigest | null>(V2_STORAGE_KEYS.digest, null);
+}
+
+export function saveCachedParentDigest(digest: WeeklyParentDigest): WeeklyParentDigest {
+  return writeJson(V2_STORAGE_KEYS.digest, digest);
+}
+
+// XP & Haftalık Lig (user_xp_ledger)
+const SEED_LEAGUE_ENTRIES: XpLeagueEntry[] = [
+  { userId: 'u-1', fullName: 'Elif Aydın', weeklyXp: 420, tier: 'Altın' },
+  { userId: 'u-2', fullName: 'Emir Demir', weeklyXp: 365, tier: 'Altın' },
+  { userId: 'u-3', fullName: 'Zeynep Arslan', weeklyXp: 260, tier: 'Gümüş' },
+  { userId: 'u-4', fullName: 'Sami Kaya', weeklyXp: 195, tier: 'Gümüş' },
+  { userId: 'u-5', fullName: 'Kaan Yıldız', weeklyXp: 120, tier: 'Bronz' },
+];
+
+function resolveLeagueTier(xp: number): XpLeagueEntry['tier'] {
+  if (xp >= 350) return 'Altın';
+  if (xp >= 180) return 'Gümüş';
+  return 'Bronz';
+}
+
+export function getWeeklyXpLeague(currentUser: {
+  uid: string;
+  fullName: string;
+  currentXp: number;
+}): XpLeagueEntry[] {
+  const stored = readJson<Record<string, number>>(V2_STORAGE_KEYS.xpLedger, {});
+  const myXp = Math.max(currentUser.currentXp, stored[currentUser.uid] ?? currentUser.currentXp);
+
+  const others = SEED_LEAGUE_ENTRIES.filter((e) => e.userId !== currentUser.uid);
+  const combined: XpLeagueEntry[] = [
+    ...others,
+    {
+      userId: currentUser.uid,
+      fullName: currentUser.fullName,
+      weeklyXp: myXp,
+      tier: resolveLeagueTier(myXp),
+      isCurrentUser: true,
+    },
+  ];
+  return combined.sort((a, b) => b.weeklyXp - a.weeklyXp);
+}
+
+export function awardUserXp(uid: string, deltaXp: number): number {
+  const stored = readJson<Record<string, number>>(V2_STORAGE_KEYS.xpLedger, {});
+  const prev = stored[uid] ?? 140;
+  const next = Math.max(0, prev + Math.round(deltaXp));
+  stored[uid] = next;
+  writeJson(V2_STORAGE_KEYS.xpLedger, stored);
+  return next;
+}
+
+export function getUserXpBalance(uid: string, fallbackXp = 140): number {
+  const stored = readJson<Record<string, number>>(V2_STORAGE_KEYS.xpLedger, {});
+  return stored[uid] ?? fallbackXp;
+}
+
+// Teacher Class Mastery Heatmap Data
+const DEFAULT_TOPIC_COLS: MasteryHeatmapTopicCol[] = [
+  { topicId: 'mat-ayt-1', subject: 'Matematik', topicName: 'Fonksiyonlar ve Polinomlar' },
+  { topicId: 'mat-ayt-3', subject: 'Matematik', topicName: 'Türev ve Ekstremum' },
+  { topicId: 'mat-ayt-4', subject: 'Matematik', topicName: 'İntegral ve Alan' },
+  { topicId: 'fiz-ayt-1', subject: 'Fizik', topicName: 'Elektrik ve Manyetizma' },
+  { topicId: 'kim-ayt-1', subject: 'Kimya', topicName: 'Kimyasal Denge' },
+  { topicId: 'tur-tyt-1', subject: 'Türkçe', topicName: 'Paragraf Analizi' },
+];
+
+export function buildClassMasteryHeatmapData(
+  students: Array<{ userId: number; adSoyad: string }>
+): {
+  topics: MasteryHeatmapTopicCol[];
+  rows: MasteryHeatmapStudentRow[];
+} {
+  const saved = readJson<Record<string, Record<string, { score: number; mistakeCount: number }>>>(
+    V2_STORAGE_KEYS.mastery,
+    {}
+  );
+
+  const effectiveStudents =
+    students.length > 0
+      ? students
+      : [
+          { userId: 1, adSoyad: 'Deniz Yılmaz' },
+          { userId: 2, adSoyad: 'Elif Aydın' },
+          { userId: 3, adSoyad: 'Emir Demir' },
+          { userId: 4, adSoyad: 'Sami Kaya' },
+          { userId: 5, adSoyad: 'Zeynep Arslan' },
+        ];
+
+  const rows: MasteryHeatmapStudentRow[] = effectiveStudents.map((stu, sIdx) => {
+    const existing = saved[String(stu.userId)] ?? {};
+    const scoresByTopic: Record<string, { score: number; mistakeCount: number }> = {};
+
+    DEFAULT_TOPIC_COLS.forEach((col, tIdx) => {
+      if (existing[col.topicId]) {
+        scoresByTopic[col.topicId] = existing[col.topicId];
+      } else {
+        // Deterministik eğitim verisi (sütun 1: Türev düşük puanlı örnek senaryo)
+        const baseSeed = ((sIdx * 19 + tIdx * 23) % 68) + 25;
+        const score = tIdx === 1 && sIdx % 2 === 0 ? 32 + sIdx * 3 : Math.min(96, baseSeed);
+        const mistakeCount = score < 40 ? 4 : score < 75 ? 2 : 0;
+        scoresByTopic[col.topicId] = { score, mistakeCount };
+      }
+    });
+
+    return {
+      studentId: stu.userId,
+      studentName: stu.adSoyad,
+      scoresByTopic,
+    };
+  });
+
+  return { topics: DEFAULT_TOPIC_COLS, rows };
+}
+
+// Institution B2B Overview Store
+const DEFAULT_INSTITUTION: InstitutionOverview = {
+  id: 'inst-anadolu-1',
+  name: 'Anadolu Fen & Dershane Kampüsü',
+  seatLimit: 120,
+  usedSeats: 8,
+  members: [
+    {
+      id: 'm-1',
+      fullName: 'Ahmet Kaya',
+      email: 'ahmet.kaya@anadolukoleji.edu.tr',
+      role: 'teacher',
+      className: '11-A Sayısal',
+      avgNet: 0,
+      weeklyFocusMin: 0,
+      active: true,
+    },
+    {
+      id: 'm-2',
+      fullName: 'Merve Öztürk',
+      email: 'merve.ozturk@anadolukoleji.edu.tr',
+      role: 'teacher',
+      className: '12-B AYT',
+      avgNet: 0,
+      weeklyFocusMin: 0,
+      active: true,
+    },
+    {
+      id: 'm-3',
+      fullName: 'Deniz Yılmaz',
+      email: 'deniz.yilmaz@ogrenci.edu.tr',
+      role: 'student',
+      className: '11-A Sayısal',
+      avgNet: 74.5,
+      weeklyFocusMin: 420,
+      active: true,
+    },
+    {
+      id: 'm-4',
+      fullName: 'Elif Aydın',
+      email: 'elif.aydin@ogrenci.edu.tr',
+      role: 'student',
+      className: '11-A Sayısal',
+      avgNet: 82.0,
+      weeklyFocusMin: 510,
+      active: true,
+    },
+    {
+      id: 'm-5',
+      fullName: 'Emir Demir',
+      email: 'emir.demir@ogrenci.edu.tr',
+      role: 'student',
+      className: '11-A Sayısal',
+      avgNet: 68.25,
+      weeklyFocusMin: 360,
+      active: true,
+    },
+    {
+      id: 'm-6',
+      fullName: 'Sami Kaya',
+      email: 'sami.kaya@ogrenci.edu.tr',
+      role: 'student',
+      className: '12-B AYT',
+      avgNet: 79.75,
+      weeklyFocusMin: 465,
+      active: true,
+    },
+    {
+      id: 'm-7',
+      fullName: 'Zeynep Arslan',
+      email: 'zeynep.arslan@ogrenci.edu.tr',
+      role: 'student',
+      className: '12-B AYT',
+      avgNet: 85.5,
+      weeklyFocusMin: 540,
+      active: true,
+    },
+    {
+      id: 'm-8',
+      fullName: 'Dr. Emre Aydın',
+      email: 'yonetim@anadolukoleji.edu.tr',
+      role: 'admin',
+      className: 'Yönetim',
+      avgNet: 0,
+      weeklyFocusMin: 0,
+      active: true,
+    },
+  ],
+  classSummaries: [],
+};
+
+function recomputeInstitutionSummaries(inst: InstitutionOverview): InstitutionOverview {
+  const byClass = new Map<string, InstitutionMemberRecord[]>();
+  for (const m of inst.members) {
+    if (m.role === 'admin') continue;
+    const list = byClass.get(m.className) ?? [];
+    list.push(m);
+    byClass.set(m.className, list);
+  }
+  const classSummaries = Array.from(byClass.entries()).map(([className, members]) => {
+    const students = members.filter((m) => m.role === 'student');
+    const teacher = members.find((m) => m.role === 'teacher');
+    const avgNet =
+      students.length > 0
+        ? Math.round((students.reduce((s, x) => s + x.avgNet, 0) / students.length) * 100) / 100
+        : 0;
+    const avgFocusMin =
+      students.length > 0
+        ? Math.round(students.reduce((s, x) => s + x.weeklyFocusMin, 0) / students.length)
+        : 0;
+    return {
+      className,
+      studentCount: students.length,
+      teacherName: teacher?.fullName ?? 'Atanmamış',
+      avgNet,
+      avgFocusMin,
+      completionPct: Math.min(98, Math.max(55, Math.round((avgFocusMin / 500) * 100))),
+    };
+  });
+  return {
+    ...inst,
+    usedSeats: inst.members.filter((m) => m.active).length,
+    classSummaries,
+  };
+}
+
+export function getInstitutionOverview(): InstitutionOverview {
+  const stored = readJson<InstitutionOverview | null>(V2_STORAGE_KEYS.institution, null);
+  const base = stored ?? DEFAULT_INSTITUTION;
+  return recomputeInstitutionSummaries(base);
+}
+
+export function importInstitutionCsvMembers(
+  newMembers: Array<{
+    fullName: string;
+    email: string;
+    role: 'teacher' | 'student';
+    className: string;
+  }>
+): { overview: InstitutionOverview; addedCount: number; skippedLimitCount: number } {
+  const current = getInstitutionOverview();
+  const existingEmails = new Set(current.members.map((m) => m.email.toLowerCase()));
+  const updatedMembers = [...current.members];
+  let addedCount = 0;
+  let skippedLimitCount = 0;
+
+  for (const row of newMembers) {
+    const cleanEmail = row.email.trim().toLowerCase();
+    if (!cleanEmail || existingEmails.has(cleanEmail)) continue;
+    if (updatedMembers.filter((m) => m.active).length >= current.seatLimit) {
+      skippedLimitCount += 1;
+      continue;
+    }
+    existingEmails.add(cleanEmail);
+    updatedMembers.push({
+      id: `m-${Date.now()}-${addedCount}`,
+      fullName: row.fullName.trim(),
+      email: cleanEmail,
+      role: row.role,
+      className: row.className.trim() || '11-A Sayısal',
+      avgNet: row.role === 'student' ? 65 : 0,
+      weeklyFocusMin: row.role === 'student' ? 240 : 0,
+      active: true,
+    });
+    addedCount += 1;
+  }
+
+  const saved = writeJson(
+    V2_STORAGE_KEYS.institution,
+    recomputeInstitutionSummaries({ ...current, members: updatedMembers })
+  );
+  return { overview: saved, addedCount, skippedLimitCount };
+}
+
+export function toggleInstitutionMemberActive(memberId: string): InstitutionOverview {
+  const current = getInstitutionOverview();
+  const next = recomputeInstitutionSummaries({
+    ...current,
+    members: current.members.map((m) => (m.id === memberId ? { ...m, active: !m.active } : m)),
+  });
+  return writeJson(V2_STORAGE_KEYS.institution, next);
+}
+
+export function updateInstitutionNameAndQuota(
+  name: string,
+  seatLimit: number
+): InstitutionOverview {
+  const current = getInstitutionOverview();
+  const next = recomputeInstitutionSummaries({
+    ...current,
+    name: name.trim() || current.name,
+    seatLimit: Math.max(current.usedSeats, Math.min(5000, Math.round(seatLimit))),
+  });
+  return writeJson(V2_STORAGE_KEYS.institution, next);
+}
+
+// 15-dakikalık Supabase / Yerel 6 haneli Veli Davet Kodu Yardımcıları
+export async function syncThemeModeToSupabase(themeMode: 'light' | 'dark' | 'oled'): Promise<void> {
+  if (!supabase) return;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const uid = data.session?.user?.id;
+    if (!uid) return;
+    await supabase.from('profiles').update({ theme_mode: themeMode }).eq('id', uid);
+  } catch {
+    // sessiz geç
+  }
+}
+
+export async function awardXpToSupabaseProfile(deltaXp: number, reason: string): Promise<void> {
+  if (!supabase) return;
+  try {
+    const { data } = await supabase.auth.getSession();
+    const uid = data.session?.user?.id;
+    if (!uid) return;
+    await supabase.from('user_xp_ledger').insert({
+      user_id: uid,
+      delta_xp: Math.round(deltaXp),
+      reason,
+    });
+  } catch {
+    // sessiz geç
+  }
+}

@@ -3,6 +3,7 @@
 // arka plan ızgara saydamlığı (%0-%100) ve WCAG erişilebilirlik ayarlarını senkronize eden bağlam.
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import type { ThemeMode } from '../types/timecoach';
 import {
   clampGridOpacityPct,
   computeGridAlpha,
@@ -10,7 +11,10 @@ import {
 } from '../utils/visionPreview';
 
 interface ThemeA11yContextValue {
+  themeMode: ThemeMode;
+  setThemeMode: (mode: ThemeMode) => void;
   isDark: boolean;
+  isOled: boolean;
   setIsDark: (value: boolean | ((prev: boolean) => boolean)) => void;
   highContrast: boolean;
   setHighContrast: (value: boolean) => void;
@@ -25,15 +29,35 @@ interface ThemeA11yContextValue {
 const ThemeA11yContext = createContext<ThemeA11yContextValue | null>(null);
 
 export function ThemeA11yProvider({ children }: { children: ReactNode }) {
-  const [isDark, setIsDark] = useState<boolean>(() => {
+  const [themeMode, setThemeModeState] = useState<ThemeMode>(() => {
     try {
-      const saved = window.localStorage.getItem('timecoach_theme_dark');
-      if (saved !== null) return saved === 'true';
+      const savedMode = window.localStorage.getItem('timecoach_theme_mode');
+      if (savedMode === 'light' || savedMode === 'dark' || savedMode === 'oled') {
+        return savedMode;
+      }
+      const savedDark = window.localStorage.getItem('timecoach_theme_dark');
+      if (savedDark !== null) return savedDark === 'true' ? 'dark' : 'light';
     } catch {
       // yoksay
     }
-    return true;
+    return 'dark';
   });
+
+  const isDark = themeMode === 'dark' || themeMode === 'oled';
+  const isOled = themeMode === 'oled';
+
+  const setThemeMode = (mode: ThemeMode) => {
+    setThemeModeState(mode);
+  };
+
+  const setIsDark = (value: boolean | ((prev: boolean) => boolean)) => {
+    setThemeModeState((prev) => {
+      const prevDark = prev === 'dark' || prev === 'oled';
+      const nextDark = typeof value === 'function' ? value(prevDark) : value;
+      if (!nextDark) return 'light';
+      return prev === 'oled' ? 'oled' : 'dark';
+    });
+  };
 
   const [highContrast, setHighContrast] = useState(false);
   const [largeText, setLargeText] = useState(false);
@@ -50,28 +74,34 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement;
+    root.dataset.theme = themeMode;
     root.classList.toggle('dark', isDark);
+    root.classList.toggle('oled', isOled);
     root.classList.toggle('high-contrast', highContrast);
     root.classList.toggle('font-scale-lg', largeText);
     root.classList.toggle('reduce-motion', reduceMotion);
 
     const { pct, darkAlpha, lightAlpha } = computeGridAlpha(gridOpacity);
-    root.style.setProperty('--tc-grid-alpha-dark', String(darkAlpha));
+    root.style.setProperty('--tc-grid-alpha-dark', String(isOled ? Math.min(0.02, darkAlpha) : darkAlpha));
     root.style.setProperty('--tc-grid-alpha-light', String(lightAlpha));
     root.style.setProperty('--tc-grid-pct', `${pct}%`);
 
     try {
+      window.localStorage.setItem('timecoach_theme_mode', themeMode);
       window.localStorage.setItem('timecoach_theme_dark', String(isDark));
       window.localStorage.setItem('timecoach_grid_opacity', String(pct));
     } catch {
       // yoksay
     }
-  }, [isDark, highContrast, largeText, reduceMotion, gridOpacity]);
+  }, [themeMode, isDark, isOled, highContrast, largeText, reduceMotion, gridOpacity]);
 
   return (
     <ThemeA11yContext.Provider
       value={{
+        themeMode,
+        setThemeMode,
         isDark,
+        isOled,
         setIsDark,
         highContrast,
         setHighContrast,

@@ -7,6 +7,7 @@ import {
   BellRing,
   BookCheck,
   Calendar,
+  Cloud,
   Download,
   Layers,
   LayoutDashboard,
@@ -42,6 +43,7 @@ interface SidebarShellProps {
   currentScreen: AppScreen;
   onNavigate: (screen: AppScreen) => void;
   onLogout: () => void;
+  authMode?: 'loading' | 'unauthenticated' | 'supabase' | 'demo';
   focusRunning?: boolean;
   dueMistakesCount?: number;
   pendingApprovalsCount?: number;
@@ -56,6 +58,7 @@ export function SidebarShell({
   currentScreen,
   onNavigate,
   onLogout,
+  authMode = 'demo',
   focusRunning = false,
   dueMistakesCount = 0,
   pendingApprovalsCount = 0,
@@ -163,7 +166,16 @@ export function SidebarShell({
               {roleLabel}
             </span>
           </div>
-          {!isOnline && (
+          {authMode === 'supabase' && isOnline ? (
+            <div
+              role="status"
+              aria-label="Bulut Senkronize"
+              className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+            >
+              <Cloud className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>Bulut Senkronize</span>
+            </div>
+          ) : (
             <div
               role="status"
               aria-label="Yerel Mod"
@@ -299,7 +311,16 @@ export function SidebarShell({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 text-xs">
-          {!isOnline && (
+          {authMode === 'supabase' && isOnline ? (
+            <span
+              role="status"
+              aria-label="Bulut Senkronize"
+              className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300"
+            >
+              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Bulut Senkronize</span>
+            </span>
+          ) : (
             <span
               role="status"
               aria-label="Yerel Mod"
