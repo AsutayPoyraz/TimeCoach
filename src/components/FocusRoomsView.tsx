@@ -26,15 +26,18 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { FocusRoomDetail, UserProfile } from '../types/timecoach';
+import type { FocusRoomDetail, ParentGoalContract, UserProfile } from '../types/timecoach';
 import { useThemeA11y } from '../hooks/useThemeA11y';
 import { computeSyncedRoomRemainingSeconds } from '../utils/academicFeatures';
 import { computeRoomSocialSyncState } from '../utils/phase4Features';
 import { formatTime24h } from '../utils/timeFormat';
+import { ContractRewardBar } from './ContractRewardBar';
 
 interface FocusRoomsViewProps {
   profile: UserProfile;
   rooms: FocusRoomDetail[];
+  goalContract?: ParentGoalContract | null;
+  totalFocusedMinutes?: number;
   onCreateRoom: (odaAdi: string) => Promise<FocusRoomDetail | null>;
   onJoinRoom: (davetKodu: string) => Promise<FocusRoomDetail | null>;
   onModerateRoom: (
@@ -62,6 +65,8 @@ function formatClockMmSs(totalSeconds: number): string {
 export function FocusRoomsView({
   profile,
   rooms,
+  goalContract = null,
+  totalFocusedMinutes = 0,
   onCreateRoom,
   onJoinRoom,
   onModerateRoom,
@@ -270,6 +275,13 @@ export function FocusRoomsView({
 
   return (
     <div className="space-y-6">
+      <ContractRewardBar
+        goalContract={goalContract}
+        totalFocusedMinutes={totalFocusedMinutes}
+        gunlukHedefDk={profile.gunlukHedefDk}
+        compact
+      />
+
       {/* Oda Kur / Davet Kodu ile Katıl */}
       <div className="grid gap-4 lg:grid-cols-2">
         <form

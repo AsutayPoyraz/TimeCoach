@@ -2,7 +2,7 @@
 // D2: Akıllı Mola modu. Mola süresi boyunca uygulama içi gezinmeyi kilitler,
 // göz dinlendirme (20-20-20 ve sonsuzluk bakışı) + boyun/omuz esnetme rehberi sunar.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Eye, PauseCircle, Sparkles } from 'lucide-react';
 import { formatTimerClock } from '../utils/focus';
 
@@ -24,6 +24,11 @@ export function SmartBreakOverlay({
   const [remainingSeconds, setRemainingSeconds] = useState(durationMinutes * 60);
   const [exerciseTab, setExerciseTab] = useState<ExerciseTab>('goz');
   const [breathPhase, setBreathPhase] = useState<'nefes_al' | 'tut' | 'ver'>('nefes_al');
+  const onFinishBreakRef = useRef(onFinishBreak);
+
+  useEffect(() => {
+    onFinishBreakRef.current = onFinishBreak;
+  }, [onFinishBreak]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -36,14 +41,14 @@ export function SmartBreakOverlay({
       setRemainingSeconds((prev) => {
         if (prev <= 1) {
           window.clearInterval(timer);
-          onFinishBreak();
+          onFinishBreakRef.current();
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [isOpen, onFinishBreak]);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -60,12 +65,12 @@ export function SmartBreakOverlay({
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onFinishBreak();
+        onFinishBreakRef.current();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onFinishBreak]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -78,7 +83,7 @@ export function SmartBreakOverlay({
 
   return (
     <div
-      onClick={onFinishBreak}
+      onClick={() => onFinishBreakRef.current()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
@@ -219,14 +224,17 @@ export function SmartBreakOverlay({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-[#1f2633] dark:bg-[#07090d]">
-          <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+          <p className="min-w-0 flex-1 text-xs font-medium text-slate-700 dark:text-slate-300">
             Nefes Ritim Rehberi: {breathLabel}
           </p>
           <button
             type="button"
-            onClick={onFinishBreak}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
+            onClick={(e) => {
+              e.stopPropagation();
+              onFinishBreakRef.current();
+            }}
+            className="shrink-0 min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
           >
             Molayı Bitir ve Derse Dön
           </button>

@@ -8,12 +8,20 @@ import {
   CheckCircle2,
   FileText,
   Loader2,
+  RotateCcw,
   Send,
   Settings,
+  Sparkles,
   X,
 } from 'lucide-react';
-import type { ApiConnectionInfo, MistakeReason } from '../types/timecoach';
+import type {
+  ApiConnectionInfo,
+  MistakeDifficulty,
+  MistakeExtractionResult,
+  MistakeReason,
+} from '../types/timecoach';
 import { MISTAKE_REASON_LABELS } from '../utils/academicFeatures';
+import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
 
 interface QuestionSolverCardProps {
   defaultSubject?: string;
@@ -29,9 +37,17 @@ interface QuestionSolverCardProps {
     dersAdi: string;
     konu: string;
     hataNedeni: MistakeReason;
+    zorlukSeviyesi?: MistakeDifficulty;
+    ipucu?: string | null;
     notMetni: string;
     gorselUrl?: string | null;
   }) => unknown;
+  onExtractMistakeCard?: (params: {
+    mediaMimeType?: string | null;
+    mediaBase64?: string | null;
+    hintText?: string;
+    fileName?: string;
+  }) => Promise<MistakeExtractionResult>;
   onOpenSettings?: () => void;
 }
 
@@ -54,6 +70,7 @@ export function QuestionSolverCard({
   lastModelUsed,
   onAskQuestion,
   onAddMistakeCard,
+  onExtractMistakeCard,
   onOpenSettings,
 }: QuestionSolverCardProps) {
   const [subject, setSubject] = useState(defaultSubject || 'Matematik');
@@ -65,9 +82,13 @@ export function QuestionSolverCard({
   const [mediaDataUrl, setMediaDataUrl] = useState<string | null>(null);
 
   const [isSolving, setIsSolving] = useState(false);
+  const [isExtracting, setIsExtracting] = useState(false);
   const [solveError, setSolveError] = useState<string | null>(null);
+  const [failedFile, setFailedFile] = useState<File | null>(null);
   const [answer, setAnswer] = useState<string | null>(null);
   const [hataNedeni, setHataNedeni] = useState<MistakeReason>('bilgi_eksigi');
+  const [zorlukSeviyesi, setZorlukSeviyesi] = useState<MistakeDifficulty>('orta');
+  const [ipucu, setIpucu] = useState('');
   const [savedToMistakeBox, setSavedToMistakeBox] = useState(false);
 
   useEffect(() => {
@@ -76,38 +97,47 @@ export function QuestionSolverCard({
     }
   }, [defaultSubject]);
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const processMediaFile = (file: File) => {
     setSolveError(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-    if (!allowed.includes(file.type)) {
-      setSolveError('Yalnızca JPEG, PNG, WebP veya PDF dosyası yükleyebilirsiniz.');
-      e.target.value = '';
-      return;
-    }
-    if (file.size > 2_500_000) {
-      setSolveError('Dosya boyutu en fazla 2.5 MB olabilir.');
-      e.target.value = '';
+    const check = validatePickedFile(file, {
+      allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+      maxBytes: 2_500_000,
+      invalidTypeMessage: 'Yalnızca JPEG, PNG, WebP veya PDF dosyası yükleyebilirsiniz.',
+      oversizeMessage: 'Dosya boyutu en fazla 2.5 MB olabilir.',
+    });
+    if (!check.ok) {
+      setFailedFile(null);
+      setSolveError(check.error ?? 'Dosya seçilemedi.');
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      const commaIdx = dataUrl.indexOf(',');
-      const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
-      setMediaMimeType(file.type);
-      setMediaBase64(b64);
-      setMediaFileName(file.name);
-      setMediaDataUrl(file.type.startsWith('image/') ? dataUrl : null);
-      setSavedToMistakeBox(false);
-    };
-    reader.readAsDataURL(file);
+    readFileAsDataUrlWithRetry(file, {
+      onSuccess: (dataUrl) => {
+        const commaIdx = dataUrl.indexOf(',');
+        const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+        setFailedFile(null);
+        setMediaMimeType(file.type);
+        setMediaBase64(b64);
+        setMediaFileName(file.name);
+        setMediaDataUrl(file.type.startsWith('image/') ? dataUrl : null);
+        setSavedToMistakeBox(false);
+      },
+      onFailure: (failure) => {
+        setFailedFile(failure.file);
+        setSolveError(failure.message);
+      },
+    });
+  };
+
+  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processMediaFile(file);
     e.target.value = '';
   };
 
   const clearMedia = () => {
+    setFailedFile(null);
     setMediaFileName(null);
     setMediaMimeType(undefined);
     setMediaBase64(undefined);
@@ -147,6 +177,35 @@ export function QuestionSolverCard({
     }
   };
 
+  const handleExtractTagging = async () => {
+    if (!onExtractMistakeCard || isExtracting) return;
+    setSolveError(null);
+    if (!question.trim() && !mediaBase64) {
+      setSolveError('Konu ve ipucu çıkarmak için önce soruyu yazın veya fotoğraf/PDF yükleyin.');
+      return;
+    }
+    setIsExtracting(true);
+    setSavedToMistakeBox(false);
+    try {
+      const extracted = await onExtractMistakeCard({
+        mediaMimeType,
+        mediaBase64,
+        hintText: question.trim() || undefined,
+        fileName: mediaFileName ?? undefined,
+      });
+      if (extracted.dersAdi) setSubject(extracted.dersAdi);
+      if (extracted.konu) setTopic(extracted.konu);
+      if (extracted.hataNedeni) setHataNedeni(extracted.hataNedeni);
+      if (extracted.zorlukSeviyesi) setZorlukSeviyesi(extracted.zorlukSeviyesi);
+      if (extracted.ipucu) setIpucu(extracted.ipucu);
+      if (!question.trim() && extracted.notMetni) setQuestion(extracted.notMetni);
+    } catch (err) {
+      setSolveError(err instanceof Error ? err.message : 'Konu ve ipucu çıkarılamadı.');
+    } finally {
+      setIsExtracting(false);
+    }
+  };
+
   const handleSaveToMistakeBox = () => {
     if (!onAddMistakeCard) return;
     const cleanTopic =
@@ -155,10 +214,16 @@ export function QuestionSolverCard({
     const summaryText = answer
       ? `Soru: ${question.trim() || mediaFileName || cleanTopic}\n\nÇözüm Özeti: ${answer.slice(0, 420)}`
       : question.trim() || `${mediaFileName || cleanTopic} tekrar notu`;
+    const autoHint =
+      ipucu.trim() ||
+      (answer ? answer.split(/\n+/)[0]?.slice(0, 160) : null) ||
+      `${cleanTopic} için temel kuralı ve verilenleri adım adım kontrol et.`;
     onAddMistakeCard({
       dersAdi: subject.trim() || 'Matematik',
       konu: cleanTopic,
       hataNedeni,
+      zorlukSeviyesi,
+      ipucu: autoHint,
       notMetni: summaryText,
       gorselUrl: mediaDataUrl,
     });
@@ -294,12 +359,22 @@ export function QuestionSolverCard({
         )}
 
         {solveError && (
-          <p
+          <div
             role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
           >
-            {solveError}
-          </p>
+            <span>{solveError}</span>
+            {failedFile && (
+              <button
+                type="button"
+                onClick={() => processMediaFile(failedFile)}
+                className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-900 hover:bg-red-100 dark:border-red-700 dark:bg-red-950 dark:text-red-100"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                Tekrar Dene
+              </button>
+            )}
+          </div>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -314,18 +389,36 @@ export function QuestionSolverCard({
             />
           </label>
 
-          <button
-            type="submit"
-            disabled={isSolving || !onAskQuestion || !activeAiConnection}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-50"
-          >
-            {isSolving ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+          <div className="flex flex-wrap items-center gap-2">
+            {onExtractMistakeCard && (
+              <button
+                type="button"
+                disabled={isExtracting || (!question.trim() && !mediaBase64)}
+                onClick={() => void handleExtractTagging()}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#163149]"
+              >
+                {isExtracting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {isExtracting ? 'Çıkarılıyor...' : 'AI ile Konu & İpucu Çıkar'}
+              </button>
             )}
-            {isSolving ? 'Çözüm Üretiliyor...' : 'AI ile Soruyu Çöz'}
-          </button>
+
+            <button
+              type="submit"
+              disabled={isSolving || !onAskQuestion || !activeAiConnection}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-50"
+            >
+              {isSolving ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {isSolving ? 'Çözüm Üretiliyor...' : 'AI ile Soruyu Çöz'}
+            </button>
+          </div>
         </div>
       </form>
 
@@ -348,46 +441,90 @@ export function QuestionSolverCard({
       )}
 
       {onAddMistakeCard && hasContentForCard && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-[#1f2633]">
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="solver-mistake-reason"
-              className="text-[11px] font-medium text-slate-600 dark:text-slate-400"
-            >
-              Hata Nedeni:
-            </label>
-            <select
-              id="solver-mistake-reason"
-              value={hataNedeni}
-              onChange={(e) => {
-                setHataNedeni(e.target.value as MistakeReason);
-                setSavedToMistakeBox(false);
-              }}
-              className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
-            >
-              {Object.entries(MISTAKE_REASON_LABELS).map(([k, label]) => (
-                <option key={k} value={k}>
-                  {label}
-                </option>
-              ))}
-            </select>
+        <div className="space-y-3 border-t border-slate-100 pt-3 dark:border-[#1f2633]">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+            <div className="sm:col-span-4">
+              <label
+                htmlFor="solver-mistake-reason"
+                className="block text-[11px] font-medium text-slate-600 dark:text-slate-400"
+              >
+                Hata Nedeni
+              </label>
+              <select
+                id="solver-mistake-reason"
+                value={hataNedeni}
+                onChange={(e) => {
+                  setHataNedeni(e.target.value as MistakeReason);
+                  setSavedToMistakeBox(false);
+                }}
+                className="mt-1 w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+              >
+                {Object.entries(MISTAKE_REASON_LABELS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="sm:col-span-3">
+              <label
+                htmlFor="solver-mistake-difficulty"
+                className="block text-[11px] font-medium text-slate-600 dark:text-slate-400"
+              >
+                Zorluk
+              </label>
+              <select
+                id="solver-mistake-difficulty"
+                value={zorlukSeviyesi}
+                onChange={(e) => {
+                  setZorlukSeviyesi(e.target.value as MistakeDifficulty);
+                  setSavedToMistakeBox(false);
+                }}
+                className="mt-1 w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+              >
+                <option value="kolay">Kolay</option>
+                <option value="orta">Orta</option>
+                <option value="zor">Zor</option>
+              </select>
+            </div>
+            <div className="sm:col-span-5">
+              <label
+                htmlFor="solver-mistake-hint"
+                className="block text-[11px] font-medium text-slate-600 dark:text-slate-400"
+              >
+                Kısa İpucu (Kartta önce bu açılır)
+              </label>
+              <input
+                id="solver-mistake-hint"
+                type="text"
+                value={ipucu}
+                onChange={(e) => {
+                  setIpucu(e.target.value);
+                  setSavedToMistakeBox(false);
+                }}
+                placeholder="Örn: İşaret tablosunu kur..."
+                className="mt-1 w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-900 placeholder:text-slate-400 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+              />
+            </div>
           </div>
 
-          <button
-            type="button"
-            disabled={savedToMistakeBox}
-            onClick={handleSaveToMistakeBox}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 disabled:opacity-65"
-          >
-            {savedToMistakeBox ? (
-              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            {savedToMistakeBox
-              ? 'Yanlış Kutusuna Eklendi'
-              : 'Yanlış Kutusuna Ekle (3-7-21 Gün)'}
-          </button>
+          <div className="flex justify-end">
+            <button
+              type="button"
+              disabled={savedToMistakeBox}
+              onClick={handleSaveToMistakeBox}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 disabled:opacity-65"
+            >
+              {savedToMistakeBox ? (
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {savedToMistakeBox
+                ? 'Yanlış Kutusuna Eklendi'
+                : 'Yanlış Kutusuna Ekle (3-7-21 Gün)'}
+            </button>
+          </div>
         </div>
       )}
     </section>

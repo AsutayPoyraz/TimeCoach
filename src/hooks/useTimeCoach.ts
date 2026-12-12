@@ -28,15 +28,20 @@ import type {
   FocusSoundType,
   GuideMessage,
   MiniQuizResult,
+  MistakeDifficulty,
+  MistakeExtractionResult,
   MistakeReason,
   ParentGoalContract,
   ParentLinkInvite,
   ParentStudentSummary,
+  ParentTeacherMessage,
   PresetMessage,
   RoomTimerState,
   ScheduleOperation,
   StudyBlock,
+  TeacherMicroIntervention,
   TeacherPilotStats,
+  TeacherStudentDetail,
   TrialExamType,
   UserProfile,
   UserRole,
@@ -66,6 +71,10 @@ import { analyzeLast7Days } from '../utils/coach';
 import { applyScheduleOperations } from '../utils/guide';
 import { buildKvkkExportPayload } from '../utils/security';
 import {
+  buildHeuristicMistakeExtractionFromHint,
+  matchCurriculumTopicForMistake,
+} from '../utils/smartFeatures';
+import {
   applyFocusApprovalAtomic,
   unlinkStudentFromParentState,
 } from '../utils/parentSync';
@@ -84,6 +93,24 @@ import {
   readStoredDemoSession,
   writeStoredDemoSession,
 } from '../utils/phase3Features';
+import {
+  appendParentTeacherMessageInWorld,
+  approveParentRecoveryInWorld,
+  assignStudyBlocksInSharedWorld,
+  clearSharedDemoWorld,
+  createInitialSharedDemoWorld,
+  deliverContractRewardInWorld,
+  projectClassGroupsForRole,
+  projectStudentSummaryForParent,
+  projectTeacherMicroInterventions,
+  projectTeacherPilotStats,
+  projectTeacherStudentDetail,
+  readSharedDemoWorld,
+  resolveEffectiveWeeklyGoal,
+  SHARED_DEMO_WORLD_KEY,
+  writeSharedDemoWorld,
+  type SharedDemoWorld,
+} from '../utils/crossRoleSync';
 
 import { useNotifications } from './useNotifications';
 
@@ -171,6 +198,7 @@ export function useTimeCoach() {
   >([]);
   const [linkedStudents, setLinkedStudents] = useState<ParentStudentSummary[]>([]);
   const [teacherStats, setTeacherStats] = useState<TeacherPilotStats | null>(null);
+  const [teacherMicroInterventions, setTeacherMicroInterventions] = useState<TeacherMicroIntervention[]>([]);
   const [guideMessages, setGuideMessages] = useState<GuideMessage[]>([]);
   const [presetMessages, setPresetMessages] = useState<PresetMessage[]>(PRESET_MESSAGES_100);
 
@@ -178,6 +206,7 @@ export function useTimeCoach() {
   const [classGroups, setClassGroups] = useState<ClassGroupSummary[]>([]);
   const [academicState, setAcademicState] = useState<AcademicToolkitState>(EMPTY_ACADEMIC_STATE);
   const [goalContract, setGoalContract] = useState<ParentGoalContract | null>(null);
+  const [parentTeacherMessages, setParentTeacherMessages] = useState<ParentTeacherMessage[]>([]);
   const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
 
   const [isBusy, setIsBusy] = useState(false);
@@ -285,10 +314,10 @@ export function useTimeCoach() {
     approvalHistory,
   ]);
 
-  // Öğrenci akademik araç setini kullanıcı bazlı kalıcı depolamada tut (Deneme, Yanlış Kutusu, Müfredat, Sınav Takvimi)
+  // Öğrenci akademik araç setini kullanıcı bazlı kalıcı depolamada tut (Supabase / çevrimdışı yedek; demo modunda SharedDemoWorld kullanılır)
   useEffect(() => {
     if (!profile?.uid || profile.rol !== 'ogrenci') return;
-    if (authMode === 'supabase') return;
+    if (authMode === 'supabase' || authMode === 'demo') return;
     const key = `${ACADEMIC_STORAGE_PREFIX}${profile.uid}`;
     try {
       const raw = window.localStorage.getItem(key);
@@ -314,6 +343,51 @@ export function useTimeCoach() {
     }
   }, [authMode, profile?.uid, profile?.rol]);
 
+  const applySharedWorldToRoleState = useCallback(
+    (world: SharedDemoWorld, role: UserRole) => {
+      if (role === 'ogrenci') {
+        setProfile((prev) =>
+          prev
+            ? {
+                ...world.studentProfile,
+                kvkkOnayTarihi: prev.kvkkOnayTarihi ?? world.studentProfile.kvkkOnayTarihi,
+              }
+            : world.studentProfile
+        );
+        setBlocks(world.studentBlocks);
+        setSessions(world.studentSessions);
+        setAcademicState(world.studentAcademicState);
+        setGoalContract(world.goalContract);
+        setPendingFocusApprovals(world.pendingFocusApprovals);
+        setApprovalHistory(world.approvalHistory);
+        setClassGroups(projectClassGroupsForRole(world, 'ogrenci', world.studentProfile.id));
+      } else if (role === 'veli') {
+        setLinkedStudents([projectStudentSummaryForParent(world)]);
+        setPendingFocusApprovals(world.pendingFocusApprovals);
+        setApprovalHistory(world.approvalHistory);
+        setParentTeacherMessages(world.parentTeacherMessages);
+      } else if (role === 'ogretmen') {
+        setClassGroups(projectClassGroupsForRole(world, 'ogretmen', 1));
+        setTeacherStats(projectTeacherPilotStats(world));
+        setTeacherMicroInterventions(projectTeacherMicroInterventions(world));
+        setParentTeacherMessages(world.parentTeacherMessages);
+      }
+    },
+    []
+  );
+
+  const mutateDemoWorld = useCallback(
+    (updater: (prev: SharedDemoWorld) => SharedDemoWorld): SharedDemoWorld => {
+      const current = readSharedDemoWorld();
+      const next = writeSharedDemoWorld(updater(current));
+      if (profile?.rol) {
+        applySharedWorldToRoleState(next, profile.rol);
+      }
+      return next;
+    },
+    [applySharedWorldToRoleState, profile?.rol]
+  );
+
   const persistAcademicState = useCallback(
     (updater: (prev: AcademicToolkitState) => AcademicToolkitState) => {
       setAcademicState((prev) => {
@@ -327,7 +401,13 @@ export function useTimeCoach() {
           } catch {
             // depolama kapalıysa bellek durumunu koru
           }
-          if (authMode === 'supabase') {
+          if (authMode === 'demo') {
+            const currentWorld = readSharedDemoWorld();
+            writeSharedDemoWorld({
+              ...currentWorld,
+              studentAcademicState: next,
+            });
+          } else if (authMode === 'supabase') {
             if (academicSyncTimerRef.current !== null) {
               window.clearTimeout(academicSyncTimerRef.current);
             }
@@ -348,14 +428,17 @@ export function useTimeCoach() {
   const enterDemoMode = useCallback(
     (role: UserRole = 'ogrenci', sinifDuzeyi?: string) => {
       const initial = createInitialDemoSnapshot(role);
-      let demo = {
-        profile: initial.profile,
-        blocks: initial.blocks,
-        sessions: initial.sessions,
-        coachLogs: initial.coachLogs,
-        linkedStudents: initial.linkedStudents,
-        teacherStats: initial.teacherStats,
-      };
+      let world = readSharedDemoWorld();
+      if (sinifDuzeyi && role === 'ogrenci' && world.studentProfile.sinifDuzeyi !== sinifDuzeyi) {
+        world = writeSharedDemoWorld({
+          ...world,
+          studentProfile: {
+            ...world.studentProfile,
+            sinifDuzeyi,
+          },
+        });
+      }
+
       let restoredStored: StoredDemoState | null = null;
       try {
         const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
@@ -363,69 +446,80 @@ export function useTimeCoach() {
           const parsed = JSON.parse(raw) as StoredDemoState;
           if (parsed?.profile?.rol === role && Array.isArray(parsed.blocks)) {
             restoredStored = parsed;
-            demo = {
-              ...demo,
-              profile: parsed.profile,
-              blocks: parsed.blocks,
-              sessions: Array.isArray(parsed.sessions) ? parsed.sessions : demo.sessions,
-              coachLogs: Array.isArray(parsed.coachLogs) ? parsed.coachLogs : demo.coachLogs,
-              linkedStudents: Array.isArray(parsed.linkedStudents)
-                ? parsed.linkedStudents
-                : demo.linkedStudents,
-              teacherStats: parsed.teacherStats ?? demo.teacherStats,
-            };
           }
         }
       } catch {
         // varsayılan demo
       }
-      if (sinifDuzeyi && demo.profile.rol === 'ogrenci') {
-        demo.profile = { ...demo.profile, sinifDuzeyi };
-      }
-      demo.profile = {
-        ...demo.profile,
-        kvkkOnayTarihi: demo.profile.kvkkOnayTarihi ?? new Date().toISOString(),
+
+      const roleProfile: UserProfile = {
+        ...(role === 'ogrenci' ? world.studentProfile : initial.profile),
+        ...(restoredStored?.profile?.rol === role && role !== 'ogrenci'
+          ? {
+              adSoyad: restoredStored.profile.adSoyad,
+              odakSesiTercihi: restoredStored.profile.odakSesiTercihi,
+            }
+          : {}),
+        kvkkOnayTarihi:
+          (role === 'ogrenci' ? world.studentProfile.kvkkOnayTarihi : initial.profile.kvkkOnayTarihi) ??
+          new Date().toISOString(),
       };
+
       skipNextDemoPersistRef.current = false;
-      setProfile(demo.profile);
-      setBlocks(demo.blocks);
-      setSessions(demo.sessions);
-      setCoachLogs(demo.coachLogs);
-      setLinkedStudents(demo.linkedStudents);
-      setTeacherStats(demo.teacherStats);
+      setProfile(roleProfile);
+      setCoachLogs(
+        Array.isArray(restoredStored?.coachLogs) ? restoredStored.coachLogs : initial.coachLogs
+      );
       setApiConnections([]);
       setDemoRawApiKey(null);
       setAutoSeededServerGemini(false);
       setLastModelUsed(null);
       setHasLinkedParent(initial.hasLinkedParent);
-      setPendingFocusApprovals(
-        Array.isArray(restoredStored?.pendingFocusApprovals)
-          ? restoredStored.pendingFocusApprovals
-          : initial.pendingFocusApprovals
-      );
-      setApprovalHistory(
-        Array.isArray(restoredStored?.approvalHistory)
-          ? restoredStored.approvalHistory
-          : initial.approvalHistory
-      );
       setParentInvite(initial.parentInvite);
       setApprovedParents(initial.approvedParents);
       setGuideMessages(initial.guideMessages);
-      setGoalContract(initial.goalContract);
       setFocusRooms(
-        Array.isArray(restoredStored?.focusRooms)
-          ? restoredStored.focusRooms
-          : initial.focusRooms
+        Array.isArray(restoredStored?.focusRooms) ? restoredStored.focusRooms : initial.focusRooms
       );
-      setClassGroups(
-        Array.isArray(restoredStored?.classGroups)
-          ? restoredStored.classGroups
-          : initial.classGroups
-      );
+
+      if (role === 'ogrenci') {
+        setBlocks(world.studentBlocks);
+        setSessions(world.studentSessions);
+        setAcademicState(world.studentAcademicState);
+        setGoalContract(world.goalContract);
+        setLinkedStudents([]);
+        setTeacherStats(null);
+        setPendingFocusApprovals(world.pendingFocusApprovals);
+        setApprovalHistory(world.approvalHistory);
+        setClassGroups(projectClassGroupsForRole(world, 'ogrenci', world.studentProfile.id));
+        setParentTeacherMessages([]);
+      } else if (role === 'veli') {
+        setBlocks(world.studentBlocks);
+        setSessions(world.studentSessions);
+        setLinkedStudents([projectStudentSummaryForParent(world)]);
+        setTeacherStats(null);
+        setPendingFocusApprovals(world.pendingFocusApprovals);
+        setApprovalHistory(world.approvalHistory);
+        setClassGroups([]);
+        setGoalContract(world.goalContract);
+        setParentTeacherMessages(world.parentTeacherMessages);
+      } else {
+        setBlocks(initial.blocks);
+        setSessions(initial.sessions);
+        setLinkedStudents([]);
+        setTeacherStats(projectTeacherPilotStats(world));
+        setTeacherMicroInterventions(projectTeacherMicroInterventions(world));
+        setPendingFocusApprovals([]);
+        setApprovalHistory([]);
+        setClassGroups(projectClassGroupsForRole(world, 'ogretmen', 1));
+        setGoalContract(null);
+        setParentTeacherMessages(world.parentTeacherMessages);
+      }
+
       writeStoredDemoSession({
         authMode: 'demo',
         role,
-        sinifDuzeyi: demo.profile.sinifDuzeyi,
+        sinifDuzeyi: roleProfile.sinifDuzeyi,
       });
       setAuthMode('demo');
       clearAllNotifications();
@@ -433,7 +527,7 @@ export function useTimeCoach() {
     [clearAllNotifications]
   );
 
-  // Çoklu sekme senkronizasyonu (storage olayı)
+  // Çoklu sekme ve roller arası anlık senkronizasyon (storage olayı)
   useEffect(() => {
     const handleStorage = (event: StorageEvent) => {
       if (event.key === ACTIVE_DEMO_SESSION_STORAGE_KEY) {
@@ -452,6 +546,7 @@ export function useTimeCoach() {
             setApprovalHistory([]);
             setFocusRooms([]);
             setClassGroups([]);
+            setParentTeacherMessages([]);
             setAuthMode('unauthenticated');
           }
           return;
@@ -463,25 +558,24 @@ export function useTimeCoach() {
         return;
       }
 
+      if (event.key === SHARED_DEMO_WORLD_KEY && event.newValue && authMode === 'demo' && profile?.rol) {
+        try {
+          const nextWorld = readSharedDemoWorld();
+          skipNextDemoPersistRef.current = true;
+          applySharedWorldToRoleState(nextWorld, profile.rol);
+        } catch {
+          // geçersiz depolama verisi
+        }
+        return;
+      }
+
       if (event.key === DEMO_STORAGE_KEY && event.newValue && authMode === 'demo') {
         try {
           const parsed = JSON.parse(event.newValue) as StoredDemoState;
           if (parsed?.profile && Array.isArray(parsed.blocks)) {
             skipNextDemoPersistRef.current = true;
-            setProfile(parsed.profile);
-            setBlocks(parsed.blocks);
-            if (Array.isArray(parsed.sessions)) setSessions(parsed.sessions);
             if (Array.isArray(parsed.coachLogs)) setCoachLogs(parsed.coachLogs);
-            if (Array.isArray(parsed.linkedStudents)) setLinkedStudents(parsed.linkedStudents);
-            if (parsed.teacherStats !== undefined) setTeacherStats(parsed.teacherStats);
             if (Array.isArray(parsed.focusRooms)) setFocusRooms(parsed.focusRooms);
-            if (Array.isArray(parsed.classGroups)) setClassGroups(parsed.classGroups);
-            if (Array.isArray(parsed.pendingFocusApprovals)) {
-              setPendingFocusApprovals(parsed.pendingFocusApprovals);
-            }
-            if (Array.isArray(parsed.approvalHistory)) {
-              setApprovalHistory(parsed.approvalHistory);
-            }
           }
         } catch {
           // geçersiz depolama verisi
@@ -492,7 +586,8 @@ export function useTimeCoach() {
       if (
         profile?.uid &&
         event.key === `${ACADEMIC_STORAGE_PREFIX}${profile.uid}` &&
-        event.newValue
+        event.newValue &&
+        authMode !== 'demo'
       ) {
         try {
           const parsed = JSON.parse(event.newValue) as Partial<AcademicToolkitState>;
@@ -514,7 +609,7 @@ export function useTimeCoach() {
 
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [authMode, enterDemoMode, profile?.uid]);
+  }, [applySharedWorldToRoleState, authMode, enterDemoMode, profile?.rol, profile?.uid]);
 
   // Supabase Auth dinleyicisi ve WebSocket gerçek zamanlı dinleyici
   useEffect(() => {
@@ -705,9 +800,10 @@ export function useTimeCoach() {
             setClassGroups(groupsData.groups ?? []);
           }
         } else if (syncedProfile.rol === 'veli') {
-          const [studentsRes, approvalsRes] = await Promise.all([
+          const [studentsRes, approvalsRes, msgsRes] = await Promise.all([
             fetch('/api/parent/students', { headers: { Authorization: `Bearer ${accessToken}` } }),
             fetch('/api/parent/focus-approvals', { headers: { Authorization: `Bearer ${accessToken}` } }),
+            fetch('/api/messages/parent-teacher', { headers: { Authorization: `Bearer ${accessToken}` } }),
           ]);
           if (studentsRes.ok) {
             const studentsData = await studentsRes.json();
@@ -718,10 +814,15 @@ export function useTimeCoach() {
             setPendingFocusApprovals(approvalsData.requests ?? []);
             setApprovalHistory(approvalsData.history ?? []);
           }
+          if (msgsRes.ok) {
+            const msgsData = await msgsRes.json();
+            setParentTeacherMessages(msgsData.messages ?? []);
+          }
         } else if (syncedProfile.rol === 'ogretmen') {
-          const [statsRes, groupsRes] = await Promise.all([
+          const [statsRes, groupsRes, msgsRes] = await Promise.all([
             fetch('/api/teacher/pilot-stats', { headers: { Authorization: `Bearer ${accessToken}` } }),
             fetch('/api/groups', { headers: { Authorization: `Bearer ${accessToken}` } }),
+            fetch('/api/messages/parent-teacher', { headers: { Authorization: `Bearer ${accessToken}` } }),
           ]);
           if (statsRes.ok) {
             const statsData = await statsRes.json();
@@ -730,6 +831,10 @@ export function useTimeCoach() {
           if (groupsRes.ok) {
             const groupsData = await groupsRes.json();
             setClassGroups(groupsData.groups ?? []);
+          }
+          if (msgsRes.ok) {
+            const msgsData = await msgsRes.json();
+            setParentTeacherMessages(msgsData.messages ?? []);
           }
         }
 
@@ -1024,37 +1129,48 @@ export function useTimeCoach() {
     setHasLinkedParent(false);
     setLinkedStudents([]);
     setTeacherStats(null);
+    setTeacherMicroInterventions([]);
     setGuideMessages([]);
     setPendingFocusApprovals([]);
     setApprovalHistory([]);
     setFocusRooms([]);
     setClassGroups([]);
     setGoalContract(null);
+    setParentTeacherMessages([]);
     setAuthMode('unauthenticated');
   }, [authMode, clearAllNotifications]);
 
   const resetDemoData = useCallback(() => {
     const role = profile?.rol ?? 'ogrenci';
+    clearSharedDemoWorld();
+    const freshWorld = writeSharedDemoWorld(createInitialSharedDemoWorld());
     const fresh = createInitialDemoSnapshot(role);
     setProfile({
-      ...fresh.profile,
+      ...(role === 'ogrenci' ? freshWorld.studentProfile : fresh.profile),
       kvkkOnayTarihi: new Date().toISOString(),
     });
-    setBlocks(fresh.blocks);
-    setSessions(fresh.sessions);
     setCoachLogs(fresh.coachLogs);
-    setLinkedStudents(fresh.linkedStudents);
-    setTeacherStats(fresh.teacherStats);
-    setPendingFocusApprovals(fresh.pendingFocusApprovals);
-    setApprovalHistory(fresh.approvalHistory);
     setFocusRooms(fresh.focusRooms);
-    setClassGroups(fresh.classGroups);
-    setAcademicState(fresh.academicState);
     setParentInvite(fresh.parentInvite);
     setApprovedParents(fresh.approvedParents);
     setHasLinkedParent(fresh.hasLinkedParent);
-    setGoalContract(fresh.goalContract);
     setGuideMessages(fresh.guideMessages);
+    applySharedWorldToRoleState(freshWorld, role);
+    if (role === 'ogrenci') {
+      setLinkedStudents([]);
+      setTeacherStats(null);
+      setTeacherMicroInterventions([]);
+      setParentTeacherMessages([]);
+    } else if (role === 'veli') {
+      setTeacherStats(null);
+      setTeacherMicroInterventions([]);
+      setClassGroups([]);
+    } else {
+      setLinkedStudents([]);
+      setPendingFocusApprovals([]);
+      setApprovalHistory([]);
+      setGoalContract(null);
+    }
     clearDemoParentInvites();
     try {
       window.localStorage.removeItem(DEMO_STORAGE_KEY);
@@ -1063,7 +1179,7 @@ export function useTimeCoach() {
       if (fresh.profile.uid && fresh.profile.rol === 'ogrenci') {
         window.localStorage.setItem(
           `${ACADEMIC_STORAGE_PREFIX}${fresh.profile.uid}`,
-          JSON.stringify(fresh.academicState)
+          JSON.stringify(freshWorld.studentAcademicState)
         );
       }
     } catch {
@@ -1071,7 +1187,7 @@ export function useTimeCoach() {
     }
     setErrorMessage(null);
     setStatusNotice('Tüm demo verileri başlangıç durumuna sıfırlandı.');
-  }, [profile?.rol, setErrorMessage, setStatusNotice]);
+  }, [applySharedWorldToRoleState, profile?.rol, setErrorMessage, setStatusNotice]);
 
   const exportMyData = useCallback(async () => {
     if (!profile) return;
@@ -1235,6 +1351,12 @@ export function useTimeCoach() {
               role: next.rol,
               sinifDuzeyi: next.sinifDuzeyi,
             });
+            if (next.rol === 'ogrenci') {
+              mutateDemoWorld((w) => ({
+                ...w,
+                studentProfile: { ...w.studentProfile, ...updates },
+              }));
+            }
           }
           return next;
         });
@@ -1246,7 +1368,7 @@ export function useTimeCoach() {
         setIsBusy(false);
       }
     },
-    [authFetch, authMode]
+    [authFetch, authMode, mutateDemoWorld]
   );
 
   const saveProfileAndGeneratePlan = useCallback(
@@ -1319,18 +1441,21 @@ export function useTimeCoach() {
         }));
         const mergedBlocks = [...preserved, ...newBlocks];
 
-        setProfile((prev) => {
-          const next = prev ? { ...prev, ...updates } : prev;
-          if (next) {
-            writeStoredDemoSession({
-              authMode: 'demo',
-              role: next.rol,
-              sinifDuzeyi: next.sinifDuzeyi,
-            });
-          }
-          return next;
-        });
-        setBlocks(mergedBlocks);
+        if (profile?.rol === 'ogrenci') {
+          mutateDemoWorld((w) => ({
+            ...w,
+            studentProfile: { ...w.studentProfile, ...updates },
+            studentBlocks: mergedBlocks,
+          }));
+          writeStoredDemoSession({
+            authMode: 'demo',
+            role: 'ogrenci',
+            sinifDuzeyi: updates.sinifDuzeyi,
+          });
+        } else {
+          setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
+          setBlocks(mergedBlocks);
+        }
         setStatusNotice(
           smartBalance
             ? `Akıllı dengeleme ile ${newBlocks.length} yeni çalışma bloğu oluşturuldu.`
@@ -1343,7 +1468,7 @@ export function useTimeCoach() {
         setIsBusy(false);
       }
     },
-    [academicState, authFetch, authMode, blocks, profile?.id]
+    [academicState, authFetch, authMode, blocks, mutateDemoWorld, profile?.id, profile?.rol]
   );
 
   // D3: Odak ses tercihini güncelle
@@ -1393,11 +1518,18 @@ export function useTimeCoach() {
         durum: 'bekliyor',
         kaynak: 'manuel',
       };
-      setBlocks((prev) => [...prev, newBlock]);
+      if (profile?.rol === 'ogrenci') {
+        mutateDemoWorld((w) => ({
+          ...w,
+          studentBlocks: [...w.studentBlocks, newBlock],
+        }));
+      } else {
+        setBlocks((prev) => [...prev, newBlock]);
+      }
       setStatusNotice(`${draft.dersAdi} bloğu programa eklendi.`);
       return newBlock;
     },
-    [authFetch, authMode, profile?.id]
+    [authFetch, authMode, mutateDemoWorld, profile?.id, profile?.rol]
   );
 
   const updateStudyBlock = useCallback(
@@ -1423,8 +1555,8 @@ export function useTimeCoach() {
         return res.block as StudyBlock;
       }
       let updatedBlock: StudyBlock | null = null;
-      setBlocks((prev) =>
-        prev.map((b) => {
+      const applyUpdate = (list: StudyBlock[]) =>
+        list.map((b) => {
           if (b.blockId !== blockId) return b;
           updatedBlock = {
             ...b,
@@ -1436,12 +1568,20 @@ export function useTimeCoach() {
             ...(updates.sureDk !== undefined ? { sureDk: updates.sureDk } : {}),
           };
           return updatedBlock;
-        })
-      );
+        });
+
+      if (profile?.rol === 'ogrenci') {
+        mutateDemoWorld((w) => ({
+          ...w,
+          studentBlocks: applyUpdate(w.studentBlocks),
+        }));
+      } else {
+        setBlocks(applyUpdate);
+      }
       setStatusNotice('Çalışma bloğu güncellendi.');
       return updatedBlock;
     },
-    [authFetch, authMode, setErrorMessage, setStatusNotice]
+    [authFetch, authMode, mutateDemoWorld, profile?.rol, setErrorMessage, setStatusNotice]
   );
 
   const removeStudyBlock = useCallback(
@@ -1449,19 +1589,30 @@ export function useTimeCoach() {
       setErrorMessage(null);
       if (authMode === 'supabase') {
         await authFetch(`/api/blocks/${blockId}`, { method: 'DELETE' });
+        setBlocks((prev) => prev.filter((b) => b.blockId !== blockId));
+        return;
       }
-      setBlocks((prev) => prev.filter((b) => b.blockId !== blockId));
+      if (profile?.rol === 'ogrenci') {
+        mutateDemoWorld((w) => ({
+          ...w,
+          studentBlocks: w.studentBlocks.filter((b) => b.blockId !== blockId),
+        }));
+      } else {
+        setBlocks((prev) => prev.filter((b) => b.blockId !== blockId));
+      }
     },
-    [authFetch, authMode, setErrorMessage]
+    [authFetch, authMode, mutateDemoWorld, profile?.rol, setErrorMessage]
   );
 
   // A3: Oturum kaydetme (Veli bağlıyken kapatma talebi veli onayına gönderilir)
   const completeFocusSession = useCallback(
     async (payload: {
       blockId: number;
+      dersAdi?: string | null;
       hedefSureDk: number;
       gerceklesenSure: number;
       gerceklesenSaniye: number;
+      molaVerilenDk?: number;
       engellenenUygulamaSayisi: number;
       kesintiNedeni: string | null;
       completed: boolean;
@@ -1470,6 +1621,25 @@ export function useTimeCoach() {
       setErrorMessage(null);
       const shouldAskParent =
         payload.requireParentApproval ?? (hasLinkedParent && !payload.completed);
+      const prevFocusedTotal = sessions.reduce(
+        (sum, s) => sum + Math.max(0, s.gerceklesenSure || 0),
+        0
+      );
+      const weeklyTargetDk = goalContract?.haftalikOdakHedefDk ?? 0;
+
+      const emitGoalNoticeIfCrossed = (baseMsg: string, addedMinutes: number) => {
+        if (
+          weeklyTargetDk > 0 &&
+          prevFocusedTotal < weeklyTargetDk &&
+          prevFocusedTotal + Math.max(0, addedMinutes) >= weeklyTargetDk
+        ) {
+          setStatusNotice(
+            'Tebrikler! Haftalık sözleşme hedefine (%100) ulaştın; ödül onayı açıldı!'
+          );
+        } else {
+          setStatusNotice(baseMsg);
+        }
+      };
 
       if (authMode === 'supabase') {
         if (shouldAskParent) {
@@ -1499,16 +1669,21 @@ export function useTimeCoach() {
         setBlocks((prev) =>
           prev.map((b) => (b.blockId === payload.blockId ? res.block : b))
         );
-        setStatusNotice('Odak oturumu veritabanına kaydedildi.');
+        emitGoalNoticeIfCrossed(
+          'Odak oturumu veritabanına kaydedildi.',
+          payload.gerceklesenSure
+        );
         return { status: 'saved' };
       }
 
       if (shouldAskParent) {
+        const targetBlk = blocks.find((b) => b.blockId === payload.blockId);
         const req: FocusApprovalRequest = {
           istekId: Date.now(),
           ogrenciUserId: profile?.id ?? 1,
           ogrenciAdSoyad: profile?.adSoyad ?? 'Öğrenci',
           blockId: payload.blockId,
+          dersAdi: payload.dersAdi ?? targetBlk?.dersAdi,
           hedefSureDk: payload.hedefSureDk,
           gerceklesenSure: payload.gerceklesenSure,
           gerceklesenSaniye: payload.gerceklesenSaniye,
@@ -1519,40 +1694,141 @@ export function useTimeCoach() {
           veliNotu: null,
           createdAt: new Date().toISOString(),
         };
-        setPendingFocusApprovals((prev) => [req, ...prev]);
+        if (profile?.rol === 'ogrenci') {
+          mutateDemoWorld((w) => ({
+            ...w,
+            pendingFocusApprovals: [req, ...w.pendingFocusApprovals],
+          }));
+        } else {
+          setPendingFocusApprovals((prev) => [req, ...prev]);
+        }
         setStatusNotice(
           'Demo modunda veli onay isteği oluşturuldu; onay gelene kadar oturum kapanmaz.'
         );
         return { status: 'awaiting_parent', approvalRequest: req };
       }
 
+      const targetBlk = blocks.find((b) => b.blockId === payload.blockId);
       const now = new Date();
       const startedAt = new Date(now.getTime() - payload.gerceklesenSaniye * 1000);
       const newSession: FocusSession = {
         sessionId: Date.now(),
         blockId: payload.blockId,
         userId: profile?.id ?? 1,
+        dersAdi: payload.dersAdi ?? targetBlk?.dersAdi ?? null,
         hedefSureDk: payload.hedefSureDk,
         gerceklesenSure: payload.gerceklesenSure,
         gerceklesenSaniye: payload.gerceklesenSaniye,
+        molaVerilenDk: Math.max(0, Math.round(payload.molaVerilenDk ?? 0)),
         engellenenUygulamaSayisi: payload.engellenenUygulamaSayisi,
         kesintiNedeni: payload.kesintiNedeni,
         veliOnayDurumu: 'onay_gerekmiyor',
         baslangicZamani: startedAt.toISOString(),
         bitisZamani: now.toISOString(),
       };
-      setSessions((prev) => [newSession, ...prev]);
-      if (payload.completed) {
-        setBlocks((prev) =>
-          prev.map((b) =>
-            b.blockId === payload.blockId ? { ...b, durum: 'tamamlandi' } : b
-          )
-        );
+      if (profile?.rol === 'ogrenci') {
+        mutateDemoWorld((w) => ({
+          ...w,
+          studentSessions: [newSession, ...w.studentSessions],
+          studentBlocks: payload.completed
+            ? w.studentBlocks.map((b) =>
+                b.blockId === payload.blockId ? { ...b, durum: 'tamamlandi' } : b
+              )
+            : w.studentBlocks,
+        }));
+      } else {
+        setSessions((prev) => [newSession, ...prev]);
+        if (payload.completed) {
+          setBlocks((prev) =>
+            prev.map((b) =>
+              b.blockId === payload.blockId ? { ...b, durum: 'tamamlandi' } : b
+            )
+          );
+        }
       }
-      setStatusNotice('Odak oturumu istatistiklere kaydedildi.');
+      emitGoalNoticeIfCrossed(
+        'Odak oturumu istatistiklere kaydedildi.',
+        payload.gerceklesenSure
+      );
       return { status: 'saved' };
     },
-    [authFetch, authMode, hasLinkedParent, profile?.adSoyad, profile?.id]
+    [
+      authFetch,
+      authMode,
+      blocks,
+      goalContract?.haftalikOdakHedefDk,
+      hasLinkedParent,
+      mutateDemoWorld,
+      profile?.adSoyad,
+      profile?.id,
+      profile?.rol,
+      sessions,
+      setErrorMessage,
+      setStatusNotice,
+    ]
+  );
+
+  // Özellik 1: Öğrenci AI Otopilot Telafi Planını Toplu Uygula
+  const applyAutopilotPlan = useCallback(
+    async (
+      slots: Array<{
+        dersAdi: string;
+        konuNotu: string;
+        baslangicZamani: string;
+        sureDk: number;
+        molaDk: number;
+      }>
+    ) => {
+      if (slots.length === 0) return;
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const created: StudyBlock[] = [];
+        for (const slot of slots) {
+          const res = await authFetch('/api/blocks', {
+            method: 'POST',
+            body: JSON.stringify({
+              dersAdi: slot.dersAdi,
+              konuNotu: slot.konuNotu,
+              baslangicZamani: slot.baslangicZamani,
+              sureDk: slot.sureDk,
+              molaDk: slot.molaDk,
+              kaynak: 'ai_oneri',
+            }),
+          });
+          if (res.block) created.push(res.block as StudyBlock);
+        }
+        setBlocks((prev) =>
+          [...prev, ...created].sort((a, b) => a.baslangicZamani.localeCompare(b.baslangicZamani))
+        );
+        setStatusNotice(
+          `AI Otopilot planı uygulandı; ${created.length} yüksek getirili telafi bloğu programa eklendi.`
+        );
+        return;
+      }
+
+      const seedNow = Date.now();
+      const createdBlocks: StudyBlock[] = slots.map((slot, idx) => ({
+        blockId: seedNow + idx + 1,
+        userId: profile?.id ?? 1,
+        dersAdi: slot.dersAdi,
+        konuNotu: slot.konuNotu,
+        baslangicZamani: slot.baslangicZamani,
+        sureDk: slot.sureDk,
+        molaDk: slot.molaDk,
+        durum: 'bekliyor',
+        kaynak: 'ai_oneri',
+      }));
+      mutateDemoWorld((w) => ({
+        ...w,
+        studentBlocks: [...w.studentBlocks, ...createdBlocks].sort((a, b) =>
+          a.baslangicZamani.localeCompare(b.baslangicZamani)
+        ),
+      }));
+      setStatusNotice(
+        `AI Otopilot planı uygulandı; ${createdBlocks.length} yüksek getirili telafi bloğu programa eklendi.`
+      );
+    },
+    [authFetch, authMode, mutateDemoWorld, profile?.id, setErrorMessage, setStatusNotice]
   );
 
   // A3: Demo veya canlı ortamda veli onayını atomik olarak yanıtla
@@ -1575,10 +1851,11 @@ export function useTimeCoach() {
         return;
       }
 
+      const worldBefore = readSharedDemoWorld();
       const atomic = applyFocusApprovalAtomic({
-        pendingApprovals: pendingFocusApprovals,
-        blocks,
-        sessions,
+        pendingApprovals: worldBefore.pendingFocusApprovals,
+        blocks: worldBefore.studentBlocks,
+        sessions: worldBefore.studentSessions,
         linkedStudents,
         istekId,
         decision,
@@ -1587,17 +1864,16 @@ export function useTimeCoach() {
 
       if (!atomic.found) return;
 
-      setPendingFocusApprovals(atomic.nextPendingApprovals);
-      if (atomic.resolvedRequest) {
-        const resolvedItem = atomic.resolvedRequest;
-        setApprovalHistory((prev) => [
-          resolvedItem,
-          ...prev.filter((r) => r.istekId !== istekId),
-        ]);
-      }
-      setBlocks(atomic.nextBlocks);
-      setSessions(atomic.nextSessions);
-      setLinkedStudents(atomic.nextLinkedStudents);
+      const resolvedItem = atomic.resolvedRequest;
+      mutateDemoWorld((w) => ({
+        ...w,
+        pendingFocusApprovals: atomic.nextPendingApprovals,
+        approvalHistory: resolvedItem
+          ? [resolvedItem, ...w.approvalHistory.filter((r) => r.istekId !== istekId)]
+          : w.approvalHistory,
+        studentBlocks: atomic.nextBlocks,
+        studentSessions: atomic.nextSessions,
+      }));
 
       if (decision === 'onaylandi') {
         setStatusNotice(
@@ -1607,7 +1883,7 @@ export function useTimeCoach() {
         setStatusNotice('Veli onayı reddedildi; öğrenci oturuma devam ediyor.');
       }
     },
-    [authFetch, authMode, blocks, linkedStudents, pendingFocusApprovals, sessions, setErrorMessage, setStatusNotice]
+    [authFetch, authMode, linkedStudents, mutateDemoWorld, setErrorMessage, setStatusNotice]
   );
 
   // B1: Minimum token bağlantı testi
@@ -1921,13 +2197,29 @@ export function useTimeCoach() {
           userId: profile?.id ?? 1,
           ...draft,
         };
-        setBlocks((prev) => [createdBlock, ...prev]);
+        if (profile?.rol === 'ogrenci') {
+          mutateDemoWorld((w) => ({
+            ...w,
+            studentBlocks: [createdBlock, ...w.studentBlocks],
+          }));
+        } else {
+          setBlocks((prev) => [createdBlock, ...prev]);
+        }
         setStatusNotice(`${createdBlock.sureDk} dk ${createdBlock.dersAdi} telafi bloğu bugüne eklendi.`);
         return createdBlock;
       }
       return null;
     },
-    [analysis.recommendedDurationDk, analysis.recommendedSubject, authFetch, authMode, coachLogs, profile?.id]
+    [
+      analysis.recommendedDurationDk,
+      analysis.recommendedSubject,
+      authFetch,
+      authMode,
+      coachLogs,
+      mutateDemoWorld,
+      profile?.id,
+      profile?.rol,
+    ]
   );
 
   // C3: Birleşik AI Koç & AI Rehber sohbet motoru
@@ -2007,7 +2299,15 @@ export function useTimeCoach() {
             userId: profile?.id ?? 1,
             ...d,
           }));
-          setBlocks([...mutation.updatedBlocks, ...createdBlocks]);
+          const nextBlocks = [...mutation.updatedBlocks, ...createdBlocks];
+          if (profile?.rol === 'ogrenci') {
+            mutateDemoWorld((w) => ({
+              ...w,
+              studentBlocks: nextBlocks,
+            }));
+          } else {
+            setBlocks(nextBlocks);
+          }
           setStatusNotice('AI Koç takvimini güncelledi.');
         }
 
@@ -2183,7 +2483,7 @@ export function useTimeCoach() {
     [activeAiConnection, authFetch, authMode, demoRawApiKey]
   );
 
-  // Madde 10: Veli-Öğrenci Haftalık Hedef Sözleşmesi
+  // Madde 10 + Özellik 4: Veli-Öğrenci Haftalık Hedef Sözleşmesi ve Ödül Ekonomisi
   const saveGoalContract = useCallback(
     async (input: {
       ogrenciUserId: number;
@@ -2193,6 +2493,8 @@ export function useTimeCoach() {
       veliNotu?: string;
       ogrenciOnayi?: boolean;
       veliOnayi?: boolean;
+      odulHedefi?: string | null;
+      odulTeslimEdildi?: boolean;
     }): Promise<ParentGoalContract> => {
       setErrorMessage(null);
       if (authMode === 'supabase') {
@@ -2205,26 +2507,44 @@ export function useTimeCoach() {
           setGoalContract(contract);
         } else {
           setLinkedStudents((prev) =>
-            prev.map((s) =>
-              s.ogrenciUserId === input.ogrenciUserId ? { ...s, goalContract: contract } : s
-            )
+            prev.map((s) => {
+              if (s.ogrenciUserId !== input.ogrenciUserId) return s;
+              const nextWeeklyGoal = resolveEffectiveWeeklyGoal({
+                gunlukHedefDk: s.gunlukHedefDk,
+                goalContract: contract,
+                fallbackWeeklyGoalDk: s.haftalikHedefDk,
+              });
+              const nextPct = Math.min(
+                100,
+                Math.max(0, Math.round((s.toplamOdakDakika / nextWeeklyGoal) * 100))
+              );
+              return {
+                ...s,
+                goalContract: contract,
+                haftalikHedefDk: nextWeeklyGoal,
+                haftalikHedefTamamlanmaYuzdesi: nextPct,
+              };
+            })
           );
         }
-        setStatusNotice('Haftalık hedef sözleşmesi kaydedildi.');
+        setStatusNotice(
+          input.odulTeslimEdildi
+            ? 'Ödül teslimi onaylandı ve öğrenciye bildirildi.'
+            : 'Haftalık hedef sözleşmesi kaydedildi.'
+        );
         return contract;
       }
 
-      const existing =
-        profile?.rol === 'ogrenci'
-          ? goalContract
-          : linkedStudents.find((s) => s.ogrenciUserId === input.ogrenciUserId)?.goalContract ?? null;
+      const worldBefore = readSharedDemoWorld();
+      const existing = worldBefore.goalContract;
+      const nowIso = new Date().toISOString();
 
       const updated: ParentGoalContract = {
         sozlesmeId: existing?.sozlesmeId ?? Date.now(),
         ogrenciUserId: input.ogrenciUserId,
         veliUserId: existing?.veliUserId ?? (profile?.rol === 'veli' ? profile.id : null),
         haftalikOdakHedefDk:
-          input.haftalikOdakHedefDk ?? existing?.haftalikOdakHedefDk ?? 600,
+          input.haftalikOdakHedefDk ?? existing?.haftalikOdakHedefDk ?? 1050,
         haftalikBlokHedef:
           input.haftalikBlokHedef ?? existing?.haftalikBlokHedef ?? 12,
         ogrenciNotu:
@@ -2237,22 +2557,78 @@ export function useTimeCoach() {
             : existing?.ogrenciOnayi ?? true,
         veliOnayi:
           input.veliOnayi !== undefined ? input.veliOnayi : existing?.veliOnayi ?? false,
-        updatedAt: new Date().toISOString(),
+        odulHedefi:
+          input.odulHedefi !== undefined ? input.odulHedefi : existing?.odulHedefi ?? null,
+        odulTeslimEdildi:
+          input.odulTeslimEdildi !== undefined
+            ? input.odulTeslimEdildi
+            : existing?.odulTeslimEdildi ?? false,
+        odulTeslimTarihi:
+          input.odulTeslimEdildi === true
+            ? existing?.odulTeslimTarihi || nowIso
+            : input.odulTeslimEdildi === false
+            ? null
+            : existing?.odulTeslimTarihi ?? null,
+        updatedAt: nowIso,
       };
 
-      if (profile?.rol === 'ogrenci') {
-        setGoalContract(updated);
-      } else {
-        setLinkedStudents((prev) =>
-          prev.map((s) =>
-            s.ogrenciUserId === input.ogrenciUserId ? { ...s, goalContract: updated } : s
-          )
-        );
-      }
-      setStatusNotice('Haftalık hedef sözleşmesi kaydedildi.');
+      mutateDemoWorld((w) => ({
+        ...w,
+        goalContract: updated,
+      }));
+
+      setStatusNotice(
+        input.odulTeslimEdildi
+          ? 'Ödül teslimi onaylandı ve öğrenciye bildirildi.'
+          : 'Haftalık hedef sözleşmesi kaydedildi.'
+      );
       return updated;
     },
-    [authFetch, authMode, goalContract, linkedStudents, profile?.id, profile?.rol, setErrorMessage, setStatusNotice]
+    [authFetch, authMode, mutateDemoWorld, profile?.id, profile?.rol, setErrorMessage, setStatusNotice]
+  );
+
+  // Özellik 1: Veli Önerilen Telafi Planını Onayla / Düzenle
+  const approveParentRecoveryPlan = useCallback(
+    async (input: {
+      ogrenciUserId: number;
+      dersAdi: string;
+      konuNotu?: string;
+      baslangicZamani: string;
+      sureDk: number;
+    }) => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        await authFetch('/api/parent/approve-recovery', {
+          method: 'POST',
+          body: JSON.stringify(input),
+        });
+        const studentsRes = await authFetch('/api/parent/students');
+        setLinkedStudents(studentsRes.students ?? []);
+        setStatusNotice(
+          `${input.dersAdi} telafi bloğu onaylandı ve öğrencinin programına eklendi.`
+        );
+        return;
+      }
+
+      mutateDemoWorld((w) => approveParentRecoveryInWorld(w, input).world);
+      setStatusNotice(
+        `${input.dersAdi} telafi bloğu onaylandı ve öğrencinin programına eklendi.`
+      );
+    },
+    [authFetch, authMode, mutateDemoWorld, setErrorMessage, setStatusNotice]
+  );
+
+  // Özellik 4: Veli Ödül Teslim Onayı
+  const deliverContractReward = useCallback(
+    async (ogrenciUserId: number) => {
+      if (authMode === 'supabase') {
+        await saveGoalContract({ ogrenciUserId, odulTeslimEdildi: true });
+        return;
+      }
+      mutateDemoWorld((w) => deliverContractRewardInWorld(w));
+      setStatusNotice('Haftalık ödül teslimi onaylandı ve öğrenci paneline yansıtıldı!');
+    },
+    [authMode, mutateDemoWorld, saveGoalContract, setStatusNotice]
   );
 
   // Veli-Öğrenci Bağlantı Kodu İşlemleri
@@ -2644,10 +3020,13 @@ export function useTimeCoach() {
         announcements: [],
         assignments: [],
       };
-      setClassGroups((prev) => [newGrp, ...prev]);
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: [newGrp, ...w.classGroups],
+      }));
       setStatusNotice(`"${grupAdi}" sınıf grubu oluşturuldu.`);
     },
-    [authFetch, authMode, profile?.adSoyad, profile?.id]
+    [authFetch, authMode, mutateDemoWorld, profile?.adSoyad, profile?.id]
   );
 
   const updateGroup = useCallback(
@@ -2666,12 +3045,15 @@ export function useTimeCoach() {
         setStatusNotice(`Sınıf adı "${cleanName}" olarak güncellendi.`);
         return;
       }
-      setClassGroups((prev) =>
-        prev.map((g) => (g.grupId === grupId ? { ...g, grupAdi: cleanName } : g))
-      );
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: w.classGroups.map((g) =>
+          g.grupId === grupId ? { ...g, grupAdi: cleanName } : g
+        ),
+      }));
       setStatusNotice(`Sınıf adı "${cleanName}" olarak güncellendi.`);
     },
-    [authFetch, authMode, setErrorMessage, setStatusNotice]
+    [authFetch, authMode, mutateDemoWorld, setErrorMessage, setStatusNotice]
   );
 
   const deleteGroup = useCallback(
@@ -2685,10 +3067,13 @@ export function useTimeCoach() {
         setStatusNotice('Sınıf grubu ve bağlı kayıtlar silindi.');
         return;
       }
-      setClassGroups((prev) => prev.filter((g) => g.grupId !== grupId));
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: w.classGroups.filter((g) => g.grupId !== grupId),
+      }));
       setStatusNotice('Sınıf grubu silindi.');
     },
-    [authFetch, authMode, setErrorMessage, setStatusNotice]
+    [authFetch, authMode, mutateDemoWorld, setErrorMessage, setStatusNotice]
   );
 
   const removeStudentFromGroup = useCallback(
@@ -2702,8 +3087,9 @@ export function useTimeCoach() {
         setStatusNotice('Öğrenci sınıf listesinden çıkarıldı.');
         return;
       }
-      setClassGroups((prev) =>
-        prev.map((g) => {
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: w.classGroups.map((g) => {
           if (g.grupId !== grupId) return g;
           const nextMembers = (g.uyeler ?? []).filter((m) => m.userId !== ogrenciUserId);
           return {
@@ -2711,11 +3097,11 @@ export function useTimeCoach() {
             uyeler: nextMembers,
             uyeSayisi: g.uyeler ? nextMembers.length : Math.max(0, g.uyeSayisi - 1),
           };
-        })
-      );
+        }),
+      }));
       setStatusNotice('Öğrenci sınıf listesinden çıkarıldı.');
     },
-    [authFetch, authMode, setErrorMessage, setStatusNotice]
+    [authFetch, authMode, mutateDemoWorld, setErrorMessage, setStatusNotice]
   );
 
   const fetchTeacherPilotStatsForGroup = useCallback(
@@ -2726,6 +3112,105 @@ export function useTimeCoach() {
       setTeacherStats(res.stats ?? null);
     },
     [authFetch, authMode]
+  );
+
+  const fetchTeacherStudentDetail = useCallback(
+    async (ogrenciUserId: number): Promise<TeacherStudentDetail | null> => {
+      if (authMode === 'supabase') {
+        const res = await authFetch(`/api/teacher/students/${ogrenciUserId}/detail`);
+        return (res.detail as TeacherStudentDetail) ?? null;
+      }
+      return projectTeacherStudentDetail(readSharedDemoWorld(), ogrenciUserId);
+    },
+    [authFetch, authMode]
+  );
+
+  const assignTeacherStudyBlocks = useCallback(
+    async (params: {
+      grupId: number;
+      targetStudentUserId?: number | null;
+      dersAdi: string;
+      konuNotu?: string;
+      baslangicZamani: string;
+      sureDk: number;
+      molaDk?: number;
+    }): Promise<number> => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/teacher/assign-blocks', {
+          method: 'POST',
+          body: JSON.stringify(params),
+        });
+        const count = Number(res.assignedCount ?? 0);
+        setStatusNotice(
+          params.targetStudentUserId
+            ? `${params.dersAdi} çalışma bloğu seçili öğrenciye atandı.`
+            : `${params.dersAdi} çalışma bloğu ${count} sınıf öğrencisine atandı.`
+        );
+        return count;
+      }
+
+      let assignedCount = 0;
+      mutateDemoWorld((w) => {
+        const res = assignStudyBlocksInSharedWorld(w, params);
+        assignedCount = res.assignedCount;
+        return res.world;
+      });
+      if (assignedCount === 0) {
+        throw new Error('Hedef sınıf veya öğrenci bulunamadı.');
+      }
+      setStatusNotice(
+        params.targetStudentUserId
+          ? `${params.dersAdi} çalışma bloğu öğrencinin haftalık programına eklendi.`
+          : `${params.dersAdi} çalışma bloğu ${assignedCount} sınıf öğrencisinin programına atandı.`
+      );
+      return assignedCount;
+    },
+    [authFetch, authMode, mutateDemoWorld, setErrorMessage, setStatusNotice]
+  );
+
+  const sendParentTeacherMessage = useCallback(
+    async (params: {
+      ogrenciUserId?: number | null;
+      ogrenciAdSoyad?: string | null;
+      baslik?: string | null;
+      icerik: string;
+    }) => {
+      setErrorMessage(null);
+      if (!params.icerik.trim()) {
+        throw new Error('Mesaj metni boş olamaz.');
+      }
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/messages/parent-teacher', {
+          method: 'POST',
+          body: JSON.stringify(params),
+        });
+        if (res.message) {
+          setParentTeacherMessages((prev) => [res.message as ParentTeacherMessage, ...prev]);
+        }
+        setStatusNotice('Mesaj iletildi.');
+        return;
+      }
+
+      const senderRol = profile?.rol === 'ogretmen' ? 'ogretmen' : 'veli';
+      mutateDemoWorld((w) => {
+        const res = appendParentTeacherMessageInWorld(w, {
+          gonderenRol: senderRol,
+          gonderenAdSoyad:
+            profile?.adSoyad ??
+            (senderRol === 'ogretmen' ? 'Ahmet Kaya (Öğretmen)' : 'Selin Yılmaz (Veli)'),
+          ogrenciUserId: params.ogrenciUserId ?? 1,
+          ogrenciAdSoyad: params.ogrenciAdSoyad ?? w.studentProfile.adSoyad,
+          baslik: params.baslik ?? null,
+          icerik: params.icerik,
+        });
+        return res.world;
+      });
+      setStatusNotice(
+        senderRol === 'veli' ? 'Mesaj öğretmene iletildi.' : 'Mesaj veli bildirim kutusuna gönderildi.'
+      );
+    },
+    [authFetch, authMode, mutateDemoWorld, profile?.adSoyad, profile?.rol, setErrorMessage, setStatusNotice]
   );
 
   const joinGroupByCode = useCallback(
@@ -2740,9 +3225,43 @@ export function useTimeCoach() {
         setStatusNotice('Sınıf grubuna katıldın.');
         return;
       }
-      setStatusNotice(`Demo sınıf grubuna (${davetKodu.toUpperCase()}) katıldın.`);
+      const normalizedCode = davetKodu.trim().toUpperCase();
+      let joinedGroupName: string | null = null;
+      mutateDemoWorld((w) => {
+        const target = w.classGroups.find((g) => g.davetKodu.toUpperCase() === normalizedCode);
+        if (!target) return w;
+        joinedGroupName = target.grupAdi;
+        const alreadyMember = (target.uyeler ?? []).some(
+          (m) => m.userId === w.studentProfile.id
+        );
+        if (alreadyMember) return w;
+        return {
+          ...w,
+          classGroups: w.classGroups.map((g) => {
+            if (g.grupId !== target.grupId) return g;
+            const nextMembers = [
+              ...(g.uyeler ?? []),
+              {
+                userId: w.studentProfile.id,
+                adSoyad: w.studentProfile.adSoyad,
+                joinedAt: new Date().toISOString(),
+              },
+            ];
+            return {
+              ...g,
+              uyeler: nextMembers,
+              uyeSayisi: nextMembers.length,
+            };
+          }),
+        };
+      });
+      setStatusNotice(
+        joinedGroupName
+          ? `"${joinedGroupName}" sınıf grubuna katıldın.`
+          : `Demo sınıf grubuna (${normalizedCode}) katıldın.`
+      );
     },
-    [authFetch, authMode]
+    [authFetch, authMode, mutateDemoWorld]
   );
 
   const createAssignment = useCallback(
@@ -2764,8 +3283,9 @@ export function useTimeCoach() {
         setStatusNotice('Ödev / test sınıfa atandı.');
         return;
       }
-      setClassGroups((prev) =>
-        prev.map((g) =>
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: w.classGroups.map((g) =>
           g.grupId === params.grupId
             ? {
                 ...g,
@@ -2785,11 +3305,11 @@ export function useTimeCoach() {
                 ],
               }
             : g
-        )
-      );
+        ),
+      }));
       setStatusNotice('Ödev / test sınıfa atandı.');
     },
-    [authFetch, authMode]
+    [authFetch, authMode, mutateDemoWorld]
   );
 
   const updateAssignment = useCallback(
@@ -2817,8 +3337,9 @@ export function useTimeCoach() {
         setStatusNotice('Ödev bilgileri güncellendi.');
         return;
       }
-      setClassGroups((prev) =>
-        prev.map((g) => ({
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: w.classGroups.map((g) => ({
           ...g,
           assignments: g.assignments.map((a) =>
             a.odevId === params.odevId
@@ -2830,11 +3351,11 @@ export function useTimeCoach() {
                 }
               : a
           ),
-        }))
-      );
+        })),
+      }));
       setStatusNotice('Ödev bilgileri güncellendi.');
     },
-    [authFetch, authMode, setErrorMessage, setStatusNotice]
+    [authFetch, authMode, mutateDemoWorld, setErrorMessage, setStatusNotice]
   );
 
   const deleteAssignment = useCallback(
@@ -2848,15 +3369,16 @@ export function useTimeCoach() {
         setStatusNotice('Ödev silindi.');
         return;
       }
-      setClassGroups((prev) =>
-        prev.map((g) => ({
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: w.classGroups.map((g) => ({
           ...g,
           assignments: g.assignments.filter((a) => a.odevId !== odevId),
-        }))
-      );
+        })),
+      }));
       setStatusNotice('Ödev silindi.');
     },
-    [authFetch, authMode, setErrorMessage, setStatusNotice]
+    [authFetch, authMode, mutateDemoWorld, setErrorMessage, setStatusNotice]
   );
 
   const submitAssignment = useCallback(
@@ -2876,11 +3398,12 @@ export function useTimeCoach() {
         setStatusNotice('Ödev yanıtın öğretmenine iletildi.');
         return;
       }
-      const submission = {
+      const studentId = profile?.id ?? 1;
+      const submission: ClassAssignmentSubmission = {
         cevapId: Date.now(),
         odevId: params.odevId,
-        ogrenciUserId: profile?.id ?? 1,
-        ogrenciAdSoyad: profile?.adSoyad ?? 'Öğrenci',
+        ogrenciUserId: studentId,
+        ogrenciAdSoyad: profile?.adSoyad ?? 'Deniz Yılmaz',
         cevapMetni: params.cevapMetni ?? null,
         cevapDosyaUrl: params.cevapDosyaUrl ?? null,
         cevapDosyaAdi: params.cevapDosyaAdi ?? null,
@@ -2888,17 +3411,24 @@ export function useTimeCoach() {
         ogretmenGeriBildirimi: null,
         createdAt: new Date().toISOString(),
       };
-      setClassGroups((prev) =>
-        prev.map((g) => ({
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: w.classGroups.map((g) => ({
           ...g,
-          assignments: g.assignments.map((a) =>
-            a.odevId === params.odevId ? { ...a, mySubmission: submission } : a
-          ),
-        }))
-      );
+          assignments: g.assignments.map((a) => {
+            if (a.odevId !== params.odevId) return a;
+            const others = (a.submissions ?? []).filter((s) => s.ogrenciUserId !== studentId);
+            return {
+              ...a,
+              mySubmission: submission,
+              submissions: [submission, ...others],
+            };
+          }),
+        })),
+      }));
       setStatusNotice('Ödev yanıtın öğretmenine iletildi.');
     },
-    [authFetch, authMode, profile?.adSoyad, profile?.id]
+    [authFetch, authMode, mutateDemoWorld, profile?.adSoyad, profile?.id]
   );
 
   const gradeSubmission = useCallback(
@@ -2922,8 +3452,9 @@ export function useTimeCoach() {
         setStatusNotice('Not ve geri bildirim kaydedildi.');
         return;
       }
-      setClassGroups((prev) =>
-        prev.map((g) => ({
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: w.classGroups.map((g) => ({
           ...g,
           assignments: g.assignments.map((a) => ({
             ...a,
@@ -2937,11 +3468,11 @@ export function useTimeCoach() {
                 : s
             ),
           })),
-        }))
-      );
+        })),
+      }));
       setStatusNotice('Not ve geri bildirim kaydedildi.');
     },
-    [authFetch, authMode, setErrorMessage, setStatusNotice]
+    [authFetch, authMode, mutateDemoWorld, setErrorMessage, setStatusNotice]
   );
 
   const controlRoomTimer = useCallback(
@@ -3061,8 +3592,9 @@ export function useTimeCoach() {
         setStatusNotice('Sınıf duyurusu sabitlendi.');
         return;
       }
-      setClassGroups((prev) =>
-        prev.map((g) =>
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: w.classGroups.map((g) =>
           g.grupId === params.grupId
             ? {
                 ...g,
@@ -3081,11 +3613,11 @@ export function useTimeCoach() {
                 ],
               }
             : g
-        )
-      );
+        ),
+      }));
       setStatusNotice('Sınıf duyurusu sabitlendi.');
     },
-    [authFetch, authMode, profile?.adSoyad, setErrorMessage, setStatusNotice]
+    [authFetch, authMode, mutateDemoWorld, profile?.adSoyad, setErrorMessage, setStatusNotice]
   );
 
   const deleteClassAnnouncement = useCallback(
@@ -3098,18 +3630,19 @@ export function useTimeCoach() {
         setClassGroups(res.groups ?? []);
         return;
       }
-      setClassGroups((prev) =>
-        prev.map((g) =>
+      mutateDemoWorld((w) => ({
+        ...w,
+        classGroups: w.classGroups.map((g) =>
           g.grupId === grupId
             ? {
                 ...g,
                 announcements: (g.announcements ?? []).filter((a) => a.duyuruId !== duyuruId),
               }
             : g
-        )
-      );
+        ),
+      }));
     },
-    [authFetch, authMode, setErrorMessage]
+    [authFetch, authMode, mutateDemoWorld, setErrorMessage]
   );
 
   // Akademik Araç Seti aksiyonları (Deneme Sınavları, Yanlış Kutusu, Müfredat, Sınav Takvimi)
@@ -3171,6 +3704,8 @@ export function useTimeCoach() {
       dersAdi: string;
       konu: string;
       hataNedeni: MistakeReason;
+      zorlukSeviyesi?: MistakeDifficulty;
+      ipucu?: string | null;
       notMetni: string;
       gorselUrl?: string | null;
     }) => {
@@ -3178,16 +3713,99 @@ export function useTimeCoach() {
         id: `mistake-${Date.now()}`,
         ...input,
       });
+      const matchedTopic = matchCurriculumTopicForMistake(
+        input.dersAdi,
+        input.konu,
+        profile?.sinifDuzeyi,
+        profile?.hedefSinav
+      );
       persistAcademicState((prev) => ({
         ...prev,
         mistakeCards: [card, ...prev.mistakeCards],
+        ...(matchedTopic
+          ? {
+              curriculumStatus: {
+                ...prev.curriculumStatus,
+                [matchedTopic.id]: 'tekrar_gerekli',
+              },
+            }
+          : {}),
       }));
       setStatusNotice(
-        `Yanlış soru kaydedildi; ilk tekrar tarihi ${card.nextReviewDate} olarak ayarlandı.`
+        matchedTopic
+          ? `Yanlış soru kaydedildi (${card.nextReviewDate} tekrarı) ve "${matchedTopic.konu}" müfredat haritasında "Tekrar Gerekli" olarak işaretlendi.`
+          : `Yanlış soru kaydedildi; ilk tekrar tarihi ${card.nextReviewDate} olarak ayarlandı.`
       );
       return card;
     },
-    [persistAcademicState, setStatusNotice]
+    [persistAcademicState, profile?.hedefSinav, profile?.sinifDuzeyi, setStatusNotice]
+  );
+
+  // Özellik 2: Fotoğraftan Otomatik Yanlış Kutusu Çıkarımı
+  const extractMistakeCardFromMedia = useCallback(
+    async (params: {
+      mediaMimeType?: string | null;
+      mediaBase64?: string | null;
+      hintText?: string;
+      fileName?: string;
+    }): Promise<MistakeExtractionResult> => {
+      setErrorMessage(null);
+      if (authMode === 'supabase') {
+        const res = await authFetch('/api/coach/extract-mistake', {
+          method: 'POST',
+          body: JSON.stringify({
+            mediaMimeType: params.mediaMimeType ?? undefined,
+            mediaBase64: params.mediaBase64 ?? undefined,
+            hintText: params.hintText,
+            fileName: params.fileName,
+          }),
+        });
+        return res.extraction as MistakeExtractionResult;
+      }
+
+      if (!activeAiConnection) {
+        return buildHeuristicMistakeExtractionFromHint({
+          hintText: params.hintText,
+          fileName: params.fileName,
+          sinifDuzeyi: profile?.sinifDuzeyi,
+          hedefSinav: profile?.hedefSinav,
+        });
+      }
+
+      const res = await fetch('/api/coach/extract-mistake-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: activeAiConnection.saglayici,
+          model: activeAiConnection.seciliModel,
+          apiKey: demoRawApiKey ?? '',
+          useServerKey: Boolean(activeAiConnection.useServerKey),
+          mediaMimeType: params.mediaMimeType ?? undefined,
+          mediaBase64: params.mediaBase64 ?? undefined,
+          hintText: params.hintText,
+          fileName: params.fileName,
+          sinifDuzeyi: profile?.sinifDuzeyi,
+          hedefSinav: profile?.hedefSinav,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        extraction?: MistakeExtractionResult;
+        error?: string;
+      };
+      if (!res.ok || !json.extraction) {
+        throw new Error(json.error || 'Soru fotoğrafı analiz edilemedi.');
+      }
+      return json.extraction;
+    },
+    [
+      activeAiConnection,
+      authFetch,
+      authMode,
+      demoRawApiKey,
+      profile?.hedefSinav,
+      profile?.sinifDuzeyi,
+      setErrorMessage,
+    ]
   );
 
   const advanceMistakeCard = useCallback(
@@ -3267,17 +3885,25 @@ export function useTimeCoach() {
       blocks?: StudyBlock[];
       summary?: string;
     }) => {
-      if (payload.profile) {
-        setProfile(payload.profile);
-      }
-      if (payload.blocks) {
-        setBlocks(payload.blocks);
+      if (authMode === 'demo' && profile?.rol === 'ogrenci') {
+        mutateDemoWorld((w) => ({
+          ...w,
+          ...(payload.profile ? { studentProfile: payload.profile } : {}),
+          ...(payload.blocks ? { studentBlocks: payload.blocks } : {}),
+        }));
+      } else {
+        if (payload.profile) {
+          setProfile(payload.profile);
+        }
+        if (payload.blocks) {
+          setBlocks(payload.blocks);
+        }
       }
       if (payload.summary) {
         setStatusNotice(payload.summary);
       }
     },
-    []
+    [authMode, mutateDemoWorld, profile?.rol]
   );
 
   return {
@@ -3298,12 +3924,14 @@ export function useTimeCoach() {
     approvedParents,
     linkedStudents,
     teacherStats,
+    teacherMicroInterventions,
     guideMessages,
     presetMessages,
     focusRooms,
     classGroups,
     academicState,
     goalContract,
+    parentTeacherMessages,
     showOnboardingWizard,
     setShowOnboardingWizard,
     analysis,
@@ -3329,8 +3957,11 @@ export function useTimeCoach() {
     addStudyBlock,
     updateStudyBlock,
     removeStudyBlock,
+    applyAutopilotPlan,
     completeFocusSession,
     resolveParentFocusApproval,
+    approveParentRecoveryPlan,
+    deliverContractReward,
     testAiConnection,
     loadNvidiaModels,
     saveAiConnection,
@@ -3366,6 +3997,9 @@ export function useTimeCoach() {
     deleteGroup,
     removeStudentFromGroup,
     fetchTeacherPilotStatsForGroup,
+    fetchTeacherStudentDetail,
+    assignTeacherStudyBlocks,
+    sendParentTeacherMessage,
     joinGroupByCode,
     createAssignment,
     updateAssignment,
@@ -3378,6 +4012,7 @@ export function useTimeCoach() {
     deleteTrialExam,
     updateTargetNet,
     addMistakeCard,
+    extractMistakeCardFromMedia,
     advanceMistakeCard,
     deleteMistakeCard,
     scheduleMistakeReviewBlock,

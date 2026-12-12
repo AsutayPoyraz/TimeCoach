@@ -2,7 +2,7 @@
 // 2030 Eğitim Vizyonu üst gezinme çubuğu: Marka ikonu, kapsül sekme navigasyonu,
 // paylaşılan Açık/Koyu Mod & Aa erişilebilirlik kontrolleri ve birincil eylem düğmesi.
 
-import { Calendar, Download, SlidersHorizontal, Sparkles, Timer, User, Users, WifiOff } from 'lucide-react';
+import { Calendar, Download, SlidersHorizontal, Sparkles, Timer, User, Users } from 'lucide-react';
 import type { UserRole } from '../types/timecoach';
 import { ThemeA11yControls } from './ThemeA11yControls';
 
@@ -16,7 +16,6 @@ interface TopNavProps {
   focusRunning: boolean;
   canInstallPwa?: boolean;
   onInstallPwa?: () => void;
-  isOnline?: boolean;
 }
 
 const STUDENT_NAV_ITEMS: Array<{
@@ -41,7 +40,6 @@ export function TopNav({
   focusRunning,
   canInstallPwa = false,
   onInstallPwa,
-  isOnline = true,
 }: TopNavProps) {
   const navItems: Array<{ id: ActiveTab; label: string; compactSuffix?: string }> =
     role === 'ogrenci'
@@ -147,17 +145,6 @@ export function TopNav({
             </button>
           </div>
         </div>
-        {!isOnline && (
-          <div
-            role="status"
-            className="border-t border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-[11px] font-semibold text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/35 dark:text-amber-200"
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
-              Çevrimdışı mod: Kayıtlı programın ve çalışma kartların yerelde kullanılabilir.
-            </span>
-          </div>
-        )}
       </header>
 
       {/* Mobil sabit alt sekme çubuğu (< 768px, başparmak dostu 5 sekme) */}

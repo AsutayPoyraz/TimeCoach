@@ -1,8 +1,9 @@
 // src/components/AiCoachPanel.tsx
 // Gemini Live (Sesli AI Koç) + Birleşik Metin Sohbeti + 100 Hazır Soru + Son 7 Gün Analizi.
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  Activity,
   Calendar,
   Check,
   Clock,
@@ -26,6 +27,8 @@ import type {
   CoachLog,
   FocusSession,
   GuideMessage,
+  MistakeDifficulty,
+  MistakeExtractionResult,
   MistakeReason,
   PresetMessage,
   StudyBlock,
@@ -45,6 +48,7 @@ import {
 } from '../utils/phase4Features';
 import { formatDateTime24h } from '../utils/timeFormat';
 import { build30DayHeatmap } from '../utils/academicFeatures';
+import { recommendIdealBlockForSubject } from '../utils/smartFeatures';
 import { useGeminiLiveCoach } from '../hooks/useGeminiLiveCoach';
 import { QuestionSolverCard } from './QuestionSolverCard';
 
@@ -112,9 +116,17 @@ interface AiCoachPanelProps {
     dersAdi: string;
     konu: string;
     hataNedeni: MistakeReason;
+    zorlukSeviyesi?: MistakeDifficulty;
+    ipucu?: string | null;
     notMetni: string;
     gorselUrl?: string | null;
   }) => unknown;
+  onExtractMistakeCard?: (params: {
+    mediaMimeType?: string | null;
+    mediaBase64?: string | null;
+    hintText?: string;
+    fileName?: string;
+  }) => Promise<MistakeExtractionResult>;
 }
 
 const TRIGGER_LABELS: Record<CoachLog['tetikleyiciDurum'], string> = {
@@ -173,6 +185,7 @@ export function AiCoachPanel({
   onOpenSettings,
   onAskQuestion,
   onAddMistakeCard,
+  onExtractMistakeCard,
 }: AiCoachPanelProps) {
   const [chatInput, setChatInput] = useState('');
   const [liveTextInput, setLiveTextInput] = useState('');
@@ -502,6 +515,16 @@ export function AiCoachPanel({
     setVoiceCommandText('');
   };
 
+  const xrayRecommendation = useMemo(() => {
+    const firstWaiting = blocks.find((b) => b.durum === 'bekliyor') ?? blocks[0];
+    return recommendIdealBlockForSubject({
+      dersAdi: firstWaiting?.dersAdi || 'Matematik',
+      sessions,
+      blocks,
+      profile,
+    });
+  }, [blocks, profile, sessions]);
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -514,6 +537,38 @@ export function AiCoachPanel({
           </h1>
         </div>
       </div>
+
+      {/* Özellik 3: Dikkat Röntgeni İdeal Blok Süresi Önerisi */}
+      <section
+        aria-label="Dikkat Röntgeni ideal blok önerisi"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/75 px-4 py-3 text-xs dark:border-sky-500/35 dark:bg-[#102538]"
+      >
+        <div className="flex items-start gap-2.5 text-sky-950 dark:text-sky-100">
+          <Activity className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300" aria-hidden="true" />
+          <span>
+            <strong className="font-semibold">Kişisel Dikkat Röntgeni:</strong>{' '}
+            {xrayRecommendation.bannerText}
+          </span>
+        </div>
+        {blocks.some((b) => b.durum === 'bekliyor') && (
+          <button
+            type="button"
+            onClick={() => {
+              const nextBlk = blocks.find((b) => b.durum === 'bekliyor');
+              if (nextBlk) {
+                onStartFocus({
+                  ...nextBlk,
+                  sureDk: xrayRecommendation.sureDk,
+                  molaDk: xrayRecommendation.molaDk,
+                });
+              }
+            }}
+            className="min-h-[36px] shrink-0 rounded-lg bg-sky-800 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-900"
+          >
+            Önerilen Süreyle Odaklan ({xrayRecommendation.sureDk} dk)
+          </button>
+        )}
+      </section>
 
       {/* 5.1 Sesli Komutla Hızlı Program Güncellemesi */}
       <section
@@ -1137,6 +1192,7 @@ export function AiCoachPanel({
         lastModelUsed={lastModelUsed}
         onAskQuestion={onAskQuestion}
         onAddMistakeCard={onAddMistakeCard}
+        onExtractMistakeCard={onExtractMistakeCard}
         onOpenSettings={onOpenSettings}
       />
 

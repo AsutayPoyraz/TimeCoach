@@ -6,7 +6,7 @@ export type AiProviderName = 'nvidia' | 'gemini' | 'groq' | 'evren';
 export type FocusSoundType = 'sessiz' | 'yagmur' | 'kafe' | 'sinav_ortami';
 export type ParentApprovalStatus = 'bekliyor' | 'onaylandi' | 'reddedildi' | 'onay_gerekmiyor';
 export type BlockStatus = 'bekliyor' | 'tamamlandi' | 'atlandi';
-export type BlockSource = 'kural_motoru' | 'ai_oneri' | 'manuel';
+export type BlockSource = 'kural_motoru' | 'ai_oneri' | 'manuel' | 'ogretmen';
 export type CoachTrigger = 'pasif_gun' | 'basari' | 'dusuk_odak' | 'program_optimizasyon';
 export type CoachFeedback = 'kabul_etti' | 'ertele' | 'begenmedi';
 
@@ -135,7 +135,22 @@ export interface ParentGoalContract {
   veliNotu: string;
   ogrenciOnayi: boolean;
   veliOnayi: boolean;
+  odulHedefi?: string | null;
+  odulTeslimEdildi?: boolean;
+  odulTeslimTarihi?: string | null;
   updatedAt: string;
+}
+
+export interface ParentRecoveryProposal {
+  id: string;
+  ogrenciUserId: number;
+  missedCount: number;
+  dersAdi: string;
+  konuNotu: string;
+  baslangicZamani: string;
+  sureDk: number;
+  roiNetPerHour: number;
+  summaryText: string;
 }
 
 export interface ParentStudentSummary {
@@ -153,6 +168,8 @@ export interface ParentStudentSummary {
   haftalikHedefTamamlanmaYuzdesi?: number;
   toplamDikkatUyarisi?: number;
   dikkatTrendi?: 'iyilesiyor' | 'stabil' | 'artiyor';
+  dikkatRontgeniOzeti?: string | null;
+  onerilenTelafiPlani?: ParentRecoveryProposal | null;
   sonDenemeOzeti?: {
     sinavAdi: string;
     sinavTipi: TrialExamType;
@@ -169,6 +186,7 @@ export interface ParentStudentSummary {
   }>;
   goalContract?: ParentGoalContract | null;
   gunlukOdakTrendi?: ParentDailyFocusPoint[];
+  mufredatOzeti?: CurriculumProgressSummary | null;
   haftalikBloklar: Array<{
     blockId: number;
     dersAdi: string;
@@ -177,6 +195,77 @@ export interface ParentStudentSummary {
     gerceklesenSureDk?: number | null;
     durum: BlockStatus;
   }>;
+}
+
+export interface CurriculumSubjectProgress {
+  dersAdi: string;
+  toplamKonu: number;
+  tamamlananKonu: number;
+  calisilanKonu: number;
+  tekrarGerekliKonu: number;
+  yuzde: number;
+}
+
+export interface CurriculumProgressSummary {
+  trackLabel: string;
+  toplamKonu: number;
+  tamamlananKonu: number;
+  calisilanKonu: number;
+  tekrarGerekliKonu: number;
+  genelYuzde: number;
+  dersBazli: CurriculumSubjectProgress[];
+  sonKonular: Array<{
+    id: string;
+    dersAdi: string;
+    konu: string;
+    durum: CurriculumTopicStatus;
+  }>;
+}
+
+export interface ParentTeacherMessage {
+  mesajId: number;
+  gonderenRol: 'veli' | 'ogretmen';
+  gonderenAdSoyad: string;
+  ogrenciUserId?: number | null;
+  ogrenciAdSoyad?: string | null;
+  baslik?: string | null;
+  icerik: string;
+  createdAt: string;
+}
+
+export interface TeacherStudentDetail {
+  ogrenciUserId: number;
+  adSoyad: string;
+  sinifDuzeyi: string;
+  hedefSinav: string;
+  gunlukHedefDk: number;
+  toplamOdakDakika: number;
+  tamamlananBlokSayisi: number;
+  bekleyenBlokSayisi: number;
+  haftalikBloklar: Array<{
+    blockId: number;
+    dersAdi: string;
+    konuNotu: string | null;
+    baslangicZamani: string;
+    sureDk: number;
+    durum: BlockStatus;
+    kaynak: BlockSource;
+  }>;
+  sonDenemeOzeti?: ParentStudentSummary['sonDenemeOzeti'];
+  yanlisKutusuOzeti?: {
+    toplamKart: number;
+    tekrariGelenKart: number;
+    pekistirilenKart: number;
+    sonKartlar: Array<{
+      id: string;
+      dersAdi: string;
+      konu: string;
+      stage: number;
+      nextReviewDate: string;
+    }>;
+  } | null;
+  mufredatOzeti?: CurriculumProgressSummary | null;
+  dikkatRontgeniOzeti?: string | null;
 }
 
 export interface TeacherPilotStats {
@@ -209,9 +298,11 @@ export interface FocusSession {
   sessionId: number;
   blockId: number;
   userId: number;
+  dersAdi?: string | null;
   hedefSureDk: number;
   gerceklesenSure: number;
   gerceklesenSaniye: number;
+  molaVerilenDk?: number;
   engellenenUygulamaSayisi: number;
   kesintiNedeni: string | null;
   veliOnayDurumu: ParentApprovalStatus;
@@ -434,11 +525,15 @@ export type MistakeReason =
   | 'zaman_yonetimi'
   | 'yorum_hatasi';
 
+export type MistakeDifficulty = 'kolay' | 'orta' | 'zor';
+
 export interface MistakeCard {
   id: string;
   dersAdi: string;
   konu: string;
   hataNedeni: MistakeReason;
+  zorlukSeviyesi?: MistakeDifficulty;
+  ipucu?: string | null;
   notMetni: string;
   gorselUrl?: string | null;
   stage: 0 | 1 | 2 | 3; // 0: 3 gün, 1: 7 gün, 2: 21 gün, 3: Pekiştirildi
@@ -484,5 +579,110 @@ export interface AcademicToolkitState {
   curriculumStatus: Record<string, CurriculumTopicStatus>;
   examEvents: ExamCalendarEvent[];
   hedefNet?: number | null;
+}
+
+export interface SubjectRoiScore {
+  dersAdi: string;
+  konu: string;
+  roiNetPerHour: number;
+  priorityScore: number;
+  missedCount: number;
+  pendingMistakesCount: number;
+  examGapScore: number;
+  suggestedDurationDk: number;
+  reason: string;
+}
+
+export interface AutopilotPlanSlot {
+  id: string;
+  dersAdi: string;
+  konuNotu: string;
+  baslangicZamani: string;
+  sureDk: number;
+  molaDk: number;
+  roiNetPerHour: number;
+  estimatedNetGain: number;
+  reason: string;
+}
+
+export interface AutopilotPlanPreview {
+  slots: AutopilotPlanSlot[];
+  scores: SubjectRoiScore[];
+  totalEstimatedNetGain: number;
+  missedBlocksCount: number;
+  dueMistakesCount: number;
+  emptyReason?: string;
+}
+
+export interface TeacherMicroIntervention {
+  id: string;
+  grupId: number;
+  grupAdi: string;
+  dersAdi: string;
+  konu: string;
+  studentIds: number[];
+  studentNames: string[];
+  studentCount: number;
+  recommendedDurationDk: number;
+  suggestedTitle: string;
+  reason: string;
+}
+
+export interface MistakeExtractionResult {
+  dersAdi: string;
+  konu: string;
+  hataNedeni: MistakeReason;
+  zorlukSeviyesi: MistakeDifficulty;
+  ipucu: string;
+  notMetni: string;
+  matchedTopicId?: string | null;
+  matchedTopicLabel?: string | null;
+  source: 'ai' | 'heuristic';
+  modelUsed?: string;
+}
+
+export interface FocusXraySubjectInsight {
+  dersAdi: string;
+  sessionsCount: number;
+  avgFocusedMin: number;
+  avgDropoffMin: number;
+  totalWarnings: number;
+  recommendedBlockDk: number;
+  recommendedBreakDk: number;
+  insightText: string;
+}
+
+export interface FocusXrayHourBucket {
+  slotLabel: string;
+  startHour: number;
+  focusedMinutes: number;
+  sessionsCount: number;
+  warningCount: number;
+  efficiencyScore: number;
+  intensity: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface FocusXrayReport {
+  unlocked: boolean;
+  sessionsCount: number;
+  minSessionsRequired: number;
+  peakWindowLabel: string;
+  peakEfficiencyScore: number;
+  overallSummary: string;
+  parentSummaryText: string;
+  subjectInsights: FocusXraySubjectInsight[];
+  hourBuckets: FocusXrayHourBucket[];
+}
+
+export interface ContractRewardProgress {
+  targetDk: number;
+  actualDk: number;
+  remainingDk: number;
+  pct: number;
+  isGoalReached: boolean;
+  odulHedefi: string;
+  odulTeslimEdildi: boolean;
+  odulTeslimTarihi: string | null;
+  canParentDeliver: boolean;
 }
 

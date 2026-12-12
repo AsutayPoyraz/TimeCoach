@@ -17,31 +17,44 @@ import {
   users,
   veliHedefSozlesmeleri,
   veliOgrenciBaglantilari,
+  veliOgretmenMesajlari,
 } from './schema.ts';
 import type { GeneratedBlockDraft } from '../utils/planner.ts';
 import { decryptApiKey, encryptApiKey, maskApiKey } from '../lib/crypto.ts';
 import { computeParentSummaryFromData } from '../utils/guide.ts';
 import {
   computeParentWeeklyMetrics,
+  isMistakeReviewDue,
   summarizeTrialExams,
 } from '../utils/academicFeatures.ts';
+import {
+  computeCurriculumProgressSummary,
+  resolveEffectiveWeeklyGoal,
+} from '../utils/crossRoleSync.ts';
 import {
   buildParentBlocksWithActualDuration,
   buildParentDailyFocusTrend,
 } from '../utils/phase3Features.ts';
+import {
+  analyzeFocusRhythm,
+  buildParentRecoveryProposal,
+} from '../utils/smartFeatures.ts';
 import { maskEmailAddress } from '../utils/security.ts';
 import type {
   AcademicToolkitState,
   AiProviderName,
   ApiConnectionInfo,
+  BlockSource,
   BlockStatus,
   CoachFeedback,
   CoachTrigger,
   FocusSession,
   ParentGoalContract,
   ParentStudentSummary,
+  ParentTeacherMessage,
   StudyBlock,
   TeacherPilotStats,
+  TeacherStudentDetail,
 } from '../types/timecoach.ts';
 
 export async function getUserWorkspaceData(userId: number) {
@@ -261,6 +274,7 @@ export async function recordFocusSession(params: {
   hedefSureDk: number;
   gerceklesenSure: number;
   gerceklesenSaniye: number;
+  molaVerilenDk?: number;
   engellenenUygulamaSayisi: number;
   kesintiNedeni: string | null;
   veliOnayDurumu?: 'bekliyor' | 'onaylandi' | 'reddedildi' | 'onay_gerekmiyor';
@@ -290,6 +304,7 @@ export async function recordFocusSession(params: {
         hedefSureDk: params.hedefSureDk,
         gerceklesenSure: params.gerceklesenSure,
         gerceklesenSaniye: params.gerceklesenSaniye,
+        molaVerilenDk: Math.max(0, Math.round(params.molaVerilenDk ?? 0)),
         engellenenUygulamaSayisi: params.engellenenUygulamaSayisi,
         kesintiNedeni: params.kesintiNedeni,
         veliOnayDurumu: params.veliOnayDurumu ?? 'onaylandi',
@@ -870,6 +885,7 @@ export async function getLinkedStudentsForParent(
         hedefSureDk: s.hedefSureDk,
         gerceklesenSure: s.gerceklesenSure,
         gerceklesenSaniye: s.gerceklesenSaniye,
+        molaVerilenDk: s.molaVerilenDk ?? 0,
         engellenenUygulamaSayisi: s.engellenenUygulamaSayisi,
         kesintiNedeni: s.kesintiNedeni,
         veliOnayDurumu: (s.veliOnayDurumu as FocusSession['veliOnayDurumu']) ?? 'onaylandi',
@@ -884,7 +900,35 @@ export async function getLinkedStudentsForParent(
         sessions,
         blocks,
       });
+      const effectiveWeeklyGoal = resolveEffectiveWeeklyGoal({
+        gunlukHedefDk: student.gunlukHedefDk,
+        goalContract,
+        fallbackWeeklyGoalDk: weeklyMetrics.haftalikHedefDk,
+      });
+      const effectiveCompletionPct = Math.min(
+        100,
+        Math.max(0, Math.round((stats.toplamOdakDakika / effectiveWeeklyGoal) * 100))
+      );
       const examSummary = toolkit ? summarizeTrialExams(toolkit.trialExams) : null;
+      const mufredatOzeti = toolkit
+        ? computeCurriculumProgressSummary({
+            sinifDuzeyi: student.sinifDuzeyi,
+            hedefSinav: student.hedefSinav,
+            curriculumStatus: toolkit.curriculumStatus,
+          })
+        : computeCurriculumProgressSummary({
+            sinifDuzeyi: student.sinifDuzeyi,
+            hedefSinav: student.hedefSinav,
+            curriculumStatus: {},
+          });
+
+      const xray = analyzeFocusRhythm({ sessions, blocks });
+      const recoveryProposal = buildParentRecoveryProposal({
+        ogrenciUserId: student.id,
+        blocks,
+        sessions,
+        academicState: toolkit,
+      });
 
       summaries.push({
         baglantiId: link.baglantiId,
@@ -895,6 +939,10 @@ export async function getLinkedStudentsForParent(
         gunlukHedefDk: student.gunlukHedefDk,
         ...stats,
         ...weeklyMetrics,
+        haftalikHedefDk: effectiveWeeklyGoal,
+        haftalikHedefTamamlanmaYuzdesi: effectiveCompletionPct,
+        dikkatRontgeniOzeti: xray.parentSummaryText,
+        onerilenTelafiPlani: recoveryProposal,
         sonDenemeOzeti:
           examSummary && examSummary.latestExam
             ? {
@@ -918,6 +966,7 @@ export async function getLinkedStudentsForParent(
           blocks,
           sessions,
         }),
+        mufredatOzeti,
         haftalikBloklar: buildParentBlocksWithActualDuration({
           blocks: visibleBlocks,
           sessions,
@@ -1149,6 +1198,9 @@ export async function getGoalContractByStudent(
       veliNotu: row.veliNotu,
       ogrenciOnayi: row.ogrenciOnayi,
       veliOnayi: row.veliOnayi,
+      odulHedefi: row.odulHedefi ?? null,
+      odulTeslimEdildi: Boolean(row.odulTeslimEdildi),
+      odulTeslimTarihi: row.odulTeslimTarihi ? row.odulTeslimTarihi.toISOString() : null,
       updatedAt: (row.updatedAt ?? new Date()).toISOString(),
     };
   } catch (error) {
@@ -1166,11 +1218,13 @@ export async function upsertGoalContract(params: {
   veliNotu?: string;
   ogrenciOnayi?: boolean;
   veliOnayi?: boolean;
+  odulHedefi?: string | null;
+  odulTeslimEdildi?: boolean;
 }): Promise<ParentGoalContract> {
   const existing = await getGoalContractByStudent(params.ogrenciUserId);
   const nextMinutes =
     typeof params.haftalikOdakHedefDk === 'number' && Number.isFinite(params.haftalikOdakHedefDk)
-      ? Math.max(60, Math.min(3500, Math.round(params.haftalikOdakHedefDk)))
+      ? Math.max(60, Math.min(4200, Math.round(params.haftalikOdakHedefDk)))
       : existing?.haftalikOdakHedefDk ?? 600;
   const nextBlocks =
     typeof params.haftalikBlokHedef === 'number' && Number.isFinite(params.haftalikBlokHedef)
@@ -1192,7 +1246,25 @@ export async function upsertGoalContract(params: {
     typeof params.veliOnayi === 'boolean'
       ? params.veliOnayi
       : existing?.veliOnayi ?? false;
+  const nextRewardTarget =
+    params.odulHedefi !== undefined
+      ? params.odulHedefi
+        ? params.odulHedefi.trim().slice(0, 140)
+        : null
+      : existing?.odulHedefi ?? null;
+  const nextDelivered =
+    typeof params.odulTeslimEdildi === 'boolean'
+      ? params.odulTeslimEdildi
+      : existing?.odulTeslimEdildi ?? false;
   const now = new Date();
+  const nextDeliveredAt =
+    params.odulTeslimEdildi === true && !existing?.odulTeslimEdildi
+      ? now
+      : params.odulTeslimEdildi === false
+      ? null
+      : existing?.odulTeslimTarihi
+      ? new Date(existing.odulTeslimTarihi)
+      : null;
 
   const saved = await db
     .insert(veliHedefSozlesmeleri)
@@ -1205,6 +1277,9 @@ export async function upsertGoalContract(params: {
       veliNotu: nextParentNote,
       ogrenciOnayi: nextStudentApproved,
       veliOnayi: nextParentApproved,
+      odulHedefi: nextRewardTarget,
+      odulTeslimEdildi: nextDelivered,
+      odulTeslimTarihi: nextDeliveredAt,
       updatedAt: now,
     })
     .onConflictDoUpdate({
@@ -1217,6 +1292,9 @@ export async function upsertGoalContract(params: {
         veliNotu: nextParentNote,
         ogrenciOnayi: nextStudentApproved,
         veliOnayi: nextParentApproved,
+        odulHedefi: nextRewardTarget,
+        odulTeslimEdildi: nextDelivered,
+        odulTeslimTarihi: nextDeliveredAt,
         updatedAt: now,
       },
     })
@@ -1232,7 +1310,325 @@ export async function upsertGoalContract(params: {
     veliNotu: row.veliNotu,
     ogrenciOnayi: row.ogrenciOnayi,
     veliOnayi: row.veliOnayi,
+    odulHedefi: row.odulHedefi ?? null,
+    odulTeslimEdildi: Boolean(row.odulTeslimEdildi),
+    odulTeslimTarihi: row.odulTeslimTarihi ? row.odulTeslimTarihi.toISOString() : null,
     updatedAt: (row.updatedAt ?? now).toISOString(),
   };
 }
+
+export async function approveParentRecoveryBlock(
+  parentUserId: number,
+  params: {
+    ogrenciUserId: number;
+    dersAdi: string;
+    konuNotu?: string;
+    baslangicZamani: string;
+    sureDk: number;
+  }
+) {
+  const linked = await isParentLinkedToStudent(parentUserId, params.ogrenciUserId);
+  if (!linked) {
+    return null;
+  }
+  const inserted = await createSingleBlock(params.ogrenciUserId, {
+    dersAdi: params.dersAdi.trim().slice(0, 80) || 'Matematik',
+    konuNotu: (params.konuNotu ?? '').trim().slice(0, 300) || `${params.dersAdi} Veli Onaylı Telafi`,
+    baslangicZamani: params.baslangicZamani,
+    sureDk: Math.max(20, Math.min(120, Math.round(params.sureDk || 45))),
+    molaDk: 10,
+    durum: 'bekliyor',
+    kaynak: 'ai_oneri',
+  });
+  return inserted;
+}
+
+// ==========================================
+// ÖĞRETMEN ÖĞRENCİ DETAY, BLOK ATAMA & VELİ-ÖĞRETMEN MESAJLAŞMA
+// ==========================================
+
+export async function getTeacherStudentDetail(
+  teacherUserId: number,
+  ogrenciUserId: number
+): Promise<TeacherStudentDetail | null> {
+  const ownedGroups = await db
+    .select({ grupId: sinifGruplari.grupId })
+    .from(sinifGruplari)
+    .where(eq(sinifGruplari.ogretmenUserId, teacherUserId));
+
+  if (ownedGroups.length === 0) return null;
+  const ownedIds = ownedGroups.map((g) => g.grupId);
+  const membership = await db
+    .select({ id: grupUyeleri.id })
+    .from(grupUyeleri)
+    .where(
+      and(
+        inArray(grupUyeleri.grupId, ownedIds),
+        eq(grupUyeleri.ogrenciUserId, ogrenciUserId)
+      )
+    )
+    .limit(1);
+
+  if (membership.length === 0) return null;
+
+  const studentRows = await db
+    .select()
+    .from(users)
+    .where(and(eq(users.id, ogrenciUserId), eq(users.rol, 'ogrenci')))
+    .limit(1);
+
+  if (studentRows.length === 0) return null;
+  const student = studentRows[0];
+
+  const [rawBlocks, rawSessions, toolkit] = await Promise.all([
+    db
+      .select()
+      .from(studyBlocks)
+      .where(eq(studyBlocks.userId, student.id))
+      .orderBy(studyBlocks.baslangicZamani),
+    db
+      .select()
+      .from(focusSessions)
+      .where(eq(focusSessions.userId, student.id))
+      .orderBy(desc(focusSessions.baslangicZamani)),
+    getUserAcademicToolkit(student.id),
+  ]);
+
+  const toplamOdakDakika = rawSessions.reduce((sum, s) => sum + Math.max(0, s.gerceklesenSure), 0);
+  const tamamlananBlokSayisi = rawBlocks.filter((b) => b.durum === 'tamamlandi').length;
+  const bekleyenBlokSayisi = rawBlocks.filter((b) => b.durum === 'bekliyor').length;
+  const examSummary = toolkit ? summarizeTrialExams(toolkit.trialExams) : null;
+  const mistakeCards = toolkit?.mistakeCards ?? [];
+
+  const mappedSessions: FocusSession[] = rawSessions.map((s) => ({
+    sessionId: s.sessionId,
+    blockId: s.blockId,
+    userId: s.userId,
+    hedefSureDk: s.hedefSureDk,
+    gerceklesenSure: s.gerceklesenSure,
+    gerceklesenSaniye: s.gerceklesenSaniye,
+    molaVerilenDk: s.molaVerilenDk ?? 0,
+    engellenenUygulamaSayisi: s.engellenenUygulamaSayisi,
+    kesintiNedeni: s.kesintiNedeni,
+    veliOnayDurumu: (s.veliOnayDurumu as FocusSession['veliOnayDurumu']) ?? 'onaylandi',
+    baslangicZamani: (s.baslangicZamani ?? new Date()).toISOString(),
+    bitisZamani: (s.bitisZamani ?? new Date()).toISOString(),
+  }));
+
+  const studentXray = analyzeFocusRhythm({
+    sessions: mappedSessions,
+    blocks: rawBlocks.map((b) => ({
+      blockId: b.blockId,
+      dersAdi: b.dersAdi,
+      baslangicZamani: b.baslangicZamani.toISOString(),
+      sureDk: b.sureDk,
+    })),
+  });
+
+  return {
+    ogrenciUserId: student.id,
+    adSoyad: student.adSoyad,
+    sinifDuzeyi: student.sinifDuzeyi,
+    hedefSinav: student.hedefSinav,
+    gunlukHedefDk: student.gunlukHedefDk,
+    toplamOdakDakika,
+    tamamlananBlokSayisi,
+    bekleyenBlokSayisi,
+    haftalikBloklar: rawBlocks.slice(-20).map((b) => ({
+      blockId: b.blockId,
+      dersAdi: b.dersAdi,
+      konuNotu: b.konuNotu,
+      baslangicZamani: b.baslangicZamani.toISOString(),
+      sureDk: b.sureDk,
+      durum: b.durum as BlockStatus,
+      kaynak: (b.kaynak as BlockSource) ?? 'kural_motoru',
+    })),
+    sonDenemeOzeti:
+      examSummary && examSummary.latestExam
+        ? {
+            sinavAdi: examSummary.latestExam.sinavAdi,
+            sinavTipi: examSummary.latestExam.sinavTipi,
+            tarih: examSummary.latestExam.tarih,
+            toplamNet: examSummary.latestTotalNet,
+            zayifDers: examSummary.weakestSubject,
+            hedefNet: toolkit?.hedefNet ?? null,
+          }
+        : null,
+    yanlisKutusuOzeti: {
+      toplamKart: mistakeCards.length,
+      tekrariGelenKart: mistakeCards.filter((c) => isMistakeReviewDue(c)).length,
+      pekistirilenKart: mistakeCards.filter((c) => c.stage >= 3).length,
+      sonKartlar: mistakeCards.slice(0, 4).map((c) => ({
+        id: c.id,
+        dersAdi: c.dersAdi,
+        konu: c.konu,
+        stage: c.stage,
+        nextReviewDate: c.nextReviewDate,
+      })),
+    },
+    mufredatOzeti: computeCurriculumProgressSummary({
+      sinifDuzeyi: student.sinifDuzeyi,
+      hedefSinav: student.hedefSinav,
+      curriculumStatus: toolkit?.curriculumStatus ?? {},
+    }),
+    dikkatRontgeniOzeti: studentXray.parentSummaryText,
+  };
+}
+
+export async function assignTeacherStudyBlocks(
+  teacherUserId: number,
+  params: {
+    grupId: number;
+    targetStudentUserId?: number | null;
+    dersAdi: string;
+    konuNotu?: string;
+    baslangicZamani: string;
+    sureDk: number;
+    molaDk?: number;
+  }
+): Promise<{ assignedCount: number } | null> {
+  const owned = await db
+    .select({ grupId: sinifGruplari.grupId })
+    .from(sinifGruplari)
+    .where(and(eq(sinifGruplari.grupId, params.grupId), eq(sinifGruplari.ogretmenUserId, teacherUserId)))
+    .limit(1);
+
+  if (owned.length === 0) return null;
+
+  const members = await db
+    .select({ ogrenciUserId: grupUyeleri.ogrenciUserId })
+    .from(grupUyeleri)
+    .where(eq(grupUyeleri.grupId, params.grupId));
+
+  const targetIds =
+    typeof params.targetStudentUserId === 'number'
+      ? members
+          .filter((m) => m.ogrenciUserId === params.targetStudentUserId)
+          .map((m) => m.ogrenciUserId)
+      : members.map((m) => m.ogrenciUserId);
+
+  if (targetIds.length === 0) return { assignedCount: 0 };
+
+  const startDate = new Date(params.baslangicZamani);
+  const safeSure = Math.max(15, Math.min(120, Math.round(params.sureDk || 45)));
+  const safeMola = Math.max(5, Math.min(30, Math.round(params.molaDk ?? 10)));
+  const cleanDers = params.dersAdi.trim().slice(0, 80);
+  const cleanKonu = (params.konuNotu ?? '').trim().slice(0, 300) || `${cleanDers} öğretmen ataması`;
+
+  await db.insert(studyBlocks).values(
+    targetIds.map((uid) => ({
+      userId: uid,
+      dersAdi: cleanDers,
+      konuNotu: cleanKonu,
+      baslangicZamani: startDate,
+      sureDk: safeSure,
+      molaDk: safeMola,
+      durum: 'bekliyor',
+      kaynak: 'ogretmen',
+    }))
+  );
+
+  return { assignedCount: targetIds.length };
+}
+
+export async function listParentTeacherMessagesForUser(params: {
+  userId: number;
+  rol: 'veli' | 'ogretmen';
+}): Promise<ParentTeacherMessage[]> {
+  let allowedStudentIds: number[] = [];
+
+  if (params.rol === 'veli') {
+    const links = await db
+      .select({ ogrenciUserId: veliOgrenciBaglantilari.ogrenciUserId })
+      .from(veliOgrenciBaglantilari)
+      .where(
+        and(
+          eq(veliOgrenciBaglantilari.veliUserId, params.userId),
+          eq(veliOgrenciBaglantilari.onayDurumu, 'onaylandi')
+        )
+      );
+    allowedStudentIds = links.map((l) => l.ogrenciUserId);
+  } else {
+    const groups = await db
+      .select({ grupId: sinifGruplari.grupId })
+      .from(sinifGruplari)
+      .where(eq(sinifGruplari.ogretmenUserId, params.userId));
+    if (groups.length > 0) {
+      const members = await db
+        .select({ ogrenciUserId: grupUyeleri.ogrenciUserId })
+        .from(grupUyeleri)
+        .where(inArray(grupUyeleri.grupId, groups.map((g) => g.grupId)));
+      allowedStudentIds = Array.from(new Set(members.map((m) => m.ogrenciUserId)));
+    }
+  }
+
+  const allMessages = await db
+    .select()
+    .from(veliOgretmenMesajlari)
+    .orderBy(desc(veliOgretmenMesajlari.createdAt))
+    .limit(80);
+
+  return allMessages
+    .filter(
+      (m) =>
+        m.gonderenUserId === params.userId ||
+        (m.ogrenciUserId !== null && allowedStudentIds.includes(m.ogrenciUserId))
+    )
+    .map((m) => ({
+      mesajId: m.mesajId,
+      gonderenRol: m.gonderenRol as 'veli' | 'ogretmen',
+      gonderenAdSoyad: m.gonderenAdSoyad,
+      ogrenciUserId: m.ogrenciUserId ?? null,
+      ogrenciAdSoyad: m.ogrenciAdSoyad ?? null,
+      baslik: m.baslik ?? null,
+      icerik: m.icerik,
+      createdAt: (m.createdAt ?? new Date()).toISOString(),
+    }));
+}
+
+export async function createParentTeacherMessage(params: {
+  gonderenUserId: number;
+  gonderenRol: 'veli' | 'ogretmen';
+  gonderenAdSoyad: string;
+  ogrenciUserId?: number | null;
+  ogrenciAdSoyad?: string | null;
+  baslik?: string | null;
+  icerik: string;
+}): Promise<ParentTeacherMessage> {
+  let resolvedStudentName = params.ogrenciAdSoyad?.trim() || null;
+  if (typeof params.ogrenciUserId === 'number' && !resolvedStudentName) {
+    const rows = await db
+      .select({ adSoyad: users.adSoyad })
+      .from(users)
+      .where(eq(users.id, params.ogrenciUserId))
+      .limit(1);
+    resolvedStudentName = rows[0]?.adSoyad ?? null;
+  }
+
+  const inserted = await db
+    .insert(veliOgretmenMesajlari)
+    .values({
+      gonderenUserId: params.gonderenUserId,
+      gonderenRol: params.gonderenRol,
+      gonderenAdSoyad: params.gonderenAdSoyad.trim().slice(0, 120),
+      ogrenciUserId: params.ogrenciUserId ?? null,
+      ogrenciAdSoyad: resolvedStudentName,
+      baslik: params.baslik ? params.baslik.trim().slice(0, 120) : null,
+      icerik: params.icerik.trim().slice(0, 1000),
+    })
+    .returning();
+
+  const row = inserted[0];
+  return {
+    mesajId: row.mesajId,
+    gonderenRol: row.gonderenRol as 'veli' | 'ogretmen',
+    gonderenAdSoyad: row.gonderenAdSoyad,
+    ogrenciUserId: row.ogrenciUserId ?? null,
+    ogrenciAdSoyad: row.ogrenciAdSoyad ?? null,
+    baslik: row.baslik ?? null,
+    icerik: row.icerik,
+    createdAt: (row.createdAt ?? new Date()).toISOString(),
+  };
+}
+
 

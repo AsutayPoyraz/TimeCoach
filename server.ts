@@ -13,8 +13,11 @@ import { deleteUserByUid, getOrCreateUser, updateUserProfile } from './src/db/us
 import {
   activateUserApiConnection,
   applyGuideMutations,
+  approveParentRecoveryBlock,
+  assignTeacherStudyBlocks,
   createCoachLog,
   createParentInviteCode,
+  createParentTeacherMessage,
   createSingleBlock,
   deleteParentLinkForParent,
   deleteParentLinkForStudent,
@@ -25,9 +28,11 @@ import {
   getLinkedStudentsForParent,
   getStudentParentLinks,
   getTeacherPilotStats,
+  getTeacherStudentDetail,
   getUserAcademicToolkit,
   getUserWorkspaceData,
   isParentLinkedToStudent,
+  listParentTeacherMessagesForUser,
   listUserApiConnections,
   recordFocusSession,
   redeemParentInviteCode,
@@ -88,13 +93,20 @@ import {
   mutateRoomTimerStateDb,
   removeGroupAnnouncementDb,
 } from './src/lib/roomAndClassStore.ts';
+import { createPool, hasDatabaseConfig } from './src/db/index.ts';
 import {
   checkAndIncrementDailyLimit,
+  extractMistakeFromImageWithProvider,
   fetchNvidiaModels,
   generateWithUserProviderDetailed,
   parseGuideJsonResponse,
+  ProviderApiError,
   testProviderConnection,
 } from './src/lib/aiProviders.ts';
+import {
+  buildHeuristicMistakeExtractionFromHint,
+  validateGoalContractInput,
+} from './src/utils/smartFeatures.ts';
 import {
   AI_PROVIDER_CATALOG,
   DEFAULT_LIVE_MODEL,
@@ -213,6 +225,7 @@ function serializeSession(row: {
   hedefSureDk: number;
   gerceklesenSure: number;
   gerceklesenSaniye: number;
+  molaVerilenDk?: number | null;
   engellenenUygulamaSayisi: number;
   kesintiNedeni: string | null;
   veliOnayDurumu?: string;
@@ -226,6 +239,7 @@ function serializeSession(row: {
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
+    molaVerilenDk: row.molaVerilenDk ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     veliOnayDurumu: (row.veliOnayDurumu as FocusSession['veliOnayDurumu']) ?? 'onaylandi',
@@ -676,6 +690,7 @@ async function startServer() {
         hedefSureDk,
         gerceklesenSure,
         gerceklesenSaniye,
+        molaVerilenDk,
         engellenenUygulamaSayisi,
         kesintiNedeni,
         completed,
@@ -720,6 +735,7 @@ async function startServer() {
         hedefSureDk: Math.max(1, Number(hedefSureDk || 50)),
         gerceklesenSure: Math.max(0, Number(gerceklesenSure || 0)),
         gerceklesenSaniye: Math.max(0, Number(gerceklesenSaniye || 0)),
+        molaVerilenDk: Math.max(0, Number(molaVerilenDk || 0)),
         engellenenUygulamaSayisi: Math.max(0, Number(engellenenUygulamaSayisi || 0)),
         kesintiNedeni: typeof kesintiNedeni === 'string' ? kesintiNedeni : null,
         veliOnayDurumu: linkedParents.length > 0 ? 'onaylandi' : 'onay_gerekmiyor',
@@ -1304,6 +1320,155 @@ async function startServer() {
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Soru yanıtlanamadı.';
       res.status(502).json({ error: msg });
+    }
+  });
+
+  // Özellik 2: Fotoğraftan Otomatik Yanlış Kutusu Kartı Çıkarımı (Oturumlu + Demo Önizleme)
+  app.post('/api/coach/extract-mistake', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
+      if (!enforceRole(user.rol, ['ogrenci'], res)) return;
+
+      const hintText = typeof req.body?.hintText === 'string' ? req.body.hintText.trim().slice(0, 400) : '';
+      const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName.trim().slice(0, 120) : '';
+      const mediaMime = req.body?.mediaMimeType;
+      const mediaBase64 = req.body?.mediaBase64;
+
+      let mediaPayload: { mimeType: string; base64Data: string } | null = null;
+      if (typeof mediaBase64 === 'string' && mediaBase64.length > 0) {
+        if (typeof mediaMime !== 'string' || !SAFE_MEDIA_MIMES.has(mediaMime)) {
+          res.status(400).json({ error: 'Yalnızca JPEG, PNG, WebP veya PDF dosyaları desteklenir.' });
+          return;
+        }
+        if (mediaBase64.length > 4_000_000) {
+          res.status(400).json({ error: 'Dosya boyutu çok büyük (en fazla ~2.8 MB).' });
+          return;
+        }
+        mediaPayload = { mimeType: mediaMime, base64Data: mediaBase64 };
+      }
+
+      if (!hintText && !mediaPayload) {
+        res.status(400).json({ error: 'Analiz için soru görseli veya açıklama metni ekleyin.' });
+        return;
+      }
+
+      const activeProvider = resolveEffectiveConnection(
+        await getActiveDecryptedApiConnection(user.id),
+        req.body
+      );
+
+      if (!activeProvider) {
+        const heuristic = buildHeuristicMistakeExtractionFromHint({
+          hintText,
+          fileName,
+          sinifDuzeyi: user.sinifDuzeyi,
+          hedefSinav: user.hedefSinav,
+        });
+        res.json({ extraction: heuristic });
+        return;
+      }
+
+      const rate = checkAndIncrementDailyLimit(`user:${user.id}`);
+      if (!rate.allowed) {
+        res.status(429).json({ error: 'Günlük AI kullanım limitine ulaşıldı.' });
+        return;
+      }
+
+      const extraction = await extractMistakeFromImageWithProvider({
+        provider: activeProvider.saglayici,
+        apiKey: activeProvider.apiKey,
+        model: activeProvider.seciliModel,
+        media: mediaPayload,
+        hintText,
+        sinifDuzeyi: user.sinifDuzeyi,
+        hedefSinav: user.hedefSinav,
+      });
+      mediaPayload = null;
+      res.json({ extraction });
+    } catch (error) {
+      if (error instanceof ProviderApiError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
+      res.status(502).json({
+        error: sanitizePublicErrorMessage(error, 'Soru görseli çözümlenemedi.'),
+      });
+    }
+  });
+
+  app.post('/api/coach/extract-mistake-preview', async (req, res) => {
+    try {
+      const hintText = typeof req.body?.hintText === 'string' ? req.body.hintText.trim().slice(0, 400) : '';
+      const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName.trim().slice(0, 120) : '';
+      const sinifDuzeyi = typeof req.body?.sinifDuzeyi === 'string' ? req.body.sinifDuzeyi : '11. Sınıf';
+      const hedefSinav = typeof req.body?.hedefSinav === 'string' ? req.body.hedefSinav : 'YKS';
+      const mediaMime = req.body?.mediaMimeType;
+      const mediaBase64 = req.body?.mediaBase64;
+
+      let mediaPayload: { mimeType: string; base64Data: string } | null = null;
+      if (typeof mediaBase64 === 'string' && mediaBase64.length > 0) {
+        if (typeof mediaMime !== 'string' || !SAFE_MEDIA_MIMES.has(mediaMime)) {
+          res.status(400).json({ error: 'Yalnızca JPEG, PNG, WebP veya PDF dosyaları desteklenir.' });
+          return;
+        }
+        if (mediaBase64.length > 4_000_000) {
+          res.status(400).json({ error: 'Dosya boyutu çok büyük (en fazla ~2.8 MB).' });
+          return;
+        }
+        mediaPayload = { mimeType: mediaMime, base64Data: mediaBase64 };
+      }
+
+      if (!hintText && !mediaPayload) {
+        res.status(400).json({ error: 'Analiz için soru görseli veya açıklama metni ekleyin.' });
+        return;
+      }
+
+      const provider = req.body?.provider as AiProviderName | undefined;
+      const model = typeof req.body?.model === 'string' ? req.body.model : null;
+      const rawApiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey : '';
+      const useServerKey = req.body?.useServerKey === true;
+
+      let effectiveKey = rawApiKey.trim();
+      if (provider === 'gemini' && useServerKey && !effectiveKey) {
+        effectiveKey = getConfiguredServerGeminiKey() ?? '';
+      }
+
+      if (!provider || !VALID_PROVIDERS.includes(provider) || !effectiveKey) {
+        const heuristic = buildHeuristicMistakeExtractionFromHint({
+          hintText,
+          fileName,
+          sinifDuzeyi,
+          hedefSinav,
+        });
+        res.json({ extraction: heuristic });
+        return;
+      }
+
+      const rate = checkAndIncrementDailyLimit(`demo:${req.ip || 'local'}`);
+      if (!rate.allowed) {
+        res.status(429).json({ error: 'Günlük demo AI limiti doldu.' });
+        return;
+      }
+
+      const extraction = await extractMistakeFromImageWithProvider({
+        provider,
+        apiKey: effectiveKey,
+        model,
+        media: mediaPayload,
+        hintText,
+        sinifDuzeyi,
+        hedefSinav,
+      });
+      mediaPayload = null;
+      res.json({ extraction });
+    } catch (error) {
+      if (error instanceof ProviderApiError) {
+        res.status(error.status).json({ error: error.message });
+        return;
+      }
+      res.status(502).json({
+        error: sanitizePublicErrorMessage(error, 'Soru görseli çözümlenemedi.'),
+      });
     }
   });
 
@@ -2497,6 +2662,18 @@ async function startServer() {
         }
       }
 
+      const checkContract = validateGoalContractInput({
+        haftalikOdakHedefDk:
+          typeof body.haftalikOdakHedefDk === 'number' ? body.haftalikOdakHedefDk : 600,
+        haftalikBlokHedef:
+          typeof body.haftalikBlokHedef === 'number' ? body.haftalikBlokHedef : 10,
+        odulHedefi: typeof body.odulHedefi === 'string' ? body.odulHedefi : undefined,
+      });
+      if (!checkContract.ok) {
+        res.status(400).json({ error: checkContract.error || 'Sözleşme bilgileri geçersiz.' });
+        return;
+      }
+
       const contract = await upsertGoalContract({
         ogrenciUserId: targetStudentId,
         ...(user.rol === 'veli' ? { veliUserId: user.id } : {}),
@@ -2518,12 +2695,184 @@ async function startServer() {
           user.rol === 'veli' && typeof body.veliOnayi === 'boolean'
             ? body.veliOnayi
             : undefined,
+        odulHedefi:
+          user.rol === 'veli' && body.odulHedefi !== undefined
+            ? typeof body.odulHedefi === 'string'
+              ? body.odulHedefi
+              : null
+            : undefined,
+        odulTeslimEdildi:
+          user.rol === 'veli' && typeof body.odulTeslimEdildi === 'boolean'
+            ? body.odulTeslimEdildi
+            : undefined,
       });
 
       res.json({ contract });
     } catch (error) {
       res.status(500).json({
         error: sanitizePublicErrorMessage(error, 'Hedef sözleşmesi kaydedilemedi.'),
+      });
+    }
+  });
+
+  // Özellik 1: Veli Telafi Bloğu Onayı
+  app.post('/api/parent/approve-recovery', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'veli@timecoach.app');
+      if (!enforceRole(user.rol, ['veli'], res)) return;
+      const { ogrenciUserId, dersAdi, konuNotu, baslangicZamani, sureDk } = req.body ?? {};
+      const parsedStudentId = Number(ogrenciUserId);
+      if (!Number.isInteger(parsedStudentId) || parsedStudentId <= 0) {
+        res.status(400).json({ error: 'Geçerli bir öğrenci seçiniz.' });
+        return;
+      }
+      if (typeof dersAdi !== 'string' || !dersAdi.trim()) {
+        res.status(400).json({ error: 'Telafi bloğu için ders adı zorunludur.' });
+        return;
+      }
+      if (typeof baslangicZamani !== 'string' || Number.isNaN(Date.parse(baslangicZamani))) {
+        res.status(400).json({ error: 'Geçerli bir tarih ve saat seçiniz.' });
+        return;
+      }
+      const created = await approveParentRecoveryBlock(user.id, {
+        ogrenciUserId: parsedStudentId,
+        dersAdi: dersAdi.trim(),
+        konuNotu: typeof konuNotu === 'string' ? konuNotu.trim() : undefined,
+        baslangicZamani,
+        sureDk: Number(sureDk || 45),
+      });
+      if (!created) {
+        res.status(403).json({ error: 'Bu öğrenci için telafi onay yetkiniz bulunmuyor.' });
+        return;
+      }
+      res.status(201).json({ block: serializeBlock(created) });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Telafi planı onaylanamadı.'),
+      });
+    }
+  });
+
+  // Öğretmen Öğrenci Detay Görünümü
+  app.get('/api/teacher/students/:ogrenciUserId/detail', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const ogrenciUserId = Number(req.params.ogrenciUserId);
+      if (!Number.isInteger(ogrenciUserId) || ogrenciUserId <= 0) {
+        res.status(400).json({ error: 'Geçersiz öğrenci kimliği.' });
+        return;
+      }
+      const detail = await getTeacherStudentDetail(user.id, ogrenciUserId);
+      if (!detail) {
+        res.status(404).json({ error: 'Öğrenci kaydı veya sınıf yetkisi bulunamadı.' });
+        return;
+      }
+      res.json({ detail });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Öğrenci detayı alınamadı.'),
+      });
+    }
+  });
+
+  // Öğretmen Haftalık Çalışma Bloğu / Program Atama (Öğrenci veya Tüm Sınıf)
+  app.post('/api/teacher/assign-blocks', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const { grupId, targetStudentUserId, dersAdi, konuNotu, baslangicZamani, sureDk, molaDk } =
+        req.body ?? {};
+      const parsedGrupId = Number(grupId);
+      if (!Number.isInteger(parsedGrupId) || parsedGrupId <= 0) {
+        res.status(400).json({ error: 'Geçerli bir sınıf grubu seçiniz.' });
+        return;
+      }
+      if (typeof dersAdi !== 'string' || !dersAdi.trim()) {
+        res.status(400).json({ error: 'Ders adı zorunludur.' });
+        return;
+      }
+      if (typeof baslangicZamani !== 'string' || Number.isNaN(Date.parse(baslangicZamani))) {
+        res.status(400).json({ error: 'Geçerli bir başlangıç tarihi ve saati seçiniz.' });
+        return;
+      }
+      const parsedTargetStudent =
+        targetStudentUserId === null || targetStudentUserId === undefined
+          ? null
+          : Number(targetStudentUserId);
+      if (parsedTargetStudent !== null && (!Number.isInteger(parsedTargetStudent) || parsedTargetStudent <= 0)) {
+        res.status(400).json({ error: 'Geçersiz hedef öğrenci kimliği.' });
+        return;
+      }
+      const result = await assignTeacherStudyBlocks(user.id, {
+        grupId: parsedGrupId,
+        targetStudentUserId: parsedTargetStudent,
+        dersAdi: dersAdi.trim(),
+        konuNotu: typeof konuNotu === 'string' ? konuNotu.trim() : undefined,
+        baslangicZamani,
+        sureDk: Number(sureDk || 45),
+        molaDk: molaDk !== undefined ? Number(molaDk) : 10,
+      });
+      if (!result) {
+        res.status(403).json({ error: 'Bu sınıf grubuna blok atama yetkiniz bulunmuyor.' });
+        return;
+      }
+      res.status(201).json({ assignedCount: result.assignedCount });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Çalışma bloğu atanamadı.'),
+      });
+    }
+  });
+
+  // Veli–Öğretmen Mesajlaşma / Bildirim Kutusu
+  app.get('/api/messages/parent-teacher', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['veli', 'ogretmen'], res)) return;
+      const messages = await listParentTeacherMessagesForUser({
+        userId: user.id,
+        rol: user.rol as 'veli' | 'ogretmen',
+      });
+      res.json({ messages });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Mesajlar alınamadı.'),
+      });
+    }
+  });
+
+  app.post('/api/messages/parent-teacher', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['veli', 'ogretmen'], res)) return;
+      const { ogrenciUserId, ogrenciAdSoyad, baslik, icerik } = req.body ?? {};
+      if (typeof icerik !== 'string' || !icerik.trim()) {
+        res.status(400).json({ error: 'Mesaj içeriği boş olamaz.' });
+        return;
+      }
+      const parsedStudentId =
+        ogrenciUserId === null || ogrenciUserId === undefined ? null : Number(ogrenciUserId);
+      if (user.rol === 'veli' && typeof parsedStudentId === 'number' && Number.isInteger(parsedStudentId)) {
+        const linked = await isParentLinkedToStudent(user.id, parsedStudentId);
+        if (!linked) {
+          res.status(403).json({ error: 'Yalnızca bağlı olduğunuz öğrenci hakkında mesaj gönderebilirsiniz.' });
+          return;
+        }
+      }
+      const message = await createParentTeacherMessage({
+        gonderenUserId: user.id,
+        gonderenRol: user.rol as 'veli' | 'ogretmen',
+        gonderenAdSoyad: user.adSoyad,
+        ogrenciUserId: Number.isInteger(parsedStudentId) ? parsedStudentId : null,
+        ogrenciAdSoyad: typeof ogrenciAdSoyad === 'string' ? ogrenciAdSoyad.trim().slice(0, 120) : null,
+        baslik: typeof baslik === 'string' ? baslik.trim().slice(0, 120) : null,
+        icerik: icerik.trim(),
+      });
+      res.status(201).json({ message });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Mesaj gönderilemedi.'),
       });
     }
   });
@@ -2548,6 +2897,20 @@ async function startServer() {
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
+  }
+
+  if (hasDatabaseConfig()) {
+    try {
+      const pool = createPool();
+      await pool.query(`
+        ALTER TABLE IF EXISTS focus_sessions ADD COLUMN IF NOT EXISTS mola_verilen_dk INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_hedefi TEXT;
+        ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_teslim_edildi BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_teslim_tarihi TIMESTAMPTZ;
+      `);
+    } catch (schemaErr) {
+      console.warn('[Schema Check] Ek kolon kontrolü atlandı:', schemaErr);
+    }
   }
 
   const liveCoachWss = createLiveCoachWebSocketServer();

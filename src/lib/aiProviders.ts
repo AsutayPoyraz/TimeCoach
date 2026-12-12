@@ -4,9 +4,15 @@
 // E2: 401/403, 429, 503/UNAVAILABLE ve 405 hata ayrımı + üstel geri çekilmeli (exponential backoff) yeniden deneme,
 // minimum token'lık bağlantı testi, NVIDIA dinamik model listesi ve çok modlu (görsel/PDF) desteği.
 
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import type { AiModelOption, AiProviderName, ScheduleOperation } from '../types/timecoach.ts';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import type {
+  AiModelOption,
+  AiProviderName,
+  MistakeExtractionResult,
+  ScheduleOperation,
+} from '../types/timecoach.ts';
 import { AI_PROVIDER_CATALOG, mergeNvidiaDynamicModels } from '../utils/aiCatalog.ts';
+import { parseAndValidateMistakeExtraction } from '../utils/smartFeatures.ts';
 
 // Kullanıcı başına günlük istek sayacı (kötüye kullanımı önlemek için)
 const DAILY_LIMIT_PER_USER = 60;
@@ -646,4 +652,168 @@ export function parseGuideJsonResponse(rawText: string): {
       operations: [],
     };
   }
+}
+
+/**
+ * Özellik 2: Soru fotoğrafı/metninden yapılandırılmış Yanlış Kutusu kartı çıkarımı.
+ * Gemini seçiliyse Type responseSchema ile zorunlu JSON döndürür.
+ */
+export async function extractMistakeFromImageWithProvider(params: {
+  provider: AiProviderName;
+  apiKey: string;
+  model?: string | null;
+  media?: {
+    mimeType: string;
+    base64Data: string;
+  } | null;
+  hintText?: string;
+  sinifDuzeyi?: string;
+  hedefSinav?: string;
+}): Promise<MistakeExtractionResult> {
+  const { provider, apiKey, model, media, hintText, sinifDuzeyi, hedefSinav } = params;
+  const chosenModel = resolveStrictProviderModel(provider, model);
+
+  if (!apiKey || apiKey.trim().length < 6) {
+    throw new ProviderApiError({
+      message: 'API anahtarı geçersiz, lütfen kontrol edin',
+      status: 401,
+      kind: 'AUTH_ERROR',
+      retryable: false,
+    });
+  }
+
+  if (media && provider !== 'gemini') {
+    throw new ProviderApiError({
+      message:
+        'Görsel soru analizi için lütfen Google Gemini sağlayıcısını seçin veya soruyu metin olarak girin.',
+      status: 400,
+      kind: 'BAD_REQUEST',
+      retryable: false,
+    });
+  }
+
+  const promptText = hintText?.trim()
+    ? `Öğrencinin yüklediği soru görselini/notunu incele. Ek bilgi: "${hintText.trim()}". Sınıf: ${sinifDuzeyi || 'Lise'}, Hedef: ${hedefSinav || 'YKS'}. Ders adını (Matematik, Fizik, Kimya, Biyoloji, Türkçe, Tarih, Coğrafya, Edebiyat vb.), alt konuyu, zorluk seviyesini ('kolay' | 'orta' | 'zor'), kısa çözüm ipucunu ve adım adım tam çözümü Türkçe üret.`
+    : `Öğrencinin yüklediği soru görselini analiz et. Sınıf: ${sinifDuzeyi || 'Lise'}, Hedef: ${hedefSinav || 'YKS'}. Ders adını, alt konuyu/kazanımı, olası hata nedenini, zorluk seviyesini ('kolay' | 'orta' | 'zor'), kısa çözüm ipucunu ve tam çözümü Türkçe üret.`;
+
+  if (provider === 'gemini') {
+    const useThinking = supportsGeminiThinkingLevel(chosenModel);
+    const ai = new GoogleGenAI({
+      apiKey: apiKey.trim(),
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const contents = media
+      ? [
+          {
+            role: 'user' as const,
+            parts: [
+              {
+                inlineData: {
+                  mimeType: media.mimeType,
+                  data: media.base64Data,
+                },
+              },
+              { text: promptText },
+            ],
+          },
+        ]
+      : promptText;
+
+    const { result } = await executeWithRetry(
+      async () => {
+        try {
+          const response = await ai.models.generateContent({
+            model: chosenModel,
+            contents,
+            config: {
+              systemInstruction:
+                'Sen Türk müfredatına (TYT/AYT/LGS) hakim bir eğitim koçusun. Yanıtını yalnızca tanımlı JSON şemasına uygun ve Türkçe olarak döndür.',
+              maxOutputTokens: useThinking ? 900 : 750,
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  dersAdi: { type: Type.STRING },
+                  konu: { type: Type.STRING },
+                  hataNedeni: {
+                    type: Type.STRING,
+                    enum: ['bilgi_eksigi', 'dikkat_hatasi', 'zaman_yonetimi', 'yorum_hatasi'],
+                  },
+                  zorlukSeviyesi: {
+                    type: Type.STRING,
+                    enum: ['kolay', 'orta', 'zor'],
+                  },
+                  ipucu: { type: Type.STRING },
+                  notMetni: { type: Type.STRING },
+                },
+                required: ['dersAdi', 'konu', 'hataNedeni', 'zorlukSeviyesi', 'ipucu', 'notMetni'],
+              },
+              ...(useThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+            },
+          });
+
+          const rawText = response.text?.trim();
+          if (!rawText) {
+            throw new ProviderApiError({
+              message: `${chosenModel} soru kartı çıkarımı için boş yanıt döndürdü.`,
+              status: 502,
+              kind: 'UNKNOWN',
+              retryable: false,
+            });
+          }
+
+          return {
+            rawText,
+            modelUsed: response.modelVersion?.trim() || chosenModel,
+          };
+        } catch (err) {
+          if (err instanceof ProviderApiError) throw err;
+          const rawMsg = err instanceof Error ? err.message : 'Bilinmeyen hata';
+          const statusCandidate = (err as { status?: number })?.status;
+          const classified = classifyProviderFailure({
+            status: statusCandidate,
+            rawMessage: rawMsg,
+            providerLabel: `Google Gemini (${chosenModel})`,
+          });
+          throw new ProviderApiError({
+            message: classified.userMessage,
+            status: classified.status,
+            kind: classified.kind,
+            retryable: classified.retryable,
+          });
+        }
+      },
+      { maxRetries: 2, baseDelayMs: 750 }
+    );
+
+    return parseAndValidateMistakeExtraction(result.rawText, {
+      sinifDuzeyi,
+      hedefSinav,
+      source: 'ai',
+      modelUsed: result.modelUsed,
+    });
+  }
+
+  // Metin tabanlı OpenAI uyumlu sağlayıcılar için JSON çıkarım
+  const { text, modelUsed } = await generateWithUserProviderDetailed({
+    provider,
+    apiKey,
+    model: chosenModel,
+    systemInstruction:
+      'YALNIZCA geçerli JSON döndür: {"dersAdi":"...","konu":"...","hataNedeni":"bilgi_eksigi|dikkat_hatasi|zaman_yonetimi|yorum_hatasi","zorlukSeviyesi":"kolay|orta|zor","ipucu":"...","notMetni":"..."}.',
+    userPrompt: promptText,
+    maxTokens: 700,
+  });
+
+  return parseAndValidateMistakeExtraction(text, {
+    sinifDuzeyi,
+    hedefSinav,
+    source: 'ai',
+    modelUsed,
+  });
 }

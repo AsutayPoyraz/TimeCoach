@@ -2,21 +2,29 @@
 // Veli rolü ana ekranı: A3 Odak oturumu kapatma onay istekleri (canlı WebSocket),
 // 6 haneli davet koduyla öğrenci bağlama ve haftalık ilerleme özeti.
 
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  Activity,
+  Award,
   BarChart3,
   BellRing,
   BookOpen,
   CalendarCheck2,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Download,
   FileSignature,
+  Gift,
+  GraduationCap,
   History,
   Link2,
   Loader2,
   Megaphone,
+  MessageSquare,
+  Pencil,
   Printer,
+  Send,
   ShieldCheck,
   TrendingDown,
   TrendingUp,
@@ -29,18 +37,21 @@ import type {
   FocusApprovalRequest,
   ParentGoalContract,
   ParentStudentSummary,
+  ParentTeacherMessage,
   UserProfile,
 } from '../types/timecoach';
 import {
   buildWeeklyProgressReportHtml,
   toYmdLocal,
 } from '../utils/academicFeatures';
+import { resolveEffectiveWeeklyGoal } from '../utils/crossRoleSync';
 import {
   classifyParentBlockStatus,
   summarizeParentBlocks,
 } from '../utils/metrics';
 import { resolveApprovalStudentName } from '../utils/parentSync';
 import { buildParentDailyFocusTrend } from '../utils/phase3Features';
+import { validateGoalContractInput } from '../utils/smartFeatures';
 import { formatDateTime24h, formatTime24h } from '../utils/timeFormat';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 
@@ -50,6 +61,7 @@ interface ParentDashboardViewProps {
   linkedStudents: ParentStudentSummary[];
   pendingFocusApprovals: FocusApprovalRequest[];
   approvalHistory?: FocusApprovalRequest[];
+  parentTeacherMessages?: ParentTeacherMessage[];
   isBusy: boolean;
   onRedeemCode: (code: string) => Promise<void>;
   onUnlinkStudent?: (baglantiId: number) => Promise<void>;
@@ -58,6 +70,14 @@ interface ParentDashboardViewProps {
     decision: 'onaylandi' | 'reddedildi',
     veliNotu?: string
   ) => Promise<void>;
+  onApproveRecoveryPlan?: (input: {
+    ogrenciUserId: number;
+    dersAdi: string;
+    konuNotu?: string;
+    baslangicZamani: string;
+    sureDk: number;
+  }) => Promise<void>;
+  onDeliverContractReward?: (ogrenciUserId: number) => Promise<void>;
   onResetDemo: () => void;
   onExportData: () => Promise<void>;
   onDeleteAccount: () => Promise<void>;
@@ -69,7 +89,15 @@ interface ParentDashboardViewProps {
     veliNotu?: string;
     ogrenciOnayi?: boolean;
     veliOnayi?: boolean;
+    odulHedefi?: string | null;
+    odulTeslimEdildi?: boolean;
   }) => Promise<ParentGoalContract>;
+  onSendParentTeacherMessage?: (params: {
+    ogrenciUserId?: number | null;
+    ogrenciAdSoyad?: string | null;
+    baslik?: string | null;
+    icerik: string;
+  }) => Promise<void>;
 }
 
 const TIME_FORMATTER = new Intl.DateTimeFormat('tr-TR', {
@@ -85,14 +113,18 @@ export function ParentDashboardView({
   linkedStudents,
   pendingFocusApprovals,
   approvalHistory = [],
+  parentTeacherMessages = [],
   isBusy,
   onRedeemCode,
   onUnlinkStudent,
   onResolveFocusApproval,
+  onApproveRecoveryPlan,
+  onDeliverContractReward,
   onResetDemo,
   onExportData,
   onDeleteAccount,
   onSaveGoalContract,
+  onSendParentTeacherMessage,
 }: ParentDashboardViewProps) {
   const [code, setCode] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -104,9 +136,15 @@ export function ParentDashboardView({
   );
   const [confirmUnlinkBaglantiId, setConfirmUnlinkBaglantiId] = useState<number | null>(null);
   const [unlinkingBaglantiId, setUnlinkingBaglantiId] = useState<number | null>(null);
+  const [messageTitle, setMessageTitle] = useState('');
+  const [messageBody, setMessageBody] = useState('');
+  const [messageError, setMessageError] = useState<string | null>(null);
+  const [messageSuccess, setMessageSuccess] = useState<string | null>(null);
+  const [isSendingMessage, setIsSendingMessage] = useState(false);
   const redeemLockRef = useRef(false);
   const resolveLockRef = useRef(false);
   const unlinkLockRef = useRef(false);
+  const messageLockRef = useRef(false);
 
   const pendingApprovals = pendingFocusApprovals.filter((r) => r.durum === 'bekliyor');
   const resolvedApprovalHistory = useMemo(
@@ -179,6 +217,36 @@ export function ParentDashboardView({
     } finally {
       resolveLockRef.current = false;
       setResolvingId(null);
+    }
+  };
+
+  const handleSendTeacherMessage = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!onSendParentTeacherMessage || messageLockRef.current || isSendingMessage) return;
+    setMessageError(null);
+    setMessageSuccess(null);
+    const trimmedBody = messageBody.trim();
+    if (trimmedBody.length < 3) {
+      setMessageError('Lütfen öğretmene iletilecek en az 3 karakterlik bir mesaj yazın.');
+      return;
+    }
+    messageLockRef.current = true;
+    setIsSendingMessage(true);
+    try {
+      await onSendParentTeacherMessage({
+        ogrenciUserId: activeStudent?.ogrenciUserId ?? null,
+        ogrenciAdSoyad: activeStudent?.adSoyad ?? null,
+        baslik: messageTitle.trim() || null,
+        icerik: trimmedBody,
+      });
+      setMessageTitle('');
+      setMessageBody('');
+      setMessageSuccess('Mesajınız öğretmenin bildirim kutusuna iletildi.');
+    } catch (err) {
+      setMessageError(err instanceof Error ? err.message : 'Mesaj gönderilemedi.');
+    } finally {
+      messageLockRef.current = false;
+      setIsSendingMessage(false);
     }
   };
 
@@ -522,9 +590,149 @@ export function ParentDashboardView({
             key={activeStudent.baglantiId}
             student={activeStudent}
             onSaveGoalContract={onSaveGoalContract}
+            onApproveRecoveryPlan={onApproveRecoveryPlan}
+            onDeliverContractReward={onDeliverContractReward}
           />
         </div>
       )}
+
+      {/* Veli ↔ Öğretmen Mesajlaşma / Bildirim Kutusu */}
+      <section
+        aria-label="Öğretmen ile mesajlaşma ve bildirim kutusu"
+        className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Öğretmen ile Mesajlaşma &amp; Bildirim Kutusu ({parentTeacherMessages.length})
+            </h2>
+          </div>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            Devamsızlık, ödev ve haftalık çalışma takibi koordinasyonu
+          </span>
+        </div>
+
+        {onSendParentTeacherMessage && (
+          <form
+            noValidate
+            onSubmit={handleSendTeacherMessage}
+            className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]"
+          >
+            <div className="grid gap-2 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="parent-msg-title"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Konu (Opsiyonel)
+                </label>
+                <input
+                  id="parent-msg-title"
+                  type="text"
+                  value={messageTitle}
+                  onChange={(e) => setMessageTitle(e.target.value)}
+                  placeholder="Örn: Haftalık Çalışma Durumu"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="parent-msg-body"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Öğretmene Mesaj{activeStudent ? ` (${activeStudent.adSoyad} hakkında)` : ''}
+                </label>
+                <div className="mt-1 flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="parent-msg-body"
+                    type="text"
+                    value={messageBody}
+                    onChange={(e) => {
+                      setMessageBody(e.target.value);
+                      if (messageError) setMessageError(null);
+                      if (messageSuccess) setMessageSuccess(null);
+                    }}
+                    placeholder="Örn: Bu hafta deneme sonrası eksik konular için ek blok planlayabilir miyiz?"
+                    className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSendingMessage}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
+                  >
+                    {isSendingMessage ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {isSendingMessage ? 'Gönderiliyor...' : 'Öğretmene Gönder'}
+                  </button>
+                </div>
+              </div>
+            </div>
+            {messageError && (
+              <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+                {messageError}
+              </p>
+            )}
+            {messageSuccess && (
+              <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-400">
+                {messageSuccess}
+              </p>
+            )}
+          </form>
+        )}
+
+        {parentTeacherMessages.length === 0 ? (
+          <p className="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
+            Henüz öğretmenle paylaşılan bir mesaj bulunmuyor.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
+            {parentTeacherMessages.map((msg) => {
+              const isFromTeacher = msg.gonderenRol === 'ogretmen';
+              return (
+                <div
+                  key={msg.mesajId}
+                  className="flex flex-col gap-1.5 px-4 py-3 text-xs dark:bg-[#07090d]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center rounded px-2 py-0.5 text-[10px] font-bold tracking-wide ${
+                          isFromTeacher
+                            ? 'bg-sky-800 text-white'
+                            : 'bg-emerald-800 text-white'
+                        }`}
+                      >
+                        {isFromTeacher ? 'Öğretmen' : 'Veli'}
+                      </span>
+                      <strong className="text-slate-900 dark:text-white">
+                        {msg.gonderenAdSoyad}
+                      </strong>
+                      {msg.ogrenciAdSoyad && (
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          · Öğrenci: {msg.ogrenciAdSoyad}
+                        </span>
+                      )}
+                      {msg.baslik && (
+                        <span className="font-semibold text-sky-800 dark:text-sky-300">
+                          · {msg.baslik}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                      {formatDateTime24h(msg.createdAt)}
+                    </span>
+                  </div>
+                  <p className="leading-relaxed text-slate-700 dark:text-slate-200">{msg.icerik}</p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <KvkkRightsPanel
         profile={profile}
@@ -540,6 +748,8 @@ export function ParentDashboardView({
 function ParentStudentCard({
   student,
   onSaveGoalContract,
+  onApproveRecoveryPlan,
+  onDeliverContractReward,
 }: {
   student: ParentStudentSummary;
   onSaveGoalContract?: (input: {
@@ -550,7 +760,17 @@ function ParentStudentCard({
     veliNotu?: string;
     ogrenciOnayi?: boolean;
     veliOnayi?: boolean;
+    odulHedefi?: string | null;
+    odulTeslimEdildi?: boolean;
   }) => Promise<ParentGoalContract>;
+  onApproveRecoveryPlan?: (input: {
+    ogrenciUserId: number;
+    dersAdi: string;
+    konuNotu?: string;
+    baslangicZamani: string;
+    sureDk: number;
+  }) => Promise<void>;
+  onDeliverContractReward?: (ogrenciUserId: number) => Promise<void>;
 }) {
   const counts = useMemo(
     () => summarizeParentBlocks({ blocks: student.haftalikBloklar }),
@@ -567,18 +787,75 @@ function ParentStudentCard({
   const [contractParentNote, setContractParentNote] = useState<string>(
     initialContract?.veliNotu ?? ''
   );
+  const [contractRewardGoal, setContractRewardGoal] = useState<string>(
+    initialContract?.odulHedefi ?? 'Hafta sonu 2 saat serbest zaman / film keyfi'
+  );
   const [contractParentApproved, setContractParentApproved] = useState<boolean>(
     initialContract?.veliOnayi ?? false
   );
   const [isSavingContract, setIsSavingContract] = useState(false);
+  const [isDeliveringReward, setIsDeliveringReward] = useState(false);
   const [contractNotice, setContractNotice] = useState<string | null>(null);
+  const [contractError, setContractError] = useState<string | null>(null);
   const contractLockRef = useRef(false);
+  const rewardLockRef = useRef(false);
 
-  const haftalikHedefDk =
-    student.haftalikHedefDk ?? Math.max(120, student.gunlukHedefDk * 7);
-  const haftalikTamamlanmaPct =
-    student.haftalikHedefTamamlanmaYuzdesi ??
-    Math.min(100, Math.round((student.toplamOdakDakika / haftalikHedefDk) * 100));
+  // Önerilen Telafi Planı düzenleme / onaylama durumu
+  const recoveryProposal = student.onerilenTelafiPlani ?? null;
+  const [isEditingRecovery, setIsEditingRecovery] = useState(false);
+  const [recDate, setRecDate] = useState(() =>
+    recoveryProposal
+      ? toYmdLocal(new Date(recoveryProposal.baslangicZamani))
+      : toYmdLocal(new Date())
+  );
+  const [recTime, setRecTime] = useState(() =>
+    recoveryProposal ? formatTime24h(recoveryProposal.baslangicZamani) : '14:00'
+  );
+  const [recSureDk, setRecSureDk] = useState<number>(recoveryProposal?.sureDk ?? 45);
+  const [isApprovingRecovery, setIsApprovingRecovery] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
+  const recoveryLockRef = useRef(false);
+
+  useEffect(() => {
+    if (recoveryProposal) {
+      setRecDate(toYmdLocal(new Date(recoveryProposal.baslangicZamani)));
+      setRecTime(formatTime24h(recoveryProposal.baslangicZamani));
+      setRecSureDk(recoveryProposal.sureDk);
+    }
+  }, [
+    recoveryProposal?.id,
+    recoveryProposal?.baslangicZamani,
+    recoveryProposal?.sureDk,
+  ]);
+
+  useEffect(() => {
+    if (student.goalContract) {
+      setContractGoalMin(student.goalContract.haftalikOdakHedefDk);
+      setContractGoalBlocks(student.goalContract.haftalikBlokHedef);
+      setContractParentNote(student.goalContract.veliNotu ?? '');
+      if (student.goalContract.odulHedefi !== undefined && student.goalContract.odulHedefi !== null) {
+        setContractRewardGoal(student.goalContract.odulHedefi);
+      }
+      setContractParentApproved(student.goalContract.veliOnayi);
+    }
+  }, [
+    student.goalContract,
+    student.goalContract?.haftalikOdakHedefDk,
+    student.goalContract?.haftalikBlokHedef,
+    student.goalContract?.veliNotu,
+    student.goalContract?.odulHedefi,
+    student.goalContract?.veliOnayi,
+  ]);
+
+  const haftalikHedefDk = resolveEffectiveWeeklyGoal({
+    gunlukHedefDk: student.gunlukHedefDk,
+    goalContract: student.goalContract,
+  });
+  const haftalikTamamlanmaPct = Math.min(
+    100,
+    Math.round((student.toplamOdakDakika / Math.max(1, haftalikHedefDk)) * 100)
+  );
 
   const totalWarnings = student.toplamDikkatUyarisi ?? 0;
   const trend = student.dikkatTrendi ?? 'stabil';
@@ -600,26 +877,103 @@ function ParentStudentCard({
     URL.revokeObjectURL(url);
   };
 
+  const handleApproveRecovery = async (useEdited: boolean) => {
+    if (!recoveryProposal || !onApproveRecoveryPlan || recoveryLockRef.current) return;
+    setRecoveryError(null);
+    setRecoveryNotice(null);
+
+    let isoTarget = recoveryProposal.baslangicZamani;
+    let duration = recoveryProposal.sureDk;
+    if (useEdited) {
+      const parsedDuration = Number(recSureDk);
+      if (!Number.isFinite(parsedDuration) || parsedDuration < 15 || parsedDuration > 120) {
+        setRecoveryError('Telafi süresi 15 ile 120 dakika arasında olmalıdır.');
+        return;
+      }
+      if (!recDate || !/^\d{4}-\d{2}-\d{2}$/.test(recDate)) {
+        setRecoveryError('Lütfen geçerli bir tarih seçin.');
+        return;
+      }
+      const [hh, mm] = recTime.split(':').map(Number);
+      const dt = new Date(`${recDate}T00:00:00`);
+      dt.setHours(Number.isFinite(hh) ? hh : 14, Number.isFinite(mm) ? mm : 0, 0, 0);
+      if (Number.isNaN(dt.getTime())) {
+        setRecoveryError('Lütfen geçerli bir tarih ve saat seçin.');
+        return;
+      }
+      isoTarget = dt.toISOString();
+      duration = Math.round(parsedDuration);
+    }
+
+    recoveryLockRef.current = true;
+    setIsApprovingRecovery(true);
+    try {
+      await onApproveRecoveryPlan({
+        ogrenciUserId: student.ogrenciUserId,
+        dersAdi: recoveryProposal.dersAdi,
+        konuNotu: recoveryProposal.konuNotu,
+        baslangicZamani: isoTarget,
+        sureDk: duration,
+      });
+      setIsEditingRecovery(false);
+      setRecoveryNotice(`${recoveryProposal.dersAdi} telafi bloğu öğrencinin programına eklendi.`);
+    } catch (err) {
+      setRecoveryError(err instanceof Error ? err.message : 'Telafi bloğu onaylanamadı.');
+    } finally {
+      recoveryLockRef.current = false;
+      setIsApprovingRecovery(false);
+    }
+  };
+
   const handleSaveContract = async (e: FormEvent) => {
     e.preventDefault();
     if (!onSaveGoalContract || contractLockRef.current) return;
+    setContractError(null);
+    setContractNotice(null);
+    const check = validateGoalContractInput({
+      haftalikOdakHedefDk: contractGoalMin,
+      haftalikBlokHedef: contractGoalBlocks,
+      odulHedefi: contractRewardGoal,
+    });
+    if (!check.ok) {
+      setContractError(check.error ?? 'Sözleşme alanlarını kontrol edin.');
+      return;
+    }
+
     contractLockRef.current = true;
     setIsSavingContract(true);
-    setContractNotice(null);
     try {
       await onSaveGoalContract({
         ogrenciUserId: student.ogrenciUserId,
-        haftalikOdakHedefDk: Number(contractGoalMin) || 600,
-        haftalikBlokHedef: Number(contractGoalBlocks) || 12,
+        haftalikOdakHedefDk: Math.round(Number(contractGoalMin)),
+        haftalikBlokHedef: Math.round(Number(contractGoalBlocks)),
         veliNotu: contractParentNote.trim(),
+        odulHedefi: contractRewardGoal.trim() || null,
         veliOnayi: contractParentApproved,
       });
-      setContractNotice('Haftalık hedef sözleşmesi başarıyla güncellendi.');
+      setContractNotice('Haftalık hedef sözleşmesi ve ödül tanımı başarıyla güncellendi.');
     } catch {
-      setContractNotice('Sözleşme kaydedilemedi, lütfen tekrar deneyin.');
+      setContractError('Sözleşme kaydedilemedi, lütfen tekrar deneyin.');
     } finally {
       contractLockRef.current = false;
       setIsSavingContract(false);
+    }
+  };
+
+  const handleDeliverRewardSafe = async () => {
+    if (!onDeliverContractReward || rewardLockRef.current || isDeliveringReward) return;
+    setContractError(null);
+    setContractNotice(null);
+    rewardLockRef.current = true;
+    setIsDeliveringReward(true);
+    try {
+      await onDeliverContractReward(student.ogrenciUserId);
+      setContractNotice('Ödül teslimi onaylandı ve öğrenci paneline yansıtıldı!');
+    } catch (err) {
+      setContractError(err instanceof Error ? err.message : 'Ödül teslimi kaydedilemedi.');
+    } finally {
+      rewardLockRef.current = false;
+      setIsDeliveringReward(false);
     }
   };
 
@@ -685,6 +1039,141 @@ function ParentStudentCard({
         </div>
       </div>
 
+      {/* Özellik 1: Veli İçin Tek Tıkla Onaylanabilir Önerilen Telafi Planı */}
+      {recoveryProposal && (
+        <section
+          aria-label="Önerilen telafi planı"
+          className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-3 dark:border-amber-500/35 dark:bg-[#161922]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <p className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-300">
+                <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+                Önerilen Telafi Planı (AI ROI Otopilotu)
+              </p>
+              <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                {recoveryProposal.summaryText}
+              </p>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                Planlanacak içerik: {recoveryProposal.konuNotu}
+              </p>
+            </div>
+
+            {onApproveRecoveryPlan && !isEditingRecovery && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={isApprovingRecovery}
+                  onClick={() => setIsEditingRecovery(true)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200"
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                  Düzenle
+                </button>
+                <button
+                  type="button"
+                  disabled={isApprovingRecovery}
+                  onClick={() => void handleApproveRecovery(false)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 disabled:opacity-60"
+                >
+                  {isApprovingRecovery ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {isApprovingRecovery ? 'Onaylanıyor...' : 'Onayla'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {isEditingRecovery && onApproveRecoveryPlan && (
+            <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-4 sm:items-end dark:border-[#252d3d] dark:bg-[#0d1017]">
+              <div>
+                <label
+                  htmlFor={`rec-date-${student.ogrenciUserId}`}
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Tarih
+                </label>
+                <input
+                  id={`rec-date-${student.ogrenciUserId}`}
+                  type="date"
+                  value={recDate}
+                  onChange={(e) => setRecDate(e.target.value)}
+                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor={`rec-time-${student.ogrenciUserId}`}
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Saat (24 Saat)
+                </label>
+                <input
+                  id={`rec-time-${student.ogrenciUserId}`}
+                  type="time"
+                  value={recTime}
+                  onChange={(e) => setRecTime(e.target.value)}
+                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor={`rec-sure-${student.ogrenciUserId}`}
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Süre (dk)
+                </label>
+                <input
+                  id={`rec-sure-${student.ogrenciUserId}`}
+                  type="number"
+                  min={15}
+                  max={120}
+                  value={recSureDk}
+                  onChange={(e) => setRecSureDk(Number(e.target.value))}
+                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isApprovingRecovery}
+                  onClick={() => {
+                    setIsEditingRecovery(false);
+                    setRecoveryError(null);
+                  }}
+                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="button"
+                  disabled={isApprovingRecovery}
+                  onClick={() => void handleApproveRecovery(true)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-900 disabled:opacity-60"
+                >
+                  {isApprovingRecovery && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  Güncelleyip Onayla
+                </button>
+              </div>
+            </div>
+          )}
+
+          {recoveryError && (
+            <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+              {recoveryError}
+            </p>
+          )}
+          {recoveryNotice && (
+            <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+              {recoveryNotice}
+            </p>
+          )}
+        </section>
+      )}
+
       {/* Madde 10: Haftalık Hedef İlerlemesi ve Dikkat Trendi */}
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2 dark:border-[#1f2633] dark:bg-[#07090d]">
@@ -749,6 +1238,12 @@ function ParentStudentCard({
               ? 'Son bloklarda sekme değiştirme sayısı artmış; çalışma ortamı düzeni önerilir.'
               : 'Çalışma oturumlarındaki dikkat uyarısı dengeli bir seyir izliyor.'}
           </p>
+          {student.dikkatRontgeniOzeti && (
+            <p className="flex items-start gap-1.5 rounded-lg border border-sky-200/80 bg-sky-50/70 px-2.5 py-2 text-[11px] font-medium text-sky-950 dark:border-sky-500/30 dark:bg-[#102538] dark:text-sky-100">
+              <Activity className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-700 dark:text-sky-300" aria-hidden="true" />
+              <span>{student.dikkatRontgeniOzeti}</span>
+            </p>
+          )}
         </div>
       </div>
 
@@ -937,6 +1432,66 @@ function ParentStudentCard({
         </div>
       )}
 
+      {/* Müfredat İlerlemesi (%) — Salt-Okunur */}
+      {student.mufredatOzeti && (
+        <div
+          aria-label="Müfredat ilerlemesi özeti"
+          className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-display text-sm font-semibold text-slate-900 dark:text-white">
+              <GraduationCap className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+              Müfredat İlerlemesi (%) · {student.mufredatOzeti.trackLabel}
+            </span>
+            <span className="font-mono-tabular text-xs font-bold text-sky-800 dark:text-sky-300">
+              %{student.mufredatOzeti.genelYuzde} ({student.mufredatOzeti.tamamlananKonu}/
+              {student.mufredatOzeti.toplamKonu} konu)
+            </span>
+          </div>
+
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-[#1f2633]">
+            <div
+              className="h-full rounded-full bg-emerald-600 transition-all duration-300 dark:bg-emerald-500"
+              style={{ width: `${student.mufredatOzeti.genelYuzde}%` }}
+            />
+          </div>
+
+          {student.mufredatOzeti.dersBazli.length > 0 && (
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {student.mufredatOzeti.dersBazli.map((subj) => (
+                <div
+                  key={subj.dersAdi}
+                  className="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5 dark:border-[#252d3d] dark:bg-[#11161f]"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {subj.dersAdi}
+                    </span>
+                    <span className="font-mono-tabular font-bold text-sky-800 dark:text-sky-300">
+                      %{subj.yuzde}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#1f2633]">
+                    <div
+                      className="h-full rounded-full bg-sky-600 dark:bg-sky-500"
+                      style={{ width: `${subj.yuzde}%` }}
+                    />
+                  </div>
+                  <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                    Bitti: {subj.tamamlananKonu}/{subj.toplamKonu} · Çalışılıyor: {subj.calisilanKonu}
+                    {subj.tekrarGerekliKonu > 0 ? ` · Tekrar: ${subj.tekrarGerekliKonu}` : ''}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            Salt-okunur görünüm: Öğrencinin kendi müfredat takip panelindeki konu durumu değişiklikleri anlık olarak buraya yansır.
+          </p>
+        </div>
+      )}
+
       {/* Madde 10: Veli-Öğrenci Haftalık Hedef Sözleşmesi */}
       {onSaveGoalContract && (
         <form
@@ -1015,6 +1570,27 @@ function ParentStudentCard({
 
           <div>
             <label
+              htmlFor={`contract-reward-${student.ogrenciUserId}`}
+              className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
+              <Gift className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+              Haftalık Ödül / Serbest Zaman Hedefi
+            </label>
+            <input
+              id={`contract-reward-${student.ogrenciUserId}`}
+              type="text"
+              value={contractRewardGoal}
+              onChange={(e) => {
+                setContractRewardGoal(e.target.value);
+                if (contractError) setContractError(null);
+              }}
+              placeholder="Örn: Hafta sonu 2 saat serbest zaman / sinema"
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
+            />
+          </div>
+
+          <div>
+            <label
               htmlFor={`contract-parent-note-${student.ogrenciUserId}`}
               className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
             >
@@ -1041,22 +1617,59 @@ function ParentStudentCard({
               <span>Veli olarak bu haftalık hedefleri ve şartları onaylıyorum</span>
             </label>
 
-            <button
-              type="submit"
-              disabled={isSavingContract}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 min-h-[40px]"
-            >
-              {isSavingContract ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            <div className="flex flex-wrap items-center gap-2">
+              {onDeliverContractReward && (
+                initialContract?.odulTeslimEdildi ? (
+                  <span className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">
+                    <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                    Ödül Teslim Edildi
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={
+                      isDeliveringReward || student.toplamOdakDakika < haftalikHedefDk
+                    }
+                    title={
+                      student.toplamOdakDakika < haftalikHedefDk
+                        ? `Öğrenci hedefi (%${haftalikTamamlanmaPct}) henüz %100'e ulaşmadı`
+                        : 'Haftalık ödülü onayla ve öğrenciye bildir'
+                    }
+                    onClick={() => void handleDeliverRewardSafe()}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isDeliveringReward ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {isDeliveringReward ? 'Onaylanıyor...' : 'Ödülü Onayla / Teslim Et'}
+                  </button>
+                )
               )}
-              {isSavingContract ? 'Kaydediliyor...' : 'Sözleşmeyi Kaydet'}
-            </button>
+
+              <button
+                type="submit"
+                disabled={isSavingContract}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 min-h-[40px]"
+              >
+                {isSavingContract ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {isSavingContract ? 'Kaydediliyor...' : 'Sözleşmeyi Kaydet'}
+              </button>
+            </div>
           </div>
 
+          {contractError && (
+            <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+              {contractError}
+            </p>
+          )}
           {contractNotice && (
-            <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-400">
+            <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-400">
               {contractNotice}
             </p>
           )}

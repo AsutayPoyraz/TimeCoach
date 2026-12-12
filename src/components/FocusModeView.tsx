@@ -3,7 +3,7 @@
 // C1 (Odak modunda canlı AI Koç: Metin, Kamera, PDF, Sesli STT/TTS) +
 // D2 (Akıllı Mola kilidi) + D3 (Odak sesleri: Yağmur, Kafe, Sınav Ortamı).
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -24,6 +24,8 @@ import type {
   FocusSession,
   FocusSoundType,
   MiniQuizResult,
+  MistakeDifficulty,
+  MistakeExtractionResult,
   MistakeReason,
   StudyBlock,
   UserProfile,
@@ -39,6 +41,7 @@ import { formatTimeWithSeconds24h } from '../utils/timeFormat';
 import { MiniQuizPanel } from './MiniQuizPanel';
 import { QuestionSolverCard } from './QuestionSolverCard';
 import { SmartBreakOverlay } from './SmartBreakOverlay';
+import { FocusXrayCard } from './FocusXrayCard';
 
 interface FocusModeViewProps {
   profile: UserProfile;
@@ -51,9 +54,11 @@ interface FocusModeViewProps {
   onSelectBlock: (block: StudyBlock) => void;
   onSessionSaved: (payload: {
     blockId: number;
+    dersAdi?: string | null;
     hedefSureDk: number;
     gerceklesenSure: number;
     gerceklesenSaniye: number;
+    molaVerilenDk?: number;
     engellenenUygulamaSayisi: number;
     kesintiNedeni: string | null;
     completed: boolean;
@@ -73,9 +78,17 @@ interface FocusModeViewProps {
     dersAdi: string;
     konu: string;
     hataNedeni: MistakeReason;
+    zorlukSeviyesi?: MistakeDifficulty;
+    ipucu?: string | null;
     notMetni: string;
     gorselUrl?: string | null;
   }) => unknown;
+  onExtractMistakeCard?: (params: {
+    mediaMimeType?: string | null;
+    mediaBase64?: string | null;
+    hintText?: string;
+    fileName?: string;
+  }) => Promise<MistakeExtractionResult>;
   onGenerateMiniQuiz?: (params: {
     dersAdi: string;
     konu: string;
@@ -115,6 +128,7 @@ export function FocusModeView({
   lastModelUsed,
   onAskQuestion,
   onAddMistakeCard,
+  onExtractMistakeCard,
   onGenerateMiniQuiz,
   onOpenAiSettings,
 }: FocusModeViewProps) {
@@ -139,7 +153,9 @@ export function FocusModeView({
 
   // D2: Akıllı Mola & Madde 5: Konu Pekiştirme Mini Quizi
   const [showSmartBreak, setShowSmartBreak] = useState(false);
+  const [breakSubjectName, setBreakSubjectName] = useState<string | undefined>(undefined);
   const [showMiniQuiz, setShowMiniQuiz] = useState(false);
+  const hasAutoCompletedRef = useRef(false);
 
   // Şeffaf tarayıcı sınırı bilgilendirmesi istendiğinde kapatılabilir ve geri açılabilir
   const [isBrowserNoticeDismissed, setIsBrowserNoticeDismissed] = useState<boolean>(() => {
@@ -167,6 +183,8 @@ export function FocusModeView({
   };
 
   const lastBlurTimestampRef = useRef<number>(0);
+  const pauseStartedAtRef = useRef<number | null>(null);
+  const pausedSecondsRef = useRef<number>(0);
 
   const waitingParentApproval = pendingFocusApprovals.find(
     (p) => p.durum === 'bekliyor'
@@ -175,12 +193,23 @@ export function FocusModeView({
   const prevBlockIdRef = useRef<number | null>(selectedBlock?.blockId ?? null);
   const prevSureDkRef = useRef<number>(selectedBlock?.sureDk ?? 50);
 
+  const collectTotalPausedMinutes = useCallback(() => {
+    let totalSec = pausedSecondsRef.current;
+    if (pauseStartedAtRef.current !== null) {
+      totalSec += Math.max(0, Math.round((Date.now() - pauseStartedAtRef.current) / 1000));
+    }
+    return Math.max(0, Math.round(totalSec / 60));
+  }, []);
+
   useEffect(() => {
     const nextId = selectedBlock?.blockId ?? null;
     const nextSureDk = selectedBlock?.sureDk ?? 50;
     if (prevBlockIdRef.current !== nextId) {
       prevBlockIdRef.current = nextId;
       prevSureDkRef.current = nextSureDk;
+      hasAutoCompletedRef.current = false;
+      pauseStartedAtRef.current = null;
+      pausedSecondsRef.current = 0;
       setIsRunning(false);
       setRemainingSeconds(nextSureDk * 60);
       setDistractionCount(0);
@@ -189,6 +218,7 @@ export function FocusModeView({
     } else if (prevSureDkRef.current !== nextSureDk) {
       prevSureDkRef.current = nextSureDk;
       if (!isRunning) {
+        hasAutoCompletedRef.current = false;
         setRemainingSeconds(nextSureDk * 60);
       }
     }
@@ -231,7 +261,9 @@ export function FocusModeView({
 
   // Süre sıfırlandığında otomatik kaydet ve Akıllı Molayı başlat
   useEffect(() => {
-    if (isRunning && remainingSeconds === 0 && selectedBlock) {
+    if (isRunning && remainingSeconds === 0 && selectedBlock && !hasAutoCompletedRef.current) {
+      hasAutoCompletedRef.current = true;
+      const completedSubject = selectedBlock.dersAdi;
       setIsRunning(false);
       const outcome = calculateSessionOutcome({
         targetMinutes: selectedBlock.sureDk,
@@ -240,14 +272,17 @@ export function FocusModeView({
       });
       void onSessionSaved({
         blockId: selectedBlock.blockId,
+        dersAdi: completedSubject,
+        molaVerilenDk: collectTotalPausedMinutes(),
         ...outcome,
       }).then((res) => {
         if (!res || res.status === 'saved') {
+          setBreakSubjectName(completedSubject);
           setShowSmartBreak(true);
         }
       });
     }
-  }, [distractionCount, isRunning, onSessionSaved, remainingSeconds, selectedBlock]);
+  }, [collectTotalPausedMinutes, distractionCount, isRunning, onSessionSaved, remainingSeconds, selectedBlock]);
 
   // Gerçek tarayıcı sekme değişimi (visibilitychange) ve pencere odak kaybı (blur) dinleyicisi
   useEffect(() => {
@@ -340,6 +375,7 @@ export function FocusModeView({
 
   const handleCompleteNow = async () => {
     if (!selectedBlock || isSaving) return;
+    const completedSubject = selectedBlock.dersAdi;
     setIsSaving(true);
     setIsRunning(false);
     try {
@@ -350,11 +386,14 @@ export function FocusModeView({
       });
       const res = await onSessionSaved({
         blockId: selectedBlock.blockId,
+        dersAdi: completedSubject,
+        molaVerilenDk: collectTotalPausedMinutes(),
         ...outcome,
         completed: true,
         requireParentApproval: hasLinkedParent,
       });
       if (!res || res.status === 'saved') {
+        setBreakSubjectName(completedSubject);
         setShowSmartBreak(true);
       }
     } finally {
@@ -365,12 +404,20 @@ export function FocusModeView({
   const handleResetTimer = () => {
     if (!selectedBlock || isRunning || isSaving) return;
     const snap = createResetFocusTimerSnapshot(selectedBlock.sureDk);
+    hasAutoCompletedRef.current = false;
+    pauseStartedAtRef.current = null;
+    pausedSecondsRef.current = 0;
     setIsRunning(snap.isRunning);
     setRemainingSeconds(snap.remainingSeconds);
     setDistractionCount(snap.distractionCount);
     setWarnings(snap.warnings);
     setShowEarlyStopModal(false);
   };
+
+  const handleFinishBreak = useCallback(() => {
+    setShowSmartBreak(false);
+    setBreakSubjectName(undefined);
+  }, []);
 
   const handleConfirmEarlyStop = async () => {
     if (!selectedBlock || isSaving) return;
@@ -385,6 +432,8 @@ export function FocusModeView({
       });
       await onSessionSaved({
         blockId: selectedBlock.blockId,
+        dersAdi: selectedBlock.dersAdi,
+        molaVerilenDk: collectTotalPausedMinutes(),
         ...outcome,
         completed: false,
         requireParentApproval: hasLinkedParent,
@@ -419,7 +468,10 @@ export function FocusModeView({
           )}
           <button
             type="button"
-            onClick={() => setShowSmartBreak(true)}
+            onClick={() => {
+              setBreakSubjectName(selectedBlock?.dersAdi);
+              setShowSmartBreak(true);
+            }}
             className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
           >
             Akıllı Mola Egzersizini Aç ({profile.molaSuresiDk} dk)
@@ -593,7 +645,21 @@ export function FocusModeView({
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
-                    onClick={() => setIsRunning((r) => !r)}
+                    onClick={() =>
+                      setIsRunning((r) => {
+                        const next = !r;
+                        if (!next) {
+                          pauseStartedAtRef.current = Date.now();
+                        } else if (pauseStartedAtRef.current !== null) {
+                          pausedSecondsRef.current += Math.max(
+                            0,
+                            Math.round((Date.now() - pauseStartedAtRef.current) / 1000)
+                          );
+                          pauseStartedAtRef.current = null;
+                        }
+                        return next;
+                      })
+                    }
                     className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[44px]"
                   >
                     {isRunning ? (
@@ -710,6 +776,7 @@ export function FocusModeView({
             lastModelUsed={lastModelUsed}
             onAskQuestion={onAskQuestion}
             onAddMistakeCard={onAddMistakeCard}
+            onExtractMistakeCard={onExtractMistakeCard}
             onOpenSettings={onOpenAiSettings}
           />
         </section>
@@ -809,14 +876,16 @@ export function FocusModeView({
               </div>
             )}
           </div>
+
+          <FocusXrayCard sessions={sessions} blocks={blocks} compact />
         </section>
       </div>
 
       <SmartBreakOverlay
         isOpen={showSmartBreak}
         durationMinutes={profile.molaSuresiDk || 10}
-        subjectName={selectedBlock?.dersAdi}
-        onFinishBreak={() => setShowSmartBreak(false)}
+        subjectName={breakSubjectName ?? selectedBlock?.dersAdi}
+        onFinishBreak={handleFinishBreak}
       />
 
       {onGenerateMiniQuiz && (

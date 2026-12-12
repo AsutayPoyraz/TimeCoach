@@ -12,6 +12,7 @@ import type {
   FocusSession,
   MiniQuizQuestion,
   MistakeCard,
+  MistakeDifficulty,
   MistakeReason,
   ParentStudentSummary,
   RoomTimerState,
@@ -379,6 +380,8 @@ export function createMistakeCard(params: {
   dersAdi: string;
   konu: string;
   hataNedeni: MistakeReason;
+  zorlukSeviyesi?: MistakeDifficulty;
+  ipucu?: string | null;
   notMetni: string;
   gorselUrl?: string | null;
   referenceDate?: Date;
@@ -390,6 +393,8 @@ export function createMistakeCard(params: {
     dersAdi: params.dersAdi.trim(),
     konu: params.konu.trim(),
     hataNedeni: params.hataNedeni,
+    ...(params.zorlukSeviyesi ? { zorlukSeviyesi: params.zorlukSeviyesi } : {}),
+    ...(params.ipucu ? { ipucu: params.ipucu.trim() } : {}),
     notMetni: params.notMetni.trim(),
     gorselUrl: params.gorselUrl ?? null,
     stage: 0,

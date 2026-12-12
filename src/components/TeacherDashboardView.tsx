@@ -2,13 +2,16 @@
 // Öğretmen rolü ana ekranı: Anonimleştirilmiş toplu pilot istatistikleri ve
 // D4 Sınıf / Dershane Grupları + Ödev Değerlendirme yönetimi.
 
-import { useEffect, useMemo, useState } from 'react';
-import { Download, Filter, Printer, ShieldCheck } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { CalendarPlus, Download, Filter, Loader2, MessageSquare, Printer, Send, ShieldCheck, Sparkles } from 'lucide-react';
 import type {
   AssignmentAiReviewResult,
   ClassAssignmentSubmission,
   ClassGroupSummary,
+  ParentTeacherMessage,
+  TeacherMicroIntervention,
   TeacherPilotStats,
+  TeacherStudentDetail,
   UserProfile,
 } from '../types/timecoach';
 import {
@@ -16,6 +19,7 @@ import {
   toYmdLocal,
 } from '../utils/academicFeatures';
 import { computeGroupFilteredTeacherStats } from '../utils/phase3Features';
+import { formatDateTime24h } from '../utils/timeFormat';
 import { ClassGroupsView } from './ClassGroupsView';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 
@@ -24,8 +28,26 @@ interface TeacherDashboardViewProps {
   authMode: 'supabase' | 'demo';
   isBusy: boolean;
   stats: TeacherPilotStats | null;
+  microInterventions?: TeacherMicroIntervention[];
   classGroups: ClassGroupSummary[];
+  parentTeacherMessages?: ParentTeacherMessage[];
   onSelectPilotGroupFilter?: (grupId?: number | 'all') => Promise<void>;
+  onFetchStudentDetail?: (ogrenciUserId: number) => Promise<TeacherStudentDetail | null>;
+  onAssignStudyBlocks?: (params: {
+    grupId: number;
+    targetStudentUserId?: number | null;
+    dersAdi: string;
+    konuNotu?: string;
+    baslangicZamani: string;
+    sureDk: number;
+    molaDk?: number;
+  }) => Promise<number>;
+  onSendParentTeacherMessage?: (params: {
+    ogrenciUserId?: number | null;
+    ogrenciAdSoyad?: string | null;
+    baslik?: string | null;
+    icerik: string;
+  }) => Promise<void>;
   onCreateGroup: (grupAdi: string) => Promise<void>;
   onUpdateGroup?: (grupId: number, grupAdi: string) => Promise<void>;
   onDeleteGroup?: (grupId: number) => Promise<void>;
@@ -81,8 +103,13 @@ export function TeacherDashboardView({
   authMode,
   isBusy,
   stats,
+  microInterventions = [],
   classGroups,
+  parentTeacherMessages = [],
   onSelectPilotGroupFilter,
+  onFetchStudentDetail,
+  onAssignStudyBlocks,
+  onSendParentTeacherMessage,
   onCreateGroup,
   onUpdateGroup,
   onDeleteGroup,
@@ -101,6 +128,61 @@ export function TeacherDashboardView({
   onAnalyzeAssignment,
 }: TeacherDashboardViewProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<number | 'all'>('all');
+  const [msgTargetStudentId, setMsgTargetStudentId] = useState<string>('');
+  const [msgTitle, setMsgTitle] = useState('');
+  const [msgBody, setMsgBody] = useState('');
+  const [msgError, setMsgError] = useState<string | null>(null);
+  const [msgSuccess, setMsgSuccess] = useState<string | null>(null);
+  const [isSendingMsg, setIsSendingMsg] = useState(false);
+  const [assigningInterventionId, setAssigningInterventionId] = useState<string | null>(null);
+  const [interventionNotice, setInterventionNotice] = useState<string | null>(null);
+  const [interventionError, setInterventionError] = useState<string | null>(null);
+  const msgLockRef = useRef(false);
+  const interventionLockRef = useRef(false);
+
+  const uniqueStudents = useMemo(() => {
+    const map = new Map<number, { userId: number; adSoyad: string }>();
+    for (const grp of classGroups) {
+      for (const m of grp.uyeler ?? []) {
+        if (!map.has(m.userId)) {
+          map.set(m.userId, { userId: m.userId, adSoyad: m.adSoyad });
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [classGroups]);
+
+  const handleSendMessageToParent = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!onSendParentTeacherMessage || msgLockRef.current || isSendingMsg) return;
+    setMsgError(null);
+    setMsgSuccess(null);
+    const trimmed = msgBody.trim();
+    if (trimmed.length < 3) {
+      setMsgError('Lütfen veliye iletilecek en az 3 karakterlik bir mesaj yazın.');
+      return;
+    }
+    const targetId = msgTargetStudentId ? Number(msgTargetStudentId) : uniqueStudents[0]?.userId ?? null;
+    const targetStudent = uniqueStudents.find((s) => s.userId === targetId) ?? null;
+    msgLockRef.current = true;
+    setIsSendingMsg(true);
+    try {
+      await onSendParentTeacherMessage({
+        ogrenciUserId: targetStudent?.userId ?? null,
+        ogrenciAdSoyad: targetStudent?.adSoyad ?? null,
+        baslik: msgTitle.trim() || null,
+        icerik: trimmed,
+      });
+      setMsgTitle('');
+      setMsgBody('');
+      setMsgSuccess('Bilgilendirme mesajı veli bildirim kutusuna iletildi.');
+    } catch (err) {
+      setMsgError(err instanceof Error ? err.message : 'Mesaj gönderilemedi.');
+    } finally {
+      msgLockRef.current = false;
+      setIsSendingMsg(false);
+    }
+  };
 
   useEffect(() => {
     if (
@@ -148,6 +230,42 @@ export function TeacherDashboardView({
     const nextId: number | 'all' = nextValue === 'all' ? 'all' : Number(nextValue);
     setSelectedGroupId(nextId);
     void onSelectPilotGroupFilter?.(nextId);
+  };
+
+  const visibleInterventions = useMemo(() => {
+    if (selectedGroupId === 'all') return microInterventions;
+    return microInterventions.filter((item) => item.grupId === selectedGroupId);
+  }, [microInterventions, selectedGroupId]);
+
+  const handleAssignMicroIntervention = async (item: TeacherMicroIntervention) => {
+    if (!onAssignStudyBlocks || interventionLockRef.current || assigningInterventionId) return;
+    setInterventionError(null);
+    setInterventionNotice(null);
+    interventionLockRef.current = true;
+    setAssigningInterventionId(item.id);
+    try {
+      const target = new Date();
+      target.setDate(target.getDate() + 1);
+      target.setHours(18, 0, 0, 0);
+      const count = await onAssignStudyBlocks({
+        grupId: item.grupId,
+        dersAdi: item.dersAdi,
+        konuNotu: item.suggestedTitle || `Mikro Müdahale Telafisi: ${item.konu}`,
+        baslangicZamani: target.toISOString(),
+        sureDk: item.recommendedDurationDk,
+        molaDk: 10,
+      });
+      setInterventionNotice(
+        `"${item.konu}" için ${item.grupAdi} grubuna (${count} öğrenci) ${item.recommendedDurationDk} dk telafi bloğu atandı.`
+      );
+    } catch (err) {
+      setInterventionError(
+        err instanceof Error ? err.message : 'Mikro müdahale bloğu atanamadı.'
+      );
+    } finally {
+      interventionLockRef.current = false;
+      setAssigningInterventionId(null);
+    }
   };
 
   const handleDownloadClassReport = () => {
@@ -210,7 +328,7 @@ export function TeacherDashboardView({
           <button
             type="button"
             onClick={handleDownloadClassReport}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-400 bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-slate-200 hover:border-slate-500 active:bg-slate-300 dark:border-slate-600 dark:bg-[#141c2b] dark:text-white dark:hover:bg-[#1b263b] dark:hover:border-slate-400 dark:active:bg-[#24324d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             Sınıf Raporu İndir
@@ -308,6 +426,90 @@ export function TeacherDashboardView({
         </>
       )}
 
+      {/* Özellik 1: Sınıf Yanlış Kutusu Kümeleme — Mikro Müdahale Önerisi */}
+      {visibleInterventions.length > 0 && (
+        <section
+          aria-label="Sınıf mikro müdahale önerileri"
+          className="rounded-xl border border-amber-300 bg-amber-50/50 p-6 space-y-4 dark:border-amber-500/35 dark:bg-[#14171f]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                Mikro Müdahale Önerisi (Ortak Yanlış Kutusu Kümeleri)
+              </h2>
+            </div>
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              Aynı konuda zorlanan öğrenciler otomatik gruplanır
+            </span>
+          </div>
+
+          {interventionError && (
+            <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+              {interventionError}
+            </p>
+          )}
+          {interventionNotice && (
+            <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+              {interventionNotice}
+            </p>
+          )}
+
+          <div className="grid gap-3 md:grid-cols-2">
+            {visibleInterventions.map((item) => {
+              const isAssigning = assigningInterventionId === item.id;
+              return (
+                <article
+                  key={item.id}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-[#252d3d] dark:bg-[#0d1017]"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-sky-800 dark:text-sky-300">
+                        {item.grupAdi} · {item.dersAdi}
+                      </span>
+                      <span className="rounded bg-amber-100 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                        {item.studentCount} öğrenci
+                      </span>
+                    </div>
+                    <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                      {item.konu}
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      Öğrenciler: {item.studentNames.join(', ')}
+                    </p>
+                    {item.reason && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {item.reason}
+                      </p>
+                    )}
+                  </div>
+                  {onAssignStudyBlocks && (
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        disabled={isAssigning || assigningInterventionId !== null}
+                        onClick={() => void handleAssignMicroIntervention(item)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 disabled:opacity-60"
+                      >
+                        {isAssigning ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        {isAssigning
+                          ? 'Atanıyor...'
+                          : `Gruba Telafi Bloğu Ata (${item.recommendedDurationDk} dk)`}
+                      </button>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* D4: Sınıf / Dershane Grupları ve Ödev Atama */}
       <ClassGroupsView
         role="ogretmen"
@@ -326,7 +528,171 @@ export function TeacherDashboardView({
         onDeleteAnnouncement={onDeleteAnnouncement}
         hasActiveAiProvider={hasActiveAiProvider}
         onAnalyzeAssignment={onAnalyzeAssignment}
+        onFetchStudentDetail={onFetchStudentDetail}
+        onAssignStudyBlocks={onAssignStudyBlocks}
       />
+
+      {/* Veli ↔ Öğretmen Mesajlaşma / Bildirim Kutusu */}
+      <section
+        aria-label="Veli mesajlaşma ve bildirim kutusu"
+        className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Veli Mesajlaşma &amp; Bildirim Kutusu ({parentTeacherMessages.length})
+            </h2>
+          </div>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            Velilerden gelen notları görüntüleyin ve öğrenci bazlı bilgilendirme gönderin
+          </span>
+        </div>
+
+        {onSendParentTeacherMessage && (
+          <form
+            noValidate
+            onSubmit={handleSendMessageToParent}
+            className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]"
+          >
+            <div className="grid gap-2 sm:grid-cols-4">
+              <div>
+                <label
+                  htmlFor="teacher-msg-student"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  İlgili Öğrenci
+                </label>
+                <select
+                  id="teacher-msg-student"
+                  value={msgTargetStudentId || String(uniqueStudents[0]?.userId ?? '')}
+                  onChange={(e) => setMsgTargetStudentId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
+                >
+                  {uniqueStudents.length === 0 ? (
+                    <option value="">Kayıtlı öğrenci yok</option>
+                  ) : (
+                    uniqueStudents.map((st) => (
+                      <option key={st.userId} value={String(st.userId)}>
+                        {st.adSoyad}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="teacher-msg-title"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Konu (Opsiyonel)
+                </label>
+                <input
+                  id="teacher-msg-title"
+                  type="text"
+                  value={msgTitle}
+                  onChange={(e) => setMsgTitle(e.target.value)}
+                  placeholder="Örn: Haftalık Tekrar Önerisi"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="teacher-msg-body"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Veliye Mesaj
+                </label>
+                <div className="mt-1 flex flex-col gap-2 sm:flex-row">
+                  <input
+                    id="teacher-msg-body"
+                    type="text"
+                    value={msgBody}
+                    onChange={(e) => {
+                      setMsgBody(e.target.value);
+                      if (msgError) setMsgError(null);
+                      if (msgSuccess) setMsgSuccess(null);
+                    }}
+                    placeholder="Örn: Deneme sonrası Matematik bloklarını artırdık, evde takip edebiliriz."
+                    className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSendingMsg}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
+                  >
+                    {isSendingMsg ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {isSendingMsg ? 'Gönderiliyor...' : 'Veliye Gönder'}
+                  </button>
+                </div>
+              </div>
+            </div>
+            {msgError && (
+              <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+                {msgError}
+              </p>
+            )}
+            {msgSuccess && (
+              <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-400">
+                {msgSuccess}
+              </p>
+            )}
+          </form>
+        )}
+
+        {parentTeacherMessages.length === 0 ? (
+          <p className="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
+            Henüz velilerden gelen veya gönderilen bir mesaj yok.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
+            {parentTeacherMessages.map((msg) => {
+              const isFromTeacher = msg.gonderenRol === 'ogretmen';
+              return (
+                <div
+                  key={msg.mesajId}
+                  className="flex flex-col gap-1.5 px-4 py-3 text-xs dark:bg-[#07090d]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center rounded px-2 py-0.5 text-[10px] font-bold tracking-wide ${
+                          isFromTeacher
+                            ? 'bg-sky-800 text-white'
+                            : 'bg-emerald-800 text-white'
+                        }`}
+                      >
+                        {isFromTeacher ? 'Öğretmen' : 'Veli'}
+                      </span>
+                      <strong className="text-slate-900 dark:text-white">
+                        {msg.gonderenAdSoyad}
+                      </strong>
+                      {msg.ogrenciAdSoyad && (
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          · Öğrenci: {msg.ogrenciAdSoyad}
+                        </span>
+                      )}
+                      {msg.baslik && (
+                        <span className="font-semibold text-sky-800 dark:text-sky-300">
+                          · {msg.baslik}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                      {formatDateTime24h(msg.createdAt)}
+                    </span>
+                  </div>
+                  <p className="leading-relaxed text-slate-700 dark:text-slate-200">{msg.icerik}</p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <KvkkRightsPanel
         profile={profile}

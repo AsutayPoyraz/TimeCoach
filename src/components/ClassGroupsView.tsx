@@ -2,19 +2,26 @@
 // D4: Sınıf / Dershane Grupları — Öğretmen grup kurar ve ödev/test atar;
 // öğrenci kodla katılıp metin/fotoğraf/PDF cevap yükler; öğretmen değerlendirip not ve geri bildirim verir.
 
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  Activity,
   BookCheck,
   Calendar,
+  CalendarPlus,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
+  Eye,
   FileUp,
+  GraduationCap,
   Loader2,
   Megaphone,
   Pencil,
   Plus,
+  RotateCcw,
   Send,
   Sparkles,
   Trash2,
@@ -26,9 +33,13 @@ import type {
   AssignmentAiReviewResult,
   ClassAssignmentSubmission,
   ClassGroupSummary,
+  TeacherStudentDetail,
   UserRole,
 } from '../types/timecoach';
-import { formatDateTime24h } from '../utils/timeFormat';
+import { formatDateTime24h, formatTime24h } from '../utils/timeFormat';
+import { toYmdLocal } from '../utils/academicFeatures';
+import { formatModelNameAscii, formatScoreDisplay } from '../utils/crossRoleSync';
+import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
 import { validateTeacherGradeInput } from '../utils/gradingValidation';
 import {
   validateAnnouncementInput,
@@ -38,6 +49,7 @@ import {
 } from '../utils/formValidation';
 import { toDateInputValue, validateAssignmentDueDate } from '../utils/phase3Features';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { TimePicker24h } from './TimePicker24h';
 
 interface ClassGroupsViewProps {
   role: UserRole;
@@ -88,6 +100,16 @@ interface ClassGroupsViewProps {
     submissions: ClassAssignmentSubmission[];
     useAi?: boolean;
   }) => Promise<AssignmentAiReviewResult>;
+  onFetchStudentDetail?: (ogrenciUserId: number) => Promise<TeacherStudentDetail | null>;
+  onAssignStudyBlocks?: (params: {
+    grupId: number;
+    targetStudentUserId?: number | null;
+    dersAdi: string;
+    konuNotu?: string;
+    baslangicZamani: string;
+    sureDk: number;
+    molaDk?: number;
+  }) => Promise<number>;
 }
 
 export function ClassGroupsView({
@@ -107,6 +129,8 @@ export function ClassGroupsView({
   onDeleteAnnouncement,
   hasActiveAiProvider = false,
   onAnalyzeAssignment,
+  onFetchStudentDetail,
+  onAssignStudyBlocks,
 }: ClassGroupsViewProps) {
   const [newGroupName, setNewGroupName] = useState('');
   const [groupFormError, setGroupFormError] = useState<string | null>(null);
@@ -114,6 +138,10 @@ export function ClassGroupsView({
   const [joinFormError, setJoinFormError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [failedAttachmentRetry, setFailedAttachmentRetry] = useState<{
+    file: File;
+    onLoaded: (file: { url: string; name: string }) => void;
+  } | null>(null);
 
   // Öğretmen sınıf düzenleme / silme / üye çıkarma durumları
   const [editingGroupId, setEditingGroupId] = useState<number | null>(null);
@@ -190,6 +218,32 @@ export function ClassGroupsView({
   const [aiReviewByOdev, setAiReviewByOdev] = useState<Record<number, AssignmentAiReviewResult>>({});
   const [appliedDraftByCevap, setAppliedDraftByCevap] = useState<Record<number, boolean>>({});
 
+  // Öğretmen haftalık çalışma bloğu atama formu
+  const [blockGroupId, setBlockGroupId] = useState<number>(groups[0]?.grupId ?? 0);
+  const [blockTargetStudentId, setBlockTargetStudentId] = useState<string>('all');
+  const [blockDersAdi, setBlockDersAdi] = useState('Matematik');
+  const [blockKonuNotu, setBlockKonuNotu] = useState('');
+  const [blockDate, setBlockDate] = useState(() => toYmdLocal(new Date()));
+  const [blockTime, setBlockTime] = useState('17:00');
+  const [blockSureDk, setBlockSureDk] = useState(50);
+  const [blockFormError, setBlockFormError] = useState<string | null>(null);
+  const [blockFormSuccess, setBlockFormSuccess] = useState<string | null>(null);
+  const [isAssigningBlocks, setIsAssigningBlocks] = useState(false);
+
+  // Öğrenci Detay modal durumu
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [studentDetail, setStudentDetail] = useState<TeacherStudentDetail | null>(null);
+  const [detailGroupId, setDetailGroupId] = useState<number | null>(null);
+  const [quickDers, setQuickDers] = useState('Matematik');
+  const [quickKonu, setQuickKonu] = useState('');
+  const [quickDate, setQuickDate] = useState(() => toYmdLocal(new Date()));
+  const [quickTime, setQuickTime] = useState('18:00');
+  const [quickSure, setQuickSure] = useState(45);
+  const [quickAssigning, setQuickAssigning] = useState(false);
+  const [quickMsg, setQuickMsg] = useState<string | null>(null);
+
   const createGroupLockRef = useRef(false);
   const joinGroupLockRef = useRef(false);
   const assignLockRef = useRef(false);
@@ -198,23 +252,55 @@ export function ClassGroupsView({
   const gradeLockRef = useRef(false);
   const deleteAnnLockRef = useRef(false);
   const analyzeLockRef = useRef(false);
+  const assignBlocksLockRef = useRef(false);
+
+  useEffect(() => {
+    if (!detailModalOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDetailModalOpen(false);
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [detailModalOpen]);
+
+  const processAttachmentFile = (
+    file: File,
+    onLoaded: (file: { url: string; name: string }) => void
+  ) => {
+    setLocalError(null);
+    const check = validatePickedFile(file, {
+      allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
+      maxBytes: 1_200_000,
+      invalidTypeMessage: 'Yalnızca JPEG, PNG, WebP veya PDF dosyası yükleyebilirsiniz.',
+      oversizeMessage: 'Dosya boyutu en fazla 1.2 MB olabilir.',
+    });
+    if (!check.ok) {
+      setFailedAttachmentRetry(null);
+      setLocalError(check.error ?? 'Dosya seçilemedi.');
+      return;
+    }
+
+    readFileAsDataUrlWithRetry(file, {
+      onSuccess: (dataUrl) => {
+        setFailedAttachmentRetry(null);
+        onLoaded({ url: dataUrl, name: file.name });
+      },
+      onFailure: (failure) => {
+        setFailedAttachmentRetry({ file: failure.file, onLoaded });
+        setLocalError(failure.message);
+      },
+    });
+  };
 
   const readSafeAttachment = (
     e: ChangeEvent<HTMLInputElement>,
     onLoaded: (file: { url: string; name: string }) => void
   ) => {
-    setLocalError(null);
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 1_200_000) {
-      setLocalError('Dosya boyutu en fazla 1.2 MB olabilir.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      onLoaded({ url: String(reader.result || ''), name: file.name });
-    };
-    reader.readAsDataURL(file);
+    processAttachmentFile(file, onLoaded);
     e.target.value = '';
   };
 
@@ -560,6 +646,114 @@ export function ClassGroupsView({
     setAppliedDraftByCevap((prev) => ({ ...prev, [cevapId]: true }));
   };
 
+  const handleOpenStudentDetail = async (grupId: number, userId: number) => {
+    if (!onFetchStudentDetail) return;
+    setDetailGroupId(grupId);
+    setDetailModalOpen(true);
+    setDetailLoading(true);
+    setDetailError(null);
+    setQuickMsg(null);
+    try {
+      const detail = await onFetchStudentDetail(userId);
+      if (!detail) {
+        setDetailError('Öğrenci detay kaydı bulunamadı.');
+        setStudentDetail(null);
+      } else {
+        setStudentDetail(detail);
+      }
+    } catch (err) {
+      setDetailError(err instanceof Error ? err.message : 'Öğrenci detayı yüklenemedi.');
+      setStudentDetail(null);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleAssignWeeklyBlocks = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!onAssignStudyBlocks || assignBlocksLockRef.current || isAssigningBlocks) return;
+    setBlockFormError(null);
+    setBlockFormSuccess(null);
+    const targetGroupId = blockGroupId || groups[0]?.grupId;
+    if (!targetGroupId) {
+      setBlockFormError('Lütfen bir sınıf grubu seçin.');
+      return;
+    }
+    if (!blockDersAdi.trim() || blockDersAdi.trim().length < 2) {
+      setBlockFormError('Lütfen en az 2 karakterlik geçerli bir ders adı girin.');
+      return;
+    }
+    if (!blockDate) {
+      setBlockFormError('Lütfen geçerli bir tarih seçin.');
+      return;
+    }
+    const startIso = new Date(`${blockDate}T${blockTime}:00`).toISOString();
+    const sure = Math.min(180, Math.max(15, Number(blockSureDk) || 50));
+    const targetStudentUserId =
+      blockTargetStudentId === 'all' ? null : Number(blockTargetStudentId);
+
+    assignBlocksLockRef.current = true;
+    setIsAssigningBlocks(true);
+    try {
+      const count = await onAssignStudyBlocks({
+        grupId: targetGroupId,
+        targetStudentUserId,
+        dersAdi: blockDersAdi.trim(),
+        konuNotu: blockKonuNotu.trim() || undefined,
+        baslangicZamani: startIso,
+        sureDk: sure,
+        molaDk: 10,
+      });
+      setBlockKonuNotu('');
+      setBlockFormSuccess(
+        targetStudentUserId
+          ? `${blockDersAdi.trim()} bloğu öğrencinin haftalık programına eklendi.`
+          : `${blockDersAdi.trim()} bloğu ${count} sınıf öğrencisinin haftalık programına atandı.`
+      );
+    } catch (err) {
+      setBlockFormError(
+        err instanceof Error ? err.message : 'Çalışma bloğu atanamadı.'
+      );
+    } finally {
+      assignBlocksLockRef.current = false;
+      setIsAssigningBlocks(false);
+    }
+  };
+
+  const handleQuickModalAssign = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!onAssignStudyBlocks || !studentDetail || quickAssigning) return;
+    const targetGrupId = detailGroupId || groups[0]?.grupId;
+    if (!targetGrupId || !quickDers.trim()) return;
+    setQuickAssigning(true);
+    setQuickMsg(null);
+    try {
+      const startIso = new Date(`${quickDate}T${quickTime}:00`).toISOString();
+      await onAssignStudyBlocks({
+        grupId: targetGrupId,
+        targetStudentUserId: studentDetail.ogrenciUserId,
+        dersAdi: quickDers.trim(),
+        konuNotu: quickKonu.trim() || undefined,
+        baslangicZamani: startIso,
+        sureDk: Math.min(180, Math.max(15, Number(quickSure) || 45)),
+        molaDk: 10,
+      });
+      setQuickKonu('');
+      setQuickMsg(`${quickDers.trim()} bloğu ${studentDetail.adSoyad} programına atandı.`);
+      if (onFetchStudentDetail) {
+        const refreshed = await onFetchStudentDetail(studentDetail.ogrenciUserId);
+        if (refreshed) setStudentDetail(refreshed);
+      }
+    } catch (err) {
+      setQuickMsg(err instanceof Error ? err.message : 'Atama yapılamadı.');
+    } finally {
+      setQuickAssigning(false);
+    }
+  };
+
+  const selectedBlockGroup =
+    groups.find((g) => g.grupId === (blockGroupId || groups[0]?.grupId)) ?? groups[0] ?? null;
+
   return (
     <div className="space-y-6">
       {/* Üst aksiyon alanı: Öğretmen grup kurar / Öğrenci davet koduyla katılır */}
@@ -653,36 +847,16 @@ export function ClassGroupsView({
                 className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
               />
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <input
-                type="text"
-                value={assignDesc}
-                onChange={(e) => {
-                  setAssignDesc(e.target.value);
-                  if (assignFormError) setAssignFormError(null);
-                }}
-                placeholder="Açıklama (isteğe bağlı, ör. ilk 20 soruyu çözüp fotoğraf yükleyin)"
-                className="w-full min-w-0 sm:col-span-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
-              />
-              <div className="flex items-center gap-1.5 min-w-0">
-                <label
-                  htmlFor="assign-due-date"
-                  className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap"
-                >
-                  Son Tarih
-                </label>
-                <input
-                  id="assign-due-date"
-                  type="date"
-                  value={assignDueDate}
-                  onChange={(e) => {
-                    setAssignDueDate(e.target.value);
-                    if (assignFormError) setAssignFormError(null);
-                  }}
-                  className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono-tabular text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500 min-h-[40px]"
-                />
-              </div>
-            </div>
+            <input
+              type="text"
+              value={assignDesc}
+              onChange={(e) => {
+                setAssignDesc(e.target.value);
+                if (assignFormError) setAssignFormError(null);
+              }}
+              placeholder="Açıklama (isteğe bağlı, ör. ilk 20 soruyu çözüp fotoğraf yükleyin)"
+              className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
+            />
             {assignFormError && (
               <p
                 role="alert"
@@ -692,16 +866,36 @@ export function ClassGroupsView({
               </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 min-h-[40px]">
-                <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-                {assignFile ? assignFile.name : 'PDF / Görsel Ekle'}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  onChange={(e) => readSafeAttachment(e, setAssignFile)}
-                  className="sr-only"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 min-h-[40px]">
+                  <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  {assignFile ? assignFile.name : 'PDF / Görsel Ekle'}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                    onChange={(e) => readSafeAttachment(e, setAssignFile)}
+                    className="sr-only"
+                  />
+                </label>
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="assign-due-date"
+                    className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0"
+                  >
+                    Son Tarih
+                  </label>
+                  <input
+                    id="assign-due-date"
+                    type="date"
+                    value={assignDueDate}
+                    onChange={(e) => {
+                      setAssignDueDate(e.target.value);
+                      if (assignFormError) setAssignFormError(null);
+                    }}
+                    className="min-w-[155px] rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500 min-h-[40px]"
+                  />
+                </div>
+              </div>
               <button
                 type="submit"
                 disabled={isCreatingAssign || groups.length === 0}
@@ -810,6 +1004,183 @@ export function ClassGroupsView({
               )}
             </form>
           )}
+
+          {onAssignStudyBlocks && (
+            <form
+              onSubmit={handleAssignWeeklyBlocks}
+              noValidate
+              className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017] lg:col-span-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-900 dark:text-white">
+                  <CalendarPlus className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                  Sınıf / Öğrenciye Haftalık Çalışma Bloğu Ata
+                </h2>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Atanan bloklar öğrencinin Programım listesinde &quot;Öğretmen Ataması&quot; etiketiyle görünür
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                <div>
+                  <label
+                    htmlFor="assign-block-group"
+                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Sınıf Grubu
+                  </label>
+                  <select
+                    id="assign-block-group"
+                    value={blockGroupId || groups[0]?.grupId || 0}
+                    onChange={(e) => {
+                      setBlockGroupId(Number(e.target.value));
+                      setBlockTargetStudentId('all');
+                      if (blockFormError) setBlockFormError(null);
+                    }}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[42px]"
+                  >
+                    {groups.map((g) => (
+                      <option key={g.grupId} value={g.grupId}>
+                        {g.grupAdi}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="assign-block-student"
+                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Hedef Öğrenci
+                  </label>
+                  <select
+                    id="assign-block-student"
+                    value={blockTargetStudentId}
+                    onChange={(e) => setBlockTargetStudentId(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[42px]"
+                  >
+                    <option value="all">
+                      Sınıftaki Tüm Öğrenciler ({selectedBlockGroup?.uyeler?.length ?? 0})
+                    </option>
+                    {(selectedBlockGroup?.uyeler ?? []).map((m) => (
+                      <option key={m.userId} value={String(m.userId)}>
+                        {m.adSoyad}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="assign-block-subject"
+                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Ders Adı
+                  </label>
+                  <input
+                    id="assign-block-subject"
+                    type="text"
+                    value={blockDersAdi}
+                    onChange={(e) => {
+                      setBlockDersAdi(e.target.value);
+                      if (blockFormError) setBlockFormError(null);
+                    }}
+                    placeholder="Örn: Matematik"
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[42px]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="assign-block-date"
+                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Tarih
+                  </label>
+                  <input
+                    id="assign-block-date"
+                    type="date"
+                    value={blockDate}
+                    onChange={(e) => setBlockDate(e.target.value)}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono-tabular text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[42px]"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="assign-block-time"
+                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Saat (24s)
+                  </label>
+                  <TimePicker24h
+                    id="assign-block-time"
+                    value={blockTime}
+                    onChange={setBlockTime}
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="assign-block-duration"
+                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Süre (dk)
+                  </label>
+                  <input
+                    id="assign-block-duration"
+                    type="number"
+                    min={15}
+                    max={180}
+                    step={5}
+                    value={blockSureDk}
+                    onChange={(e) => setBlockSureDk(Number(e.target.value))}
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[42px]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="text"
+                  value={blockKonuNotu}
+                  onChange={(e) => setBlockKonuNotu(e.target.value)}
+                  placeholder="Konu veya hedef çalışma notu (Örn: Türev Karma Test 25 soru)..."
+                  className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
+                />
+                <button
+                  type="submit"
+                  disabled={isAssigningBlocks || groups.length === 0}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px] shrink-0"
+                >
+                  {isAssigningBlocks ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {isAssigningBlocks ? 'Atanıyor...' : 'Çalışma Bloğu Ata'}
+                </button>
+              </div>
+
+              {blockFormError && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
+                >
+                  {blockFormError}
+                </p>
+              )}
+              {blockFormSuccess && (
+                <p
+                  role="status"
+                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/35 dark:text-emerald-300"
+                >
+                  {blockFormSuccess}
+                </p>
+              )}
+            </form>
+          )}
         </div>
       ) : (
         <form
@@ -867,9 +1238,24 @@ export function ClassGroupsView({
       {localError && (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900 dark:border-red-900/70 dark:bg-red-950/35 dark:text-red-200"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900 dark:border-red-900/70 dark:bg-red-950/35 dark:text-red-200"
         >
-          {localError}
+          <span>{localError}</span>
+          {failedAttachmentRetry && (
+            <button
+              type="button"
+              onClick={() =>
+                processAttachmentFile(
+                  failedAttachmentRetry.file,
+                  failedAttachmentRetry.onLoaded
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-900 hover:bg-red-100 dark:border-red-700 dark:bg-red-950 dark:text-red-100"
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              Tekrar Dene
+            </button>
+          )}
         </div>
       )}
 
@@ -1036,9 +1422,21 @@ export function ClassGroupsView({
                               key={member.userId}
                               className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-[#252d3d] dark:bg-[#11161f]"
                             >
-                              <span className="truncate font-medium text-slate-900 dark:text-white">
-                                {member.adSoyad}
-                              </span>
+                              {onFetchStudentDetail ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleOpenStudentDetail(grp.grupId, member.userId)}
+                                  className="inline-flex min-w-0 items-center gap-1.5 text-left font-semibold text-sky-800 hover:text-sky-950 hover:underline dark:text-sky-300 dark:hover:text-sky-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[28px]"
+                                  aria-label={`${member.adSoyad} öğrenci detayını aç`}
+                                >
+                                  <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  <span className="truncate">{member.adSoyad}</span>
+                                </button>
+                              ) : (
+                                <span className="truncate font-medium text-slate-900 dark:text-white">
+                                  {member.adSoyad}
+                                </span>
+                              )}
                               {onRemoveStudentFromGroup && (
                                 <button
                                   type="button"
@@ -1139,7 +1537,7 @@ export function ClassGroupsView({
                     >
                       {role === 'ogretmen' && editingOdevId === odev.odevId ? (
                         <div className="space-y-2.5 rounded-lg border border-sky-200 bg-white p-3 dark:border-sky-500/35 dark:bg-[#11161f]">
-                          <div className="grid gap-2 sm:grid-cols-3">
+                          <div className="grid gap-2 sm:grid-cols-2">
                             <input
                               type="text"
                               value={editOdevTitle}
@@ -1148,12 +1546,12 @@ export function ClassGroupsView({
                                 if (editOdevError) setEditOdevError(null);
                               }}
                               placeholder="Ödev başlığı"
-                              className="w-full min-w-0 sm:col-span-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[36px]"
+                              className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[36px]"
                             />
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
                               <label
                                 htmlFor={`edit-odev-due-${odev.odevId}`}
-                                className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap"
+                                className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0"
                               >
                                 Son Tarih
                               </label>
@@ -1165,7 +1563,7 @@ export function ClassGroupsView({
                                   setEditOdevDueDate(e.target.value);
                                   if (editOdevError) setEditOdevError(null);
                                 }}
-                                className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[36px]"
+                                className="min-w-[155px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono-tabular text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[36px]"
                               />
                             </div>
                           </div>
@@ -1274,7 +1672,7 @@ export function ClassGroupsView({
                               <p className="font-semibold text-emerald-800 dark:text-emerald-400">
                                 Gönderdiğin Yanıt
                                 {odev.mySubmission.notPuan
-                                  ? ` · Not/Puan: ${odev.mySubmission.notPuan}`
+                                  ? ` · Not: ${formatScoreDisplay(odev.mySubmission.notPuan)}`
                                   : ' · Öğretmen incelemesi bekleniyor'}
                               </p>
                               {odev.mySubmission.cevapMetni && (
@@ -1377,10 +1775,10 @@ export function ClassGroupsView({
                               <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4 space-y-3 text-xs dark:border-sky-500/35 dark:bg-[#0d1824]">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <span className="inline-flex items-center gap-1 rounded bg-sky-800 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                    <span className="inline-flex items-center gap-1 rounded bg-sky-800 px-2 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wide text-white">
                                       <Sparkles className="h-3 w-3" aria-hidden="true" />
                                       {review.source === 'ai'
-                                        ? `AI Analizi${review.modelUsed ? ` · ${review.modelUsed}` : ''}`
+                                        ? `AI Analizi${review.modelUsed ? ` · ${formatModelNameAscii(review.modelUsed)}` : ''}`
                                         : 'Otomatik Ön Analiz'}
                                     </span>
                                     <span className="font-semibold text-slate-900 dark:text-white">
@@ -1443,7 +1841,7 @@ export function ClassGroupsView({
                                           <p className="font-semibold text-slate-900 dark:text-white">
                                             {fb.ogrenciAdSoyad}{' '}
                                             <span className="ml-1 font-mono-tabular text-sky-800 dark:text-sky-300">
-                                              · Taslak Puan: {fb.onerilenPuan}
+                                              · Taslak Not: {formatScoreDisplay(fb.onerilenPuan)}
                                             </span>
                                           </p>
                                           <p className="text-[11px] text-slate-600 dark:text-slate-300">
@@ -1491,7 +1889,7 @@ export function ClassGroupsView({
                                     </span>
                                     {sub.notPuan && (
                                       <span className="rounded bg-emerald-100 px-2 py-0.5 font-mono-tabular font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                                        Not: {sub.notPuan}
+                                        Not: {formatScoreDisplay(sub.notPuan)}
                                       </span>
                                     )}
                                   </div>
@@ -1678,6 +2076,305 @@ export function ClassGroupsView({
           }
         }}
       />
+
+      {/* Öğrenci Detay Modalı */}
+      {detailModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="student-detail-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+          onClick={() => setDetailModalOpen(false)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-[#252d3d] dark:bg-[#0d1017]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
+            <div className="p-6 space-y-5">
+              <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4 dark:border-[#1f2633]">
+                <div>
+                  <p className="text-xs font-semibold text-sky-800 dark:text-sky-300">
+                    Öğrenci Detay Görünümü
+                  </p>
+                  <h2
+                    id="student-detail-modal-title"
+                    className="mt-0.5 font-display text-xl font-bold text-slate-900 dark:text-white"
+                  >
+                    {studentDetail ? studentDetail.adSoyad : 'Öğrenci Bilgisi Yükleniyor'}
+                  </h2>
+                  {studentDetail && (
+                    <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                      {studentDetail.sinifDuzeyi} · {studentDetail.hedefSinav} · Günlük Hedef:{' '}
+                      {studentDetail.gunlukHedefDk} dk
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailModalOpen(false)}
+                  aria-label="Öğrenci detay penceresini kapat"
+                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {detailLoading ? (
+                <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-600 dark:text-slate-300">
+                  <Loader2 className="h-4 w-4 animate-spin text-sky-700" aria-hidden="true" />
+                  Öğrenci çalışma verileri yükleniyor...
+                </div>
+              ) : detailError || !studentDetail ? (
+                <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
+                  {detailError || 'Öğrenci detay kaydı bulunamadı.'}
+                </p>
+              ) : (
+                <>
+                  {/* 3 KPI */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#1f2633] dark:bg-[#11161f]">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Toplam Odak Süresi
+                      </p>
+                      <p className="mt-1 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
+                        {studentDetail.toplamOdakDakika} dk
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#1f2633] dark:bg-[#11161f]">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Tamamlanan Blok
+                      </p>
+                      <p className="mt-1 font-mono-tabular text-2xl font-bold text-emerald-700 dark:text-emerald-400">
+                        {studentDetail.tamamlananBlokSayisi}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#1f2633] dark:bg-[#11161f]">
+                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        Bekleyen Blok
+                      </p>
+                      <p className="mt-1 font-mono-tabular text-2xl font-bold text-amber-700 dark:text-amber-400">
+                        {studentDetail.bekleyenBlokSayisi}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Deneme ve Yanlış Kutusu Özeti */}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-1.5 text-xs dark:border-[#1f2633] dark:bg-[#11161f]">
+                      <p className="font-semibold text-slate-900 dark:text-white">
+                        Son Deneme Özeti
+                      </p>
+                      {studentDetail.sonDenemeOzeti ? (
+                        <>
+                          <p className="font-semibold text-sky-800 dark:text-sky-300">
+                            {studentDetail.sonDenemeOzeti.sinavAdi} ({studentDetail.sonDenemeOzeti.sinavTipi}) ·{' '}
+                            {studentDetail.sonDenemeOzeti.toplamNet} Net
+                          </p>
+                          <p className="text-slate-600 dark:text-slate-300">
+                            Tarih: {studentDetail.sonDenemeOzeti.tarih}
+                            {studentDetail.sonDenemeOzeti.zayifDers
+                              ? ` · Öncelikli Ders: ${studentDetail.sonDenemeOzeti.zayifDers}`
+                              : ''}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-slate-500 dark:text-slate-400">
+                          Henüz deneme kaydı bulunmuyor.
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-1.5 text-xs dark:border-[#1f2633] dark:bg-[#11161f]">
+                      <p className="font-semibold text-slate-900 dark:text-white">
+                        Yanlış Kutusu (Aralıklı Tekrar)
+                      </p>
+                      {studentDetail.yanlisKutusuOzeti ? (
+                        <p className="font-mono-tabular text-slate-700 dark:text-slate-300">
+                          Toplam: {studentDetail.yanlisKutusuOzeti.toplamKart} kart · Tekrarı Gelen:{' '}
+                          <span className="font-bold text-amber-700 dark:text-amber-400">
+                            {studentDetail.yanlisKutusuOzeti.tekrariGelenKart}
+                          </span>{' '}
+                          · Pekiştirilen: {studentDetail.yanlisKutusuOzeti.pekistirilenKart}
+                        </p>
+                      ) : (
+                        <p className="text-slate-500 dark:text-slate-400">
+                          Yanlış kartı kaydı yok.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {studentDetail.dikkatRontgeniOzeti && (
+                    <div className="flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs text-sky-950 dark:border-sky-500/35 dark:bg-[#102538] dark:text-sky-100">
+                      <Activity className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300" aria-hidden="true" />
+                      <div>
+                        <p className="font-semibold">Kişisel Dikkat Röntgeni &amp; Ritim Özeti</p>
+                        <p className="mt-0.5 leading-relaxed">{studentDetail.dikkatRontgeniOzeti}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Müfredat İlerlemesi Özeti */}
+                  {studentDetail.mufredatOzeti && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2 text-xs dark:border-[#1f2633] dark:bg-[#11161f]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                          <GraduationCap className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                          Müfredat İlerlemesi ({studentDetail.mufredatOzeti.trackLabel})
+                        </span>
+                        <span className="font-mono-tabular font-bold text-sky-800 dark:text-sky-300">
+                          %{studentDetail.mufredatOzeti.genelYuzde} (
+                          {studentDetail.mufredatOzeti.tamamlananKonu}/
+                          {studentDetail.mufredatOzeti.toplamKonu})
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {studentDetail.mufredatOzeti.dersBazli.map((d) => (
+                          <span
+                            key={d.dersAdi}
+                            className="rounded border border-slate-200 bg-white px-2.5 py-1 font-mono-tabular text-[11px] text-slate-800 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
+                          >
+                            {d.dersAdi}: %{d.yuzde}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Bu Öğrenciye Hızlı Çalışma Bloğu Ata */}
+                  {onAssignStudyBlocks && (
+                    <form
+                      onSubmit={handleQuickModalAssign}
+                      className="rounded-xl border border-sky-200 bg-sky-50/50 p-4 space-y-3 dark:border-sky-500/35 dark:bg-[#0f1b2b]"
+                    >
+                      <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
+                        <CalendarPlus className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                        {studentDetail.adSoyad} İçin Hızlı Çalışma Bloğu Ata
+                      </p>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                        <input
+                          type="text"
+                          value={quickDers}
+                          onChange={(e) => setQuickDers(e.target.value)}
+                          placeholder="Ders Adı"
+                          aria-label="Hızlı atama ders adı"
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
+                        />
+                        <input
+                          type="date"
+                          value={quickDate}
+                          onChange={(e) => setQuickDate(e.target.value)}
+                          aria-label="Hızlı atama tarihi"
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono-tabular text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
+                        />
+                        <TimePicker24h
+                          id="quick-detail-time"
+                          value={quickTime}
+                          onChange={setQuickTime}
+                          ariaLabel="Hızlı atama saati"
+                          className="!mt-0"
+                        />
+                        <input
+                          type="number"
+                          min={15}
+                          max={180}
+                          step={5}
+                          value={quickSure}
+                          onChange={(e) => setQuickSure(Number(e.target.value))}
+                          aria-label="Hızlı atama süresi dakika"
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <input
+                          type="text"
+                          value={quickKonu}
+                          onChange={(e) => setQuickKonu(e.target.value)}
+                          placeholder="Konu notu (ör. Paragraf hız testi 30 soru)"
+                          className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={quickAssigning}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-60 min-h-[40px] shrink-0"
+                        >
+                          {quickAssigning ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          {quickAssigning ? 'Atanıyor...' : 'Öğrenciye Ata'}
+                        </button>
+                      </div>
+                      {quickMsg && (
+                        <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                          {quickMsg}
+                        </p>
+                      )}
+                    </form>
+                  )}
+
+                  {/* Haftalık Çalışma Blokları Listesi */}
+                  <div className="space-y-2">
+                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                      Haftalık Çalışma Blokları ({studentDetail.haftalikBloklar.length})
+                    </h3>
+                    {studentDetail.haftalikBloklar.length === 0 ? (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Henüz kayıtlı çalışma bloğu yok.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
+                        {studentDetail.haftalikBloklar.map((blk) => (
+                          <div
+                            key={blk.blockId}
+                            className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs dark:bg-[#07090d]"
+                          >
+                            <div className="space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <strong className="text-slate-900 dark:text-white">
+                                  {blk.dersAdi}
+                                </strong>
+                                {blk.kaynak === 'ogretmen' && (
+                                  <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900 dark:bg-sky-900/50 dark:text-sky-200">
+                                    Öğretmen Ataması
+                                  </span>
+                                )}
+                                <span className="inline-flex items-center gap-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                                  <Clock className="h-3 w-3" aria-hidden="true" />
+                                  {formatTime24h(blk.baslangicZamani)} · {blk.sureDk} dk
+                                </span>
+                              </div>
+                              {blk.konuNotu && (
+                                <p className="text-slate-600 dark:text-slate-300">
+                                  {blk.konuNotu}
+                                </p>
+                              )}
+                            </div>
+                            <span
+                              className={`inline-flex items-center gap-1 font-semibold ${
+                                blk.durum === 'tamamlandi'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-amber-700 dark:text-amber-400'
+                              }`}
+                            >
+                              {blk.durum === 'tamamlandi' && (
+                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                              {blk.durum === 'tamamlandi' ? 'Tamamlandı' : 'Bekliyor'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

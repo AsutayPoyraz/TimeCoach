@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS public.focus_sessions (
   hedef_sure_dk INTEGER NOT NULL DEFAULT 50,
   gerceklesen_sure INTEGER NOT NULL,
   gerceklesen_saniye INTEGER NOT NULL DEFAULT 0,
+  mola_verilen_dk INTEGER NOT NULL DEFAULT 0,
   engellenen_uygulama_sayisi INTEGER NOT NULL DEFAULT 0,
   tamamlandi_mi BOOLEAN NOT NULL DEFAULT FALSE,
   kesinti_nedeni TEXT,
@@ -228,6 +229,9 @@ CREATE TABLE IF NOT EXISTS public.veli_hedef_sozlesmeleri (
   veli_notu TEXT NOT NULL DEFAULT '',
   ogrenci_onayi BOOLEAN NOT NULL DEFAULT FALSE,
   veli_onayi BOOLEAN NOT NULL DEFAULT FALSE,
+  odul_hedefi TEXT,
+  odul_teslim_edildi BOOLEAN NOT NULL DEFAULT FALSE,
+  odul_teslim_tarihi TIMESTAMPTZ,
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 

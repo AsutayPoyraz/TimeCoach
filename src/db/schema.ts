@@ -59,7 +59,7 @@ export const studyBlocks = pgTable('study_blocks', {
   sureDk: integer('sure_dk').notNull(),
   molaDk: integer('mola_dk').notNull().default(10),
   durum: text('durum').notNull().default('bekliyor'), // 'bekliyor' | 'tamamlandi' | 'atlandi'
-  kaynak: text('kaynak').notNull().default('kural_motoru'), // 'kural_motoru' | 'ai_oneri' | 'manuel'
+  kaynak: text('kaynak').notNull().default('kural_motoru'), // 'kural_motoru' | 'ai_oneri' | 'manuel' | 'ogretmen'
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -75,6 +75,7 @@ export const focusSessions = pgTable('focus_sessions', {
   hedefSureDk: integer('hedef_sure_dk').notNull(),
   gerceklesenSure: integer('gerceklesen_sure').notNull(),
   gerceklesenSaniye: integer('gerceklesen_saniye').notNull().default(0),
+  molaVerilenDk: integer('mola_verilen_dk').notNull().default(0),
   engellenenUygulamaSayisi: integer('engellenen_uygulama_sayisi').notNull().default(0),
   kesintiNedeni: text('kesinti_nedeni'),
   veliOnayDurumu: text('veli_onay_durumu').notNull().default('onaylandi'), // 'bekliyor' | 'onaylandi' | 'reddedildi' | 'onay_gerekmiyor'
@@ -311,7 +312,25 @@ export const veliHedefSozlesmeleri = pgTable('veli_hedef_sozlesmeleri', {
   veliNotu: text('veli_notu').notNull().default(''),
   ogrenciOnayi: boolean('ogrenci_onayi').notNull().default(false),
   veliOnayi: boolean('veli_onayi').notNull().default(false),
+  odulHedefi: text('odul_hedefi'),
+  odulTeslimEdildi: boolean('odul_teslim_edildi').notNull().default(false),
+  odulTeslimTarihi: timestamp('odul_teslim_tarihi'),
   updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+// 14. Veli–Öğretmen Mesajlaşma / Bildirim Kutusu
+export const veliOgretmenMesajlari = pgTable('veli_ogretmen_mesajlari', {
+  mesajId: serial('mesaj_id').primaryKey(),
+  gonderenUserId: integer('gonderen_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  gonderenRol: text('gonderen_rol').notNull(), // 'veli' | 'ogretmen'
+  gonderenAdSoyad: text('gonderen_ad_soyad').notNull(),
+  ogrenciUserId: integer('ogrenci_user_id').references(() => users.id, { onDelete: 'set null' }),
+  ogrenciAdSoyad: text('ogrenci_ad_soyad'),
+  baslik: text('baslik'),
+  icerik: text('icerik').notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
 });
 
 // Drizzle ilişkileri (Relations)

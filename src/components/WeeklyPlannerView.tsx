@@ -22,12 +22,17 @@ import {
 } from 'lucide-react';
 import type {
   AcademicToolkitState,
+  AutopilotPlanSlot,
   CoachFeedback,
   CoachLog,
   CurriculumTopicStatus,
   ExamCalendarEvent,
+  FocusSession,
   MiniQuizResult,
+  MistakeDifficulty,
+  MistakeExtractionResult,
   MistakeReason,
+  ParentGoalContract,
   StudyBlock,
   SubjectPreference,
   TrialExamType,
@@ -43,6 +48,10 @@ import {
   isMistakeReviewDue,
   toYmdLocal,
 } from '../utils/academicFeatures';
+import {
+  buildAutopilotRebalancePlan,
+  recommendIdealBlockForSubject,
+} from '../utils/smartFeatures';
 import { DEFAULT_AVAILABILITY } from '../utils/demoSeed';
 import { formatTime24h } from '../utils/timeFormat';
 import {
@@ -50,6 +59,9 @@ import {
   MistakeBoxSection,
   TrialExamsSection,
 } from './AcademicToolkitViews';
+import { AutopilotModal } from './AutopilotModal';
+import { ContractRewardBar } from './ContractRewardBar';
+import { FocusXrayCard } from './FocusXrayCard';
 import { TimePicker24h } from './TimePicker24h';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import type { NudgeCopyResult } from '../utils/phase4Features';
@@ -59,9 +71,11 @@ type PlannerSectionTab = 'schedule' | 'exams' | 'mistakes' | 'curriculum';
 interface WeeklyPlannerViewProps {
   profile: UserProfile;
   blocks: StudyBlock[];
+  sessions?: FocusSession[];
   analysis: WeeklyAnalysis;
   latestCoachLog: CoachLog | null;
   academicState: AcademicToolkitState;
+  goalContract?: ParentGoalContract | null;
   isBusy: boolean;
   scrollToConfigTrigger?: number;
   onStartFocus: (block: StudyBlock) => void;
@@ -82,6 +96,15 @@ interface WeeklyPlannerViewProps {
     }
   ) => Promise<unknown>;
   onDeleteBlock: (blockId: number) => Promise<void>;
+  onApplyAutopilotPlan?: (
+    slots: Array<{
+      dersAdi: string;
+      konuNotu: string;
+      baslangicZamani: string;
+      sureDk: number;
+      molaDk: number;
+    }>
+  ) => Promise<void>;
   onRespondCoach: (logId: number, feedback: CoachFeedback) => Promise<StudyBlock | null>;
   onSaveAvailabilityAndGenerate: (
     haftalikMusaitlik: WeeklyAvailability,
@@ -100,9 +123,17 @@ interface WeeklyPlannerViewProps {
     dersAdi: string;
     konu: string;
     hataNedeni: MistakeReason;
+    zorlukSeviyesi?: MistakeDifficulty;
+    ipucu?: string | null;
     notMetni: string;
     gorselUrl?: string | null;
   }) => void;
+  onExtractMistakeCard?: (params: {
+    mediaMimeType?: string | null;
+    mediaBase64?: string | null;
+    hintText?: string;
+    fileName?: string;
+  }) => Promise<MistakeExtractionResult>;
   onAdvanceMistakeCard: (cardId: string) => void;
   onDeleteMistakeCard: (cardId: string) => void;
   onScheduleMistakeReview: (cardId: string) => Promise<void>;
@@ -146,15 +177,18 @@ function toDayKey(iso: string): string {
 export function WeeklyPlannerView({
   profile,
   blocks,
+  sessions = [],
   analysis,
   latestCoachLog,
   academicState,
+  goalContract = null,
   isBusy,
   scrollToConfigTrigger = 0,
   onStartFocus,
   onAddBlock,
   onUpdateBlock,
   onDeleteBlock,
+  onApplyAutopilotPlan,
   onRespondCoach,
   onSaveAvailabilityAndGenerate,
   onOpenCoachTab,
@@ -162,6 +196,7 @@ export function WeeklyPlannerView({
   onDeleteTrialExam,
   onUpdateTargetNet,
   onAddMistakeCard,
+  onExtractMistakeCard,
   onAdvanceMistakeCard,
   onDeleteMistakeCard,
   onScheduleMistakeReview,
@@ -187,6 +222,9 @@ export function WeeklyPlannerView({
   const [filter, setFilter] = useState<FilterMode>('week');
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showAutopilotModal, setShowAutopilotModal] = useState(false);
+  const [isApplyingAutopilot, setIsApplyingAutopilot] = useState(false);
+  const [recommendedMolaDk, setRecommendedMolaDk] = useState<number | null>(null);
   const [showExamForm, setShowExamForm] = useState(false);
   const [newExamTitle, setNewExamTitle] = useState('');
   const [newExamSubject, setNewExamSubject] = useState('Matematik');
@@ -202,6 +240,7 @@ export function WeeklyPlannerView({
 
   // Yarış durumu kilitleri (Race condition & double-submit önleme)
   const addBlockLockRef = useRef(false);
+  const autopilotLockRef = useRef(false);
   const [isSubmittingBlock, setIsSubmittingBlock] = useState(false);
   const deleteBlockLockRef = useRef(false);
   const [deletingBlockId, setDeletingBlockId] = useState<number | null>(null);
@@ -421,10 +460,11 @@ export function WeeklyPlannerView({
         konuNotu: konuNotu.trim() || 'Planlı bireysel çalışma',
         baslangicZamani: dt.toISOString(),
         sureDk: Math.round(durationNum),
-        molaDk: profile.molaSuresiDk || 10,
+        molaDk: recommendedMolaDk ?? (profile.molaSuresiDk || 10),
       });
 
       setKonuNotu('');
+      setRecommendedMolaDk(null);
       setShowAddForm(false);
     } finally {
       addBlockLockRef.current = false;
@@ -531,6 +571,49 @@ export function WeeklyPlannerView({
     () => buildSmartBoostFromAcademicState(academicState),
     [academicState]
   );
+
+  const autopilotPreview = useMemo(
+    () =>
+      buildAutopilotRebalancePlan({
+        blocks,
+        sessions,
+        academicState,
+        availability: profile.haftalikMusaitlik,
+      }),
+    [academicState, blocks, profile.haftalikMusaitlik, sessions]
+  );
+
+  const idealBlockRecommendation = useMemo(
+    () =>
+      recommendIdealBlockForSubject({
+        dersAdi,
+        sessions,
+        blocks,
+        profile,
+      }),
+    [blocks, dersAdi, profile, sessions]
+  );
+
+  const handleApplyAutopilot = async (slots: AutopilotPlanSlot[]) => {
+    if (!onApplyAutopilotPlan || autopilotLockRef.current || isApplyingAutopilot) return;
+    autopilotLockRef.current = true;
+    setIsApplyingAutopilot(true);
+    try {
+      await onApplyAutopilotPlan(
+        slots.map((s) => ({
+          dersAdi: s.dersAdi,
+          konuNotu: s.konuNotu,
+          baslangicZamani: s.baslangicZamani,
+          sureDk: s.sureDk,
+          molaDk: s.molaDk,
+        }))
+      );
+      setShowAutopilotModal(false);
+    } finally {
+      autopilotLockRef.current = false;
+      setIsApplyingAutopilot(false);
+    }
+  };
 
   const handleDownloadPrintableSchedule = () => {
     const html = buildPrintableScheduleHtml({
@@ -652,6 +735,16 @@ export function WeeklyPlannerView({
           </div>
           {sectionTab === 'schedule' && (
             <>
+              {onApplyAutopilotPlan && (
+                <button
+                  type="button"
+                  onClick={() => setShowAutopilotModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 active:bg-emerald-200 dark:border-emerald-500/45 dark:bg-emerald-950/35 dark:text-emerald-200 dark:hover:bg-emerald-950/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 whitespace-nowrap shrink-0 min-h-[40px]"
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  Haftayı Yeniden Dengele (AI Otopilot)
+                </button>
+              )}
               <button
                 type="button"
                 aria-expanded={showAddForm}
@@ -781,7 +874,7 @@ export function WeeklyPlannerView({
         {showReminderExplain && !remindersEnabled && onToggleReminders && (
           <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3.5 text-xs space-y-2 dark:border-sky-500/35 dark:bg-sky-950/25">
             <p className="font-semibold text-sky-950 dark:text-sky-200">
-              Akıllı Nudge Bildirimleri Nasıl Çalışır?
+              Akıllı Hatırlatma Bildirimleri Nasıl Çalışır?
             </p>
             <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
               İzin verdiğinde tarayıcı ve PWA altyapısı üzerinden çalışma bloğundan 15 dakika önce enerji durumuna duyarlı, yargılamayan nazik hatırlatmalar alırsın. İstediğin an tek tıkla kapatabilirsin.
@@ -815,7 +908,7 @@ export function WeeklyPlannerView({
           <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between dark:border-[#1f2633] dark:bg-[#07090d]">
             <div className="min-w-0">
               <span className="font-semibold text-sky-800 dark:text-sky-300">
-                15 Dk Öncesi Akıllı Nudge:{' '}
+                15 Dk Öncesi Akıllı Hatırlatma:{' '}
               </span>
               <span className="text-slate-700 dark:text-slate-300">
                 {nudgePreview.body}
@@ -992,6 +1085,7 @@ export function WeeklyPlannerView({
           cards={academicState.mistakeCards}
           hasActiveAiProvider={hasActiveAiProvider}
           onAddCard={onAddMistakeCard}
+          onExtractFromMedia={onExtractMistakeCard}
           onAdvanceStage={onAdvanceMistakeCard}
           onDeleteCard={onDeleteMistakeCard}
           onScheduleReview={async (cardId) => {
@@ -1091,6 +1185,17 @@ export function WeeklyPlannerView({
         </div>
       </section>
 
+      {/* Özellik 4 & 3: Sözleşme Ödül İlerleme Çubuğu ve Kişisel Dikkat Röntgeni */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <ContractRewardBar
+          goalContract={goalContract}
+          totalFocusedMinutes={analysis.totalFocusedMinutes}
+          gunlukHedefDk={profile.gunlukHedefDk}
+          compact
+        />
+        <FocusXrayCard sessions={sessions} blocks={blocks} compact />
+      </div>
+
       {/* Manuel tek blok ekleme formu */}
       {showAddForm && (
         <form
@@ -1103,6 +1208,22 @@ export function WeeklyPlannerView({
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
             Bugün İçin Yeni Çalışma Bloğu Ekle
           </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/80 px-3.5 py-2.5 text-xs dark:border-sky-500/35 dark:bg-[#102538]">
+            <span className="text-sky-950 dark:text-sky-100">
+              <strong className="font-semibold">Dikkat Röntgeni Önerisi:</strong>{' '}
+              {idealBlockRecommendation.bannerText}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSureDk(idealBlockRecommendation.sureDk);
+                setRecommendedMolaDk(idealBlockRecommendation.molaDk);
+              }}
+              className="min-h-[34px] shrink-0 rounded-md bg-sky-800 px-3 py-1 text-[11px] font-semibold text-white hover:bg-sky-900"
+            >
+              Öneriyi Uygula ({idealBlockRecommendation.sureDk} dk)
+            </button>
+          </div>
           {formError && (
             <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-300">
               {formError}
@@ -1294,6 +1415,8 @@ export function WeeklyPlannerView({
                   const sourceLabel =
                     block.kaynak === 'ai_oneri'
                       ? 'AI Koç Önerisi'
+                      : block.kaynak === 'ogretmen'
+                      ? 'Öğretmen Ataması'
                       : block.kaynak === 'manuel'
                       ? 'Manuel'
                       : 'Kural Motoru';
@@ -1771,6 +1894,15 @@ export function WeeklyPlannerView({
             void handleDeleteBlockSafe(pendingDeleteBlock.blockId);
           }
         }}
+      />
+      <AutopilotModal
+        isOpen={showAutopilotModal}
+        preview={autopilotPreview}
+        isApplying={isApplyingAutopilot}
+        onClose={() => {
+          if (!isApplyingAutopilot) setShowAutopilotModal(false);
+        }}
+        onApply={handleApplyAutopilot}
       />
     </div>
   );

@@ -23,6 +23,8 @@ import type {
   CurriculumTopicStatus,
   MiniQuizResult,
   MistakeCard,
+  MistakeDifficulty,
+  MistakeExtractionResult,
   MistakeReason,
   TrialExamRecord,
   TrialExamType,
@@ -41,6 +43,7 @@ import {
   toYmdLocal,
 } from '../utils/academicFeatures';
 import { simulateWhatIfExamOutcome } from '../utils/phase4Features';
+import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
 import { MiniQuizPanel } from './MiniQuizPanel';
 
 interface TrialExamsSectionProps {
@@ -379,11 +382,13 @@ export function TrialExamsSection({
         {trend.points.length > 0 && (() => {
           const chartW = 640;
           const chartH = 190;
-          const padL = 42;
+          const padL = 56;
           const padR = 24;
           const padT = 22;
           const padB = 34;
-          const innerW = chartW - padL - padR;
+          const plotStartX = padL + 28;
+          const plotEndX = chartW - padR - 22;
+          const plotW = Math.max(120, plotEndX - plotStartX);
           const innerH = chartH - padT - padB;
           const maxVal = Math.max(
             20,
@@ -396,8 +401,8 @@ export function TrialExamsSection({
             padT + innerH - ((val - minVal) / span) * innerH;
           const toX = (idx: number) =>
             trend.points.length === 1
-              ? padL + innerW / 2
-              : padL + (idx / (trend.points.length - 1)) * innerW;
+              ? plotStartX + plotW / 2
+              : plotStartX + (idx / (trend.points.length - 1)) * plotW;
 
           const polyPoints = trend.points
             .map((p, idx) => `${toX(idx).toFixed(1)},${toY(p.toplamNet).toFixed(1)}`)
@@ -530,7 +535,7 @@ export function TrialExamsSection({
         )}
       </section>
 
-      {/* 5.3 Akıllı Sınav Koçluğu "Net Simülatörü" (What-If Analizi) */}
+      {/* 5.3 Akıllı Sınav Koçluğu "Net Simülatörü" (Senaryo Analizi) */}
       <section
         aria-label="Akıllı Sınav Koçluğu Net Simülatörü"
         className="rounded-xl border border-slate-200 bg-white p-5 space-y-5 dark:border-[#1f2633] dark:bg-[#11161f]"
@@ -539,7 +544,7 @@ export function TrialExamsSection({
           <div>
             <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
               <Sparkles className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
-              Net Simülatörü (What-If Analizi · {whatIfOutcome.examType})
+              Net Simülatörü (Senaryo Analizi · {whatIfOutcome.examType})
             </h3>
             <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
               Ders bazlı net artış veya düşüşlerini kaydırarak tahmini puan ve sıralama değişimini anlık gör.
@@ -669,7 +674,7 @@ export function TrialExamsSection({
         </div>
 
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          Not: Bu hesaplama geçmiş ÖSYM/MEB katsayılarına dayalı tahmini bir What-If simülasyonudur; resmî yerleştirme sıralamaları yılın standart sapmasına göre farklılık gösterebilir.
+          Not: Bu hesaplama geçmiş ÖSYM/MEB katsayılarına dayalı tahmini bir Senaryo simülasyonudur; resmî yerleştirme sıralamaları yılın standart sapmasına göre farklılık gösterebilir.
         </p>
       </section>
 
@@ -968,9 +973,17 @@ interface MistakeBoxSectionProps {
     dersAdi: string;
     konu: string;
     hataNedeni: MistakeReason;
+    zorlukSeviyesi?: MistakeDifficulty;
+    ipucu?: string | null;
     notMetni: string;
     gorselUrl?: string | null;
   }) => void;
+  onExtractFromMedia?: (params: {
+    mediaMimeType?: string | null;
+    mediaBase64?: string | null;
+    hintText?: string;
+    fileName?: string;
+  }) => Promise<MistakeExtractionResult>;
   onAdvanceStage: (cardId: string) => void;
   onDeleteCard: (cardId: string) => void;
   onScheduleReview: (cardId: string) => Promise<void>;
@@ -983,10 +996,17 @@ interface MistakeBoxSectionProps {
   }) => Promise<MiniQuizResult>;
 }
 
+const DIFFICULTY_LABELS: Record<MistakeDifficulty, string> = {
+  kolay: 'Kolay',
+  orta: 'Orta',
+  zor: 'Zor',
+};
+
 export function MistakeBoxSection({
   cards,
   hasActiveAiProvider = false,
   onAddCard,
+  onExtractFromMedia,
   onAdvanceStage,
   onDeleteCard,
   onScheduleReview,
@@ -996,14 +1016,25 @@ export function MistakeBoxSection({
   const [dersAdi, setDersAdi] = useState('Matematik');
   const [konu, setKonu] = useState('');
   const [hataNedeni, setHataNedeni] = useState<MistakeReason>('dikkat_hatasi');
+  const [zorlukSeviyesi, setZorlukSeviyesi] = useState<MistakeDifficulty>('orta');
+  const [ipucu, setIpucu] = useState('');
   const [notMetni, setNotMetni] = useState('');
   const [gorselUrl, setGorselUrl] = useState<string | null>(null);
+  const [pickedMimeType, setPickedMimeType] = useState<string | null>(null);
+  const [pickedBase64, setPickedBase64] = useState<string | null>(null);
+  const [pickedFileName, setPickedFileName] = useState<string>('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [extractFeedback, setExtractFeedback] = useState<string | null>(null);
+  const [isExtractingAi, setIsExtractingAi] = useState(false);
+  const [failedImageFile, setFailedImageFile] = useState<File | null>(null);
   const [isSubmittingCard, setIsSubmittingCard] = useState(false);
   const [schedulingCardId, setSchedulingCardId] = useState<string | null>(null);
   const [activeQuizCard, setActiveQuizCard] = useState<MistakeCard | null>(null);
+  const [revealedHintIds, setRevealedHintIds] = useState<Record<string, boolean>>({});
+  const [revealedSolutionIds, setRevealedSolutionIds] = useState<Record<string, boolean>>({});
   const cardLockRef = useRef(false);
   const scheduleLockRef = useRef(false);
+  const extractLockRef = useRef(false);
 
   const dueCount = useMemo(
     () => cards.filter((c) => isMistakeReviewDue(c)).length,
@@ -1014,18 +1045,78 @@ export function MistakeBoxSection({
     [cards]
   );
 
-  const handleImagePick = (e: ChangeEvent<HTMLInputElement>) => {
+  const processImageFile = (file: File) => {
     setFormError(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 1_200_000) {
-      setFormError('Soru görseli en fazla 1.2 MB olabilir.');
+    setExtractFeedback(null);
+    const check = validatePickedFile(file, {
+      allowedMimePrefixes: ['image/'],
+      maxBytes: 1_200_000,
+      invalidTypeMessage: 'Yalnızca görsel dosyaları (PNG, JPEG, WebP) yükleyebilirsiniz.',
+      oversizeMessage: 'Soru görseli en fazla 1.2 MB olabilir.',
+    });
+    if (!check.ok) {
+      setFailedImageFile(null);
+      setFormError(check.error ?? 'Görsel dosyası seçilemedi.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => setGorselUrl(String(reader.result || ''));
-    reader.readAsDataURL(file);
+    readFileAsDataUrlWithRetry(file, {
+      onSuccess: (dataUrl) => {
+        const commaIdx = dataUrl.indexOf(',');
+        const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+        setFailedImageFile(null);
+        setGorselUrl(dataUrl);
+        setPickedMimeType(file.type || 'image/png');
+        setPickedBase64(b64 || null);
+        setPickedFileName(file.name);
+      },
+      onFailure: (failure) => {
+        setFailedImageFile(failure.file);
+        setFormError(failure.message);
+      },
+    });
+  };
+
+  const handleImagePick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processImageFile(file);
     e.target.value = '';
+  };
+
+  const handleExtractWithAi = async () => {
+    if (!onExtractFromMedia || extractLockRef.current || isExtractingAi) return;
+    if (!pickedBase64 && !konu.trim() && !notMetni.trim()) {
+      setFormError('Önce soru fotoğrafı yükle veya konu/not alanına kısa bir ipucu yaz.');
+      return;
+    }
+    setFormError(null);
+    setExtractFeedback(null);
+    extractLockRef.current = true;
+    setIsExtractingAi(true);
+    try {
+      const result = await onExtractFromMedia({
+        mediaMimeType: pickedMimeType,
+        mediaBase64: pickedBase64,
+        hintText: `${dersAdi} ${konu} ${notMetni}`.trim(),
+        fileName: pickedFileName || undefined,
+      });
+      setDersAdi(result.dersAdi);
+      setKonu(result.konu);
+      setHataNedeni(result.hataNedeni);
+      setZorlukSeviyesi(result.zorlukSeviyesi);
+      setIpucu(result.ipucu);
+      setNotMetni(result.notMetni);
+      setExtractFeedback(
+        result.matchedTopicLabel
+          ? `Otomatik analiz tamamlandı (${result.source === 'ai' ? 'AI' : 'Yerel Analiz'}): Müfredat eşleşmesi → "${result.matchedTopicLabel}". Kaydettiğinde "Tekrar Gerekli" olarak işaretlenir.`
+          : `Otomatik analiz tamamlandı (${result.source === 'ai' ? 'AI' : 'Yerel Analiz'}): Konu, zorluk ve aşamalı ipucu dolduruldu.`
+      );
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Soru görseli analiz edilemedi.');
+    } finally {
+      extractLockRef.current = false;
+      setIsExtractingAi(false);
+    }
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -1043,12 +1134,20 @@ export function MistakeBoxSection({
         dersAdi,
         konu,
         hataNedeni,
+        zorlukSeviyesi,
+        ipucu: ipucu.trim() || null,
         notMetni,
         gorselUrl,
       });
       setKonu('');
+      setIpucu('');
       setNotMetni('');
+      setZorlukSeviyesi('orta');
       setGorselUrl(null);
+      setPickedMimeType(null);
+      setPickedBase64(null);
+      setPickedFileName('');
+      setExtractFeedback(null);
       setShowForm(false);
     } finally {
       window.setTimeout(() => {
@@ -1187,6 +1286,43 @@ export function MistakeBoxSection({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="mistake-difficulty"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                >
+                  Zorluk Seviyesi
+                </label>
+                <select
+                  id="mistake-difficulty"
+                  value={zorlukSeviyesi}
+                  onChange={(e) => setZorlukSeviyesi(e.target.value as MistakeDifficulty)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                >
+                  <option value="kolay">Kolay</option>
+                  <option value="orta">Orta</option>
+                  <option value="zor">Zor</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="mistake-hint"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                >
+                  İlk Adım İpucu (Önce Gösterilecek)
+                </label>
+                <input
+                  id="mistake-hint"
+                  type="text"
+                  value={ipucu}
+                  onChange={(e) => setIpucu(e.target.value)}
+                  placeholder="Örn: İşaret tablosunda çift katlı kök kontrolünü unutma"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                />
+              </div>
+            </div>
+
             <div>
               <label
                 htmlFor="mistake-note"
@@ -1204,17 +1340,55 @@ export function MistakeBoxSection({
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200">
-                <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-                {gorselUrl ? 'Görsel Eklendi' : 'Soru Fotoğrafı Ekle (Opsiyonel)'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleImagePick}
-                  className="sr-only"
+            {gorselUrl && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+                <img
+                  src={gorselUrl}
+                  alt="Yüklenen soru fotoğrafı önizlemesi"
+                  className="max-h-40 w-full rounded-lg object-contain"
                 />
-              </label>
+              </div>
+            )}
+
+            {extractFeedback && (
+              <p
+                role="status"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/30 dark:text-emerald-200"
+              >
+                {extractFeedback}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200">
+                  <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  {gorselUrl ? 'Fotoğraf Değiştir' : 'Soru Fotoğrafı Yükle / Çek'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImagePick}
+                    className="sr-only"
+                  />
+                </label>
+
+                {onExtractFromMedia && (
+                  <button
+                    type="button"
+                    disabled={isExtractingAi}
+                    onClick={() => void handleExtractWithAi()}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 disabled:opacity-60"
+                  >
+                    {isExtractingAi ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    {isExtractingAi ? 'Analiz Ediliyor...' : 'AI ile Konu & İpucu Çıkar'}
+                  </button>
+                )}
+              </div>
+
               <button
                 type="submit"
                 disabled={isSubmittingCard}
@@ -1225,9 +1399,22 @@ export function MistakeBoxSection({
               </button>
             </div>
             {formError && (
-              <p className="text-xs font-medium text-red-700 dark:text-red-300" role="alert">
-                {formError}
-              </p>
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
+                role="alert"
+              >
+                <span>{formError}</span>
+                {failedImageFile && (
+                  <button
+                    type="button"
+                    onClick={() => processImageFile(failedImageFile)}
+                    className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-900 hover:bg-red-100 dark:border-red-700 dark:bg-red-950 dark:text-red-100"
+                  >
+                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                    Tekrar Dene
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </form>
@@ -1244,6 +1431,13 @@ export function MistakeBoxSection({
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {cards.map((card) => {
             const due = isMistakeReviewDue(card);
+            const showHint = Boolean(revealedHintIds[card.id]);
+            const showSolution = Boolean(revealedSolutionIds[card.id]);
+            const diffLabel = card.zorlukSeviyesi ? DIFFICULTY_LABELS[card.zorlukSeviyesi] : 'Orta';
+            const cardHint =
+              card.ipucu?.trim() ||
+              `${card.konu} için ana formülü veya soru kökündeki sınırlayıcı ifadeyi önce kontrol et.`;
+
             return (
               <article
                 key={card.id}
@@ -1256,6 +1450,18 @@ export function MistakeBoxSection({
                       <span className="text-slate-400">·</span>
                       <span className="text-slate-600 dark:text-slate-300">
                         {MISTAKE_REASON_LABELS[card.hataNedeni]}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                          card.zorlukSeviyesi === 'zor'
+                            ? 'bg-red-100 text-red-900 dark:bg-red-950/60 dark:text-red-200'
+                            : card.zorlukSeviyesi === 'kolay'
+                            ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200'
+                            : 'bg-slate-200 text-slate-800 dark:bg-[#1f2633] dark:text-slate-200'
+                        }`}
+                      >
+                        {diffLabel}
                       </span>
                       {due && (
                         <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
@@ -1277,16 +1483,48 @@ export function MistakeBoxSection({
                   </button>
                 </div>
 
-                <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-200">
-                  {card.notMetni}
-                </p>
-
                 {card.gorselUrl && (
                   <img
                     src={card.gorselUrl}
                     alt={`${card.dersAdi} soru notu`}
                     className="max-h-40 w-full rounded-lg border border-slate-200 object-contain dark:border-[#1f2633]"
                   />
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={showHint}
+                    onClick={() =>
+                      setRevealedHintIds((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
+                    }
+                    className="min-h-[36px] rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
+                  >
+                    {showHint ? 'İpucunu Gizle' : 'İpucunu Göster'}
+                  </button>
+                  <button
+                    type="button"
+                    aria-expanded={showSolution}
+                    onClick={() =>
+                      setRevealedSolutionIds((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
+                    }
+                    className="min-h-[36px] rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200"
+                  >
+                    {showSolution ? 'Çözümü Gizle' : 'Tam Çözümü Göster'}
+                  </button>
+                </div>
+
+                {showHint && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs leading-relaxed text-amber-950 dark:border-amber-500/30 dark:bg-amber-950/20 dark:text-amber-200">
+                    <strong className="font-semibold">İpucu:</strong> {cardHint}
+                  </p>
+                )}
+
+                {showSolution && (
+                  <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-700 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-200">
+                    <strong className="font-semibold text-slate-900 dark:text-white">Tam Çözüm:</strong>{' '}
+                    {card.notMetni}
+                  </p>
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-[#1f2633]">

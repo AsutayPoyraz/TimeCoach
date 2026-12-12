@@ -3,7 +3,7 @@
 // Rol bazlı yetkilendirme, AI Koç, Web Odak Modu, Sosyal Odak Odaları ve Sınıf Grupları.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Compass, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, Compass, SlidersHorizontal, WifiOff } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { TopNav, type ActiveTab } from './components/TopNav';
 import { WeeklyPlannerView } from './components/WeeklyPlannerView';
@@ -96,11 +96,14 @@ function AppContent() {
     approvedParents,
     linkedStudents,
     teacherStats,
+    teacherMicroInterventions,
     guideMessages,
     presetMessages,
     focusRooms,
     classGroups,
+    parentTeacherMessages,
     academicState,
+    goalContract,
     showOnboardingWizard,
     setShowOnboardingWizard,
     analysis,
@@ -124,8 +127,11 @@ function AppContent() {
     addStudyBlock,
     updateStudyBlock,
     removeStudyBlock,
+    applyAutopilotPlan,
     completeFocusSession,
     resolveParentFocusApproval,
+    approveParentRecoveryPlan,
+    deliverContractReward,
     testAiConnection,
     loadNvidiaModels,
     saveAiConnection,
@@ -157,6 +163,9 @@ function AppContent() {
     deleteGroup,
     removeStudentFromGroup,
     fetchTeacherPilotStatsForGroup,
+    fetchTeacherStudentDetail,
+    assignTeacherStudyBlocks,
+    sendParentTeacherMessage,
     joinGroupByCode,
     createAssignment,
     updateAssignment,
@@ -169,6 +178,7 @@ function AppContent() {
     deleteTrialExam,
     updateTargetNet,
     addMistakeCard,
+    extractMistakeCardFromMedia,
     advanceMistakeCard,
     deleteMistakeCard,
     scheduleMistakeReviewBlock,
@@ -508,10 +518,21 @@ function AppContent() {
         focusRunning={isFocusRunning}
         canInstallPwa={canInstall}
         onInstallPwa={() => void promptInstall()}
-        isOnline={isOnline}
       />
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 md:py-8 sm:px-6 overflow-x-hidden">
+        {!isOnline && (
+          <div
+            role="status"
+            className="mb-6 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/30 dark:text-amber-200"
+          >
+            <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              Çevrimdışı mod: Kayıtlı programın ve çalışma kartların yerelde kullanılabilir.
+            </span>
+          </div>
+        )}
+
         {errorMessage && (
           <div
             role="alert"
@@ -551,14 +572,18 @@ function AppContent() {
             linkedStudents={linkedStudents}
             pendingFocusApprovals={pendingFocusApprovals}
             approvalHistory={approvalHistory}
+            parentTeacherMessages={parentTeacherMessages}
             isBusy={isBusy}
             onRedeemCode={redeemParentCode}
             onUnlinkStudent={unlinkStudentFromParent}
             onResolveFocusApproval={resolveParentFocusApproval}
+            onApproveRecoveryPlan={approveParentRecoveryPlan}
+            onDeliverContractReward={deliverContractReward}
             onResetDemo={resetDemoData}
             onExportData={exportMyData}
             onDeleteAccount={deleteMyAccount}
             onSaveGoalContract={saveGoalContract}
+            onSendParentTeacherMessage={sendParentTeacherMessage}
           />
         ) : profile.rol === 'ogretmen' &&
           canAccessCapability(profile.rol, 'teacher:pilot_stats') ? (
@@ -567,8 +592,13 @@ function AppContent() {
             authMode={authMode}
             isBusy={isBusy}
             stats={teacherStats}
+            microInterventions={teacherMicroInterventions}
             classGroups={classGroups}
+            parentTeacherMessages={parentTeacherMessages}
             onSelectPilotGroupFilter={fetchTeacherPilotStatsForGroup}
+            onFetchStudentDetail={fetchTeacherStudentDetail}
+            onAssignStudyBlocks={assignTeacherStudyBlocks}
+            onSendParentTeacherMessage={sendParentTeacherMessage}
             onCreateGroup={createGroup}
             onUpdateGroup={updateGroup}
             onDeleteGroup={deleteGroup}
@@ -593,15 +623,18 @@ function AppContent() {
               <WeeklyPlannerView
                 profile={profile}
                 blocks={blocks}
+                sessions={sessions}
                 analysis={analysis}
                 latestCoachLog={coachLogs[0] ?? null}
                 academicState={academicState}
+                goalContract={goalContract}
                 isBusy={isBusy}
                 scrollToConfigTrigger={plannerScrollTrigger}
                 onStartFocus={handleStartFocus}
                 onAddBlock={addStudyBlock}
                 onUpdateBlock={updateStudyBlock}
                 onDeleteBlock={removeStudyBlock}
+                onApplyAutopilotPlan={applyAutopilotPlan}
                 onRespondCoach={respondToCoachLog}
                 onSaveAvailabilityAndGenerate={async (haftalikMusaitlik, smartBalance) => {
                   await saveProfileAndGeneratePlan({
@@ -620,6 +653,7 @@ function AppContent() {
                 onDeleteTrialExam={deleteTrialExam}
                 onUpdateTargetNet={updateTargetNet}
                 onAddMistakeCard={addMistakeCard}
+                onExtractMistakeCard={extractMistakeCardFromMedia}
                 onAdvanceMistakeCard={advanceMistakeCard}
                 onDeleteMistakeCard={deleteMistakeCard}
                 onScheduleMistakeReview={scheduleMistakeReviewBlock}
@@ -661,6 +695,7 @@ function AppContent() {
                 lastModelUsed={lastModelUsed}
                 onAskQuestion={askFocusCoachQuestion}
                 onAddMistakeCard={addMistakeCard}
+                onExtractMistakeCard={extractMistakeCardFromMedia}
                 onGenerateMiniQuiz={generateMiniQuiz}
                 onOpenAiSettings={() => navigateToTab('profile')}
               />
@@ -696,6 +731,7 @@ function AppContent() {
                 onOpenSettings={() => navigateToTab('profile')}
                 onAskQuestion={askFocusCoachQuestion}
                 onAddMistakeCard={addMistakeCard}
+                onExtractMistakeCard={extractMistakeCardFromMedia}
               />
             )}
 
@@ -748,6 +784,8 @@ function AppContent() {
                   <FocusRoomsView
                     profile={profile}
                     rooms={focusRooms}
+                    goalContract={goalContract}
+                    totalFocusedMinutes={analysis.totalFocusedMinutes}
                     onCreateRoom={createRoom}
                     onJoinRoom={joinRoomByCode}
                     onModerateRoom={moderateRoom}
