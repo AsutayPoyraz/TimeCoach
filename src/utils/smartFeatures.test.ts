@@ -6,7 +6,9 @@ import {
   analyzeFocusRhythm,
   buildAutopilotRebalancePlan,
   buildHeuristicMistakeExtractionFromHint,
+  buildMicroInterventionAssignmentDraft,
   buildParentRecoveryProposal,
+  checkGoalReachedTransition,
   computeContractRewardProgress,
   computeSubjectRoiScores,
   matchCurriculumTopicForMistake,
@@ -21,6 +23,7 @@ import {
   projectStudentSummaryForParent,
   projectTeacherMicroInterventions,
 } from './crossRoleSync.ts';
+import { applyFocusApprovalAtomic } from './parentSync.ts';
 
 test('Özellik 1: ROI skorları ve Autopilot top-3 çakışmasız telafi planı üretir', () => {
   const now = new Date();
@@ -166,4 +169,85 @@ test('Özellik 4: Sözleşme Ödül İlerleme Çubuğu ve validasyonlar doğru h
     odulHedefi: 'ab',
   });
   assert.equal(badValidation.ok, false);
+
+  const emptyRewardValidation = validateGoalContractInput({
+    haftalikOdakHedefDk: 600,
+    haftalikBlokHedef: 10,
+    odulHedefi: '',
+  });
+  assert.equal(emptyRewardValidation.ok, false);
+  assert.ok(emptyRewardValidation.error?.includes('boş bırakılamaz'));
+
+  const whitespaceRewardValidation = validateGoalContractInput({
+    haftalikOdakHedefDk: 600,
+    haftalikBlokHedef: 10,
+    odulHedefi: '   ',
+  });
+  assert.equal(whitespaceRewardValidation.ok, false);
 });
+
+test('Özellik 1 & 4 Yardımcıları: Mikro müdahale ödev taslağı ve %100 hedef geçişi', () => {
+  const ref = new Date('2026-12-10T10:00:00.000Z');
+  const world = createInitialSharedDemoWorld(ref);
+  const interventions = projectTeacherMicroInterventions(world);
+  assert.ok(interventions.length >= 1);
+
+  const draft = buildMicroInterventionAssignmentDraft(interventions[0], ref);
+  assert.equal(draft.grupId, interventions[0].grupId);
+  assert.ok(draft.baslik.includes(interventions[0].dersAdi));
+  assert.ok(draft.aciklama.includes(interventions[0].konu));
+  assert.ok(new Date(draft.sonTarih).getTime() > ref.getTime());
+
+  assert.equal(
+    checkGoalReachedTransition({ prevMinutes: 980, nextMinutes: 1050, weeklyTargetDk: 1050 }),
+    true
+  );
+  assert.equal(
+    checkGoalReachedTransition({ prevMinutes: 1050, nextMinutes: 1100, weeklyTargetDk: 1050 }),
+    false
+  );
+  assert.equal(
+    checkGoalReachedTransition({ prevMinutes: 400, nextMinutes: 800, weeklyTargetDk: 1050 }),
+    false
+  );
+});
+
+test('Özellik 3 & Veli Onayı: applyFocusApprovalAtomic molaVerilenDk değerini korur', () => {
+  const now = new Date('2026-12-10T18:00:00.000Z');
+  const world = createInitialSharedDemoWorld(now);
+  const block = world.studentBlocks[0];
+  const pendingReq = {
+    istekId: 9001,
+    blockId: block.blockId,
+    ogrenciUserId: world.studentProfile.id,
+    ogrenciAdSoyad: world.studentProfile.adSoyad,
+    dersAdi: block.dersAdi,
+    hedefSureDk: block.sureDk,
+    gerceklesenSure: 42,
+    gerceklesenSaniye: 42 * 60,
+    molaVerilenDk: 7,
+    engellenenUygulamaSayisi: 1,
+    kesintiNedeni: 'Kısa mola',
+    markCompleted: true,
+    durum: 'bekliyor' as const,
+    veliNotu: null,
+    createdAt: now.toISOString(),
+  };
+
+  const parentSummary = projectStudentSummaryForParent(world, now);
+  const res = applyFocusApprovalAtomic({
+    pendingApprovals: [pendingReq],
+    blocks: world.studentBlocks,
+    sessions: world.studentSessions,
+    linkedStudents: [parentSummary],
+    istekId: 9001,
+    decision: 'onaylandi',
+    veliNotu: 'Aferin',
+    now,
+  });
+
+  assert.equal(res.found, true);
+  assert.ok(res.newSession);
+  assert.equal(res.newSession.molaVerilenDk, 7);
+});
+

@@ -108,6 +108,7 @@ export interface FocusApprovalRequest {
   hedefSureDk: number;
   gerceklesenSure: number;
   gerceklesenSaniye: number;
+  molaVerilenDk?: number;
   engellenenUygulamaSayisi: number;
   kesintiNedeni: string | null;
   markCompleted: boolean;

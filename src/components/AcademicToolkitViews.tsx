@@ -95,6 +95,7 @@ export function TrialExamsSection({
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmittingExam, setIsSubmittingExam] = useState(false);
   const [isBoosting, setIsBoosting] = useState(false);
+  const [subView, setSubView] = useState<'chart' | 'simulator'>('chart');
   const [simDeltas, setSimDeltas] = useState<Record<string, number>>({});
   const examLockRef = useRef(false);
   const boostLockRef = useRef(false);
@@ -309,7 +310,7 @@ export function TrialExamsSection({
                 type="button"
                 disabled={isBoosting}
                 onClick={() => void handleBoostSafe(summary.weakestSubject!)}
-                className="min-h-[40px] rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#0a1929] dark:text-sky-300 disabled:opacity-60"
+                className="min-h-[40px] rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#0a1929] dark:text-sky-300 dark:hover:bg-[#14304a] disabled:opacity-60"
               >
                 +50 dk Tekrar Ekle
               </button>
@@ -318,7 +319,42 @@ export function TrialExamsSection({
         </div>
       </div>
 
+      {/* Alt Görünüm Sekmeleri: Net Grafiği / Net Simülatörü */}
+      <div
+        role="tablist"
+        aria-label="Deneme analizi alt görünümleri"
+        className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-[#1f2633] dark:bg-[#0d1017]"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === 'chart'}
+          onClick={() => setSubView('chart')}
+          className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            subView === 'chart'
+              ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
+              : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
+          }`}
+        >
+          Net Grafiği
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === 'simulator'}
+          onClick={() => setSubView('simulator')}
+          className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            subView === 'simulator'
+              ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
+              : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
+          }`}
+        >
+          Net Simülatörü
+        </button>
+      </div>
+
       {/* Hedef Net & Net Gelişim Trend Grafiği */}
+      {subView === 'chart' && (
       <section
         aria-label="Hedef net ve gelişim trend grafiği"
         className="rounded-xl border border-slate-200 bg-white p-5 space-y-5 dark:border-[#1f2633] dark:bg-[#11161f]"
@@ -534,8 +570,10 @@ export function TrialExamsSection({
           </div>
         )}
       </section>
+      )}
 
       {/* 5.3 Akıllı Sınav Koçluğu "Net Simülatörü" (Senaryo Analizi) */}
+      {subView === 'simulator' && (
       <section
         aria-label="Akıllı Sınav Koçluğu Net Simülatörü"
         className="rounded-xl border border-slate-200 bg-white p-5 space-y-5 dark:border-[#1f2633] dark:bg-[#11161f]"
@@ -553,7 +591,7 @@ export function TrialExamsSection({
           <button
             type="button"
             onClick={() => setSimDeltas({})}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#161c28]"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             Simülasyonu Sıfırla
@@ -677,6 +715,7 @@ export function TrialExamsSection({
           Not: Bu hesaplama geçmiş ÖSYM/MEB katsayılarına dayalı tahmini bir Senaryo simülasyonudur; resmî yerleştirme sıralamaları yılın standart sapmasına göre farklılık gösterebilir.
         </p>
       </section>
+      )}
 
       {/* Yeni Deneme Formu */}
       {showForm && (
@@ -697,7 +736,7 @@ export function TrialExamsSection({
                     key={tpl.key}
                     type="button"
                     onClick={() => applyExamTemplate(tpl.key)}
-                    className="min-h-[36px] rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-sky-50 hover:border-sky-400 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
+                    className="min-h-[36px] rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-sky-50 hover:border-sky-400 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#132539] dark:hover:border-sky-500/60"
                   >
                     {tpl.shortLabel}
                   </button>
@@ -868,7 +907,7 @@ export function TrialExamsSection({
                             setRows((prev) => prev.filter((_, i) => i !== idx))
                           }
                           aria-label={`${row.dersAdi || 'Ders'} satırını kaldır`}
-                          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-300 p-2 text-slate-600 hover:bg-red-50 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-300"
+                          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-300 p-2 text-slate-600 hover:bg-red-50 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-red-950/40 dark:hover:text-red-300"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
@@ -1341,12 +1380,28 @@ export function MistakeBoxSection({
             </div>
 
             {gorselUrl && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-[#1f2633] dark:bg-[#07090d]">
                 <img
                   src={gorselUrl}
                   alt="Yüklenen soru fotoğrafı önizlemesi"
                   className="max-h-40 w-full rounded-lg object-contain"
                 />
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                  <span className="truncate">{pickedFileName || 'Soru görseli hazır'}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGorselUrl(null);
+                      setPickedMimeType(null);
+                      setPickedBase64(null);
+                      setPickedFileName('');
+                      setExtractFeedback(null);
+                    }}
+                    className="font-semibold text-red-700 hover:underline dark:text-red-300"
+                  >
+                    Fotoğrafı Kaldır
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1361,7 +1416,7 @@ export function MistakeBoxSection({
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200">
+                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#161c28]">
                   <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
                   {gorselUrl ? 'Fotoğraf Değiştir' : 'Soru Fotoğrafı Yükle / Çek'}
                   <input
@@ -1377,7 +1432,7 @@ export function MistakeBoxSection({
                     type="button"
                     disabled={isExtractingAi}
                     onClick={() => void handleExtractWithAi()}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 disabled:opacity-60"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#16344f] disabled:opacity-60"
                   >
                     {isExtractingAi ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1408,7 +1463,7 @@ export function MistakeBoxSection({
                   <button
                     type="button"
                     onClick={() => processImageFile(failedImageFile)}
-                    className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-900 hover:bg-red-100 dark:border-red-700 dark:bg-red-950 dark:text-red-100"
+                    className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-900 hover:bg-red-100 dark:border-red-700 dark:bg-red-950 dark:text-red-100 dark:hover:bg-red-900"
                   >
                     <RotateCcw className="h-3 w-3" aria-hidden="true" />
                     Tekrar Dene
@@ -1441,7 +1496,11 @@ export function MistakeBoxSection({
             return (
               <article
                 key={card.id}
-                className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#11161f]"
+                className={`rounded-xl border p-5 space-y-3 ${
+                  due
+                    ? 'border-amber-300 bg-amber-50/35 dark:border-amber-500/45 dark:bg-[#151821]'
+                    : 'border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#11161f]'
+                }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
@@ -1498,7 +1557,7 @@ export function MistakeBoxSection({
                     onClick={() =>
                       setRevealedHintIds((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
                     }
-                    className="min-h-[36px] rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
+                    className="min-h-[36px] rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#161c28]"
                   >
                     {showHint ? 'İpucunu Gizle' : 'İpucunu Göster'}
                   </button>
@@ -1508,7 +1567,7 @@ export function MistakeBoxSection({
                     onClick={() =>
                       setRevealedSolutionIds((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
                     }
-                    className="min-h-[36px] rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200"
+                    className="min-h-[36px] rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#16344f]"
                   >
                     {showSolution ? 'Çözümü Gizle' : 'Tam Çözümü Göster'}
                   </button>
@@ -1538,7 +1597,7 @@ export function MistakeBoxSection({
                       <button
                         type="button"
                         onClick={() => setActiveQuizCard(card)}
-                        className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-300"
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-300 dark:hover:bg-[#16344f]"
                       >
                         <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                         Flashcard &amp; Mini Quiz
@@ -1550,7 +1609,7 @@ export function MistakeBoxSection({
                           type="button"
                           disabled={schedulingCardId === card.id}
                           onClick={() => void handleScheduleSafe(card.id)}
-                          className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 disabled:opacity-60"
+                          className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28] disabled:opacity-60"
                         >
                           {schedulingCardId === card.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1762,7 +1821,7 @@ export function CurriculumProgressSection({
                 <button
                   type="button"
                   onClick={() => void onAddTopicBlock(topic.dersAdi, topic.konu)}
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28]"
                 >
                   <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                   Programa Ekle

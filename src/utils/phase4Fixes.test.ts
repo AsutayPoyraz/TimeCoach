@@ -7,9 +7,11 @@ import {
   buildVoiceSchedulePreview,
   computeRoomSocialSyncState,
   evaluateWellnessScheduleAdaptation,
+  markDailyCheckinHandledToday,
   parseTurkishVoiceScheduleCommand,
   readTodayWellnessCheckin,
   saveTodayWellnessCheckin,
+  shouldAutoOpenDailyCheckin,
   simulateWhatIfExamOutcome,
   type DailyWellnessCheckin,
 } from './phase4Features.ts';
@@ -171,6 +173,22 @@ test('5.2 Yüksek enerji check-in durumunda standart blok süreleri korunur', ()
   assert.equal(adapted.level, 'normal');
   assert.equal(adapted.flexedBlockCount, 0);
   assert.equal(adapted.nextBlocks[0].sureDk, 50);
+});
+
+test('5.2 Günlük check-in kapatıldığında veya tamamlandığında aynı gün F5 ile tekrar otomatik açılmaz', () => {
+  const day1 = new Date('2026-12-10T09:00:00');
+  const day2 = new Date('2026-12-11T09:00:00');
+  const storeDismiss = makeMemoryStorage();
+  assert.equal(shouldAutoOpenDailyCheckin(storeDismiss, day1), true);
+  markDailyCheckinHandledToday(storeDismiss, day1);
+  assert.equal(shouldAutoOpenDailyCheckin(storeDismiss, day1), false);
+  assert.equal(shouldAutoOpenDailyCheckin(storeDismiss, day2), true);
+
+  const storeComplete = makeMemoryStorage();
+  assert.equal(shouldAutoOpenDailyCheckin(storeComplete, day1), true);
+  saveTodayWellnessCheckin({ sleepHours: 7, energyScore: 4 }, storeComplete, day1);
+  assert.equal(shouldAutoOpenDailyCheckin(storeComplete, day1), false);
+  assert.equal(shouldAutoOpenDailyCheckin(storeComplete, day2), true);
 });
 
 // ---------------------------------------------------------------------------

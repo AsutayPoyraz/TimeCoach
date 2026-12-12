@@ -3,16 +3,23 @@
 // Rol bazlı yetkilendirme, AI Koç, Web Odak Modu, Sosyal Odak Odaları ve Sınıf Grupları.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Compass, SlidersHorizontal, WifiOff } from 'lucide-react';
+import { ArrowLeft, Compass, SlidersHorizontal } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
-import { TopNav, type ActiveTab } from './components/TopNav';
+import { SidebarShell } from './components/SidebarShell';
 import { WeeklyPlannerView } from './components/WeeklyPlannerView';
+import { StudentExamsPage, StudentReviewPage } from './components/StudentAcademicPages';
 import { FocusModeView } from './components/FocusModeView';
 import { AiCoachPanel } from './components/AiCoachPanel';
 import { ProfileSetupView } from './components/ProfileSetupView';
 import { ApiSetupWizardModal } from './components/ApiSetupWizardModal';
-import { ParentDashboardView } from './components/ParentDashboardView';
-import { TeacherDashboardView } from './components/TeacherDashboardView';
+import {
+  ParentDashboardView,
+  type ParentDashboardSection,
+} from './components/ParentDashboardView';
+import {
+  TeacherDashboardView,
+  type TeacherDashboardSection,
+} from './components/TeacherDashboardView';
 import { FocusRoomsView } from './components/FocusRoomsView';
 import { ClassGroupsView } from './components/ClassGroupsView';
 import { ThemeA11yControls } from './components/ThemeA11yControls';
@@ -22,49 +29,18 @@ import { useStudyReminders } from './hooks/useStudyReminders';
 import { ThemeA11yProvider, useThemeA11y } from './hooks/useThemeA11y';
 import { NotificationProvider } from './hooks/useNotifications';
 import { focusSoundEngine } from './utils/focusAudio';
-import { toYmdLocal } from './utils/academicFeatures';
+import { isMistakeReviewDue } from './utils/academicFeatures';
+import {
+  getDefaultScreenForRole,
+  getRouteForScreen,
+  normalizePathname,
+  parseAppRoute,
+  resolveScreenForPathAndRole,
+  type AppScreen,
+} from './utils/navigation';
 import { readStoredDemoSession } from './utils/phase3Features';
 import { canAccessCapability } from './utils/security';
 import type { StudyBlock } from './types/timecoach';
-
-const ROUTE_TO_TAB: Record<string, ActiveTab> = {
-  '/program': 'planner',
-  '/odak': 'focus',
-  '/ai-koc': 'coach',
-  '/odalar': 'community',
-  '/profil': 'profile',
-};
-
-const TAB_TO_ROUTE: Record<ActiveTab, string> = {
-  planner: '/program',
-  focus: '/odak',
-  coach: '/ai-koc',
-  community: '/odalar',
-  profile: '/profil',
-};
-
-type ParsedRoute =
-  | { kind: 'root' }
-  | { kind: 'login' }
-  | { kind: 'tab'; tab: ActiveTab }
-  | { kind: 'not_found'; path: string };
-
-function normalizePathname(raw: string): string {
-  const path = (raw || '/').split('?')[0].split('#')[0];
-  if (path.length > 1 && path.endsWith('/')) {
-    return path.slice(0, -1).toLocaleLowerCase('tr-TR');
-  }
-  return path.toLocaleLowerCase('tr-TR');
-}
-
-function parseRoute(pathname: string): ParsedRoute {
-  const norm = normalizePathname(pathname);
-  if (norm === '/' || norm === '') return { kind: 'root' };
-  if (norm === '/giris') return { kind: 'login' };
-  const matchedTab = ROUTE_TO_TAB[norm];
-  if (matchedTab) return { kind: 'tab', tab: matchedTab };
-  return { kind: 'not_found', path: pathname };
-}
 
 export default function App() {
   return (
@@ -206,15 +182,10 @@ function AppContent() {
   const [routePath, setRoutePath] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
-  const parsedRoute = useMemo(() => parseRoute(routePath), [routePath]);
+  const parsedRoute = useMemo(() => parseAppRoute(routePath), [routePath]);
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
-    if (typeof window !== 'undefined') {
-      const initial = parseRoute(window.location.pathname);
-      if (initial.kind === 'tab') return initial.tab;
-    }
-    return 'planner';
-  });
+  const [currentScreen, setCurrentScreen] = useState<AppScreen>('planner');
+  const [reviewInitialTab, setReviewInitialTab] = useState<'mistakes' | 'curriculum'>('mistakes');
   const [communitySection, setCommunitySection] = useState<'rooms' | 'classes'>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -229,8 +200,6 @@ function AppContent() {
   });
   const [activeFocusBlock, setActiveFocusBlock] = useState<StudyBlock | null>(null);
   const [isFocusRunning, setIsFocusRunning] = useState(false);
-  const [plannerScrollTrigger, setPlannerScrollTrigger] = useState(0);
-  const skipNextScrollResetRef = useRef(false);
 
   const handleSetCommunitySection = useCallback((section: 'rooms' | 'classes') => {
     setCommunitySection(section);
@@ -259,24 +228,31 @@ function AppContent() {
     []
   );
 
-  const navigateToTab = useCallback(
-    (tab: ActiveTab, replace = false) => {
+  const navigateToScreen = useCallback(
+    (
+      screen: AppScreen,
+      options?: { replace?: boolean; reviewTab?: 'mistakes' | 'curriculum' }
+    ) => {
       clearAllNotifications();
-      setActiveTab(tab);
-      const targetPath = profile && profile.rol !== 'ogrenci' ? '/program' : TAB_TO_ROUTE[tab];
-      navigateToPath(targetPath, replace);
+      if (screen === 'review') {
+        setReviewInitialTab(options?.reviewTab ?? 'mistakes');
+      }
+      setCurrentScreen(screen);
+      navigateToPath(getRouteForScreen(screen), Boolean(options?.replace));
     },
-    [clearAllNotifications, navigateToPath, profile]
+    [clearAllNotifications, navigateToPath]
   );
 
   // Tarayıcı Geri/İleri düğmesi ve bfcache koruması
   useEffect(() => {
     const handlePopState = () => {
       clearAllNotifications();
-      setRoutePath(window.location.pathname);
-      const next = parseRoute(window.location.pathname);
-      if (next.kind === 'tab') {
-        setActiveTab(next.tab);
+      const nextPath = window.location.pathname;
+      setRoutePath(nextPath);
+      const next = parseAppRoute(nextPath);
+      if (next.kind === 'screen' && profile) {
+        const resolved = resolveScreenForPathAndRole(next.path, profile.rol);
+        setCurrentScreen(resolved.screen);
       }
     };
 
@@ -299,7 +275,7 @@ function AppContent() {
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('pageshow', handlePageShow);
     };
-  }, [authMode, clearAllNotifications, navigateToPath]);
+  }, [authMode, clearAllNotifications, navigateToPath, profile]);
 
   // Oturum ve URL senkronizasyonu (F5 derin bağlantı korunur, çıkışta /giris'e yönlendirilir)
   useEffect(() => {
@@ -309,8 +285,8 @@ function AppContent() {
       focusSoundEngine.stop();
       setActiveFocusBlock(null);
       setIsFocusRunning(false);
-      setActiveTab('planner');
-      if (parsedRoute.kind === 'root' || parsedRoute.kind === 'tab') {
+      setCurrentScreen('planner');
+      if (parsedRoute.kind === 'root' || parsedRoute.kind === 'screen') {
         navigateToPath('/giris', true);
       }
       return;
@@ -319,37 +295,34 @@ function AppContent() {
     // Oturum açıkken 404 sayfası özel olarak gösterilmeye devam eder;
     // "/" veya "/giris" konumunda ise varsayılan panele (/program) yönlendirilir.
     if (parsedRoute.kind === 'root' || parsedRoute.kind === 'login') {
-      setActiveTab('planner');
-      navigateToPath('/program', true);
+      const defaultScreen = getDefaultScreenForRole(profile.rol);
+      setCurrentScreen(defaultScreen);
+      navigateToPath(getRouteForScreen(defaultScreen), true);
       return;
     }
 
-    if (parsedRoute.kind === 'tab') {
-      const targetTab = profile.rol === 'ogrenci' ? parsedRoute.tab : 'planner';
-      setActiveTab(targetTab);
-      if (profile.rol !== 'ogrenci' && parsedRoute.tab !== 'planner') {
-        navigateToPath('/program', true);
+    if (parsedRoute.kind === 'screen') {
+      const resolved = resolveScreenForPathAndRole(parsedRoute.path, profile.rol);
+      setCurrentScreen(resolved.screen);
+      if (resolved.redirected) {
+        navigateToPath(resolved.canonicalPath, true);
       }
     }
-  }, [authMode, navigateToPath, parsedRoute.kind, parsedRoute, profile]);
+  }, [authMode, navigateToPath, parsedRoute, profile]);
 
   // Sekme Focus'tan çıkarsa ses motorunu güvenle durdur
   useEffect(() => {
-    if (activeTab !== 'focus') {
+    if (currentScreen !== 'focus') {
       focusSoundEngine.stop();
       setIsFocusRunning(false);
     }
-  }, [activeTab]);
+  }, [currentScreen]);
 
-  // Faz 2.1: Giriş, rol paneli veya aktif sekme geçişlerinde sayfayı anında en üste hizala
+  // Giriş, rol paneli veya aktif sayfa geçişlerinde sayfayı en üste hizala
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (skipNextScrollResetRef.current) {
-      skipNextScrollResetRef.current = false;
-      return;
-    }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  }, [authMode, profile?.rol, activeTab, parsedRoute.kind]);
+  }, [authMode, profile?.rol, currentScreen, parsedRoute.kind]);
 
   if (authMode === 'loading') {
     return (
@@ -394,7 +367,7 @@ function AppContent() {
             <button
               type="button"
               onClick={() => {
-                setActiveTab('planner');
+                setCurrentScreen(profile ? getDefaultScreenForRole(profile.rol) : 'planner');
                 navigateToPath(returnPath);
               }}
               className="flex items-center gap-2.5 whitespace-nowrap shrink-0 min-h-[40px]"
@@ -446,7 +419,7 @@ function AppContent() {
                   type="button"
                   onClick={() => {
                     clearAllNotifications();
-                    setActiveTab('planner');
+                    setCurrentScreen(profile ? getDefaultScreenForRole(profile.rol) : 'planner');
                     navigateToPath(returnPath);
                   }}
                   className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[44px]"
@@ -479,24 +452,62 @@ function AppContent() {
 
   const handleStartFocus = (block: StudyBlock) => {
     setActiveFocusBlock(block);
-    navigateToTab('focus');
+    navigateToScreen('focus');
   };
 
-  const handleQuickAction = () => {
-    if (profile.rol !== 'ogrenci') {
-      focusSoundEngine.stop();
-      clearAllNotifications();
-      void logout().then(() => navigateToPath('/giris', true));
-      return;
-    }
-    if (isFocusRunning) {
-      navigateToTab('focus');
-    } else {
-      skipNextScrollResetRef.current = true;
-      navigateToTab('planner');
-      setPlannerScrollTrigger((n) => n + 1);
-    }
+  const handleLogout = () => {
+    focusSoundEngine.stop();
+    clearAllNotifications();
+    setIsFocusRunning(false);
+    void logout().then(() => navigateToPath('/giris', true));
   };
+
+  const handleBoostSubjectBlock = async (dersAdi: string) => {
+    const start = new Date();
+    start.setDate(start.getDate() + 1);
+    start.setHours(18, 0, 0, 0);
+    await addStudyBlock({
+      dersAdi,
+      konuNotu: 'Deneme Net Analizi · Eksik Konu Pekiştirme',
+      baslangicZamani: start.toISOString(),
+      sureDk: profile.oturumSuresiDk || 50,
+      molaDk: profile.molaSuresiDk || 10,
+    });
+  };
+
+  const handleAddCurriculumTopicBlock = async (dersAdi: string, topic: string) => {
+    const start = new Date();
+    start.setDate(start.getDate() + 1);
+    start.setHours(17, 0, 0, 0);
+    await addStudyBlock({
+      dersAdi,
+      konuNotu: `Müfredat Konusu: ${topic}`,
+      baslangicZamani: start.toISOString(),
+      sureDk: profile.oturumSuresiDk || 50,
+      molaDk: profile.molaSuresiDk || 10,
+    });
+  };
+
+  const dueMistakesCount = academicState.mistakeCards.filter((c) => isMistakeReviewDue(c)).length;
+  const pendingApprovalsCount = pendingFocusApprovals.filter((r) => r.durum === 'bekliyor').length;
+
+  const parentSection: ParentDashboardSection =
+    currentScreen === 'parent_approvals'
+      ? 'approvals'
+      : currentScreen === 'parent_announcements'
+      ? 'announcements'
+      : currentScreen === 'profile'
+      ? 'profile'
+      : 'overview';
+
+  const teacherSection: TeacherDashboardSection =
+    currentScreen === 'teacher_assignments'
+      ? 'assignments'
+      : currentScreen === 'teacher_analytics'
+      ? 'analytics'
+      : currentScreen === 'profile'
+      ? 'profile'
+      : 'classes';
 
   const blockedSites =
     profile.haftalikMusaitlik?.dikkatDagiticiSiteler ??
@@ -504,356 +515,367 @@ function AppContent() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col transition-colors ${
+      className={`min-h-screen flex flex-col md:flex-row transition-colors ${
         isDark
           ? 'tc-blueprint-grid-dark text-slate-100'
           : 'tc-blueprint-grid-light text-slate-900'
       }`}
     >
-      <TopNav
+      <SidebarShell
         role={profile.rol}
-        activeTab={activeTab}
-        onChangeTab={(tab) => navigateToTab(tab)}
-        onQuickAction={handleQuickAction}
+        userName={profile.adSoyad}
+        currentScreen={currentScreen}
+        onNavigate={(screen) => navigateToScreen(screen)}
+        onLogout={handleLogout}
         focusRunning={isFocusRunning}
+        dueMistakesCount={dueMistakesCount}
+        pendingApprovalsCount={pendingApprovalsCount}
+        isOnline={isOnline}
         canInstallPwa={canInstall}
         onInstallPwa={() => void promptInstall()}
       />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-24 md:py-8 sm:px-6 overflow-x-hidden">
-        {!isOnline && (
-          <div
-            role="status"
-            className="mb-6 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/30 dark:text-amber-200"
-          >
-            <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              Çevrimdışı mod: Kayıtlı programın ve çalışma kartların yerelde kullanılabilir.
-            </span>
-          </div>
-        )}
-
-        {errorMessage && (
-          <div
-            role="alert"
-            className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-200"
-          >
-            <span>{errorMessage}</span>
-            <button
-              type="button"
-              onClick={clearError}
-              className="font-semibold underline underline-offset-2 shrink-0 min-h-[36px] px-1"
+      <div className="flex-1 min-w-0">
+        <main className="mx-auto w-full max-w-5xl p-6 space-y-6 pb-20 md:pb-10">
+          {errorMessage && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-200"
             >
-              Kapat
-            </button>
-          </div>
-        )}
+              <span>{errorMessage}</span>
+              <button
+                type="button"
+                onClick={clearError}
+                className="font-semibold underline underline-offset-2 shrink-0 min-h-[36px] px-1"
+              >
+                Kapat
+              </button>
+            </div>
+          )}
 
-        {statusNotice && (
-          <div
-            role="status"
-            className="mb-6 flex items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:text-emerald-200"
-          >
-            <span>{statusNotice}</span>
-            <button
-              type="button"
-              onClick={clearNotice}
-              className="font-semibold underline underline-offset-2 shrink-0 min-h-[36px] px-1"
+          {statusNotice && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:text-emerald-200"
             >
-              Kapat
-            </button>
-          </div>
-        )}
+              <span>{statusNotice}</span>
+              <button
+                type="button"
+                onClick={clearNotice}
+                className="font-semibold underline underline-offset-2 shrink-0 min-h-[36px] px-1"
+              >
+                Kapat
+              </button>
+            </div>
+          )}
 
-        {profile.rol === 'veli' && canAccessCapability(profile.rol, 'parent:students_read') ? (
-          <ParentDashboardView
-            profile={profile}
-            authMode={authMode}
-            linkedStudents={linkedStudents}
-            pendingFocusApprovals={pendingFocusApprovals}
-            approvalHistory={approvalHistory}
-            parentTeacherMessages={parentTeacherMessages}
-            isBusy={isBusy}
-            onRedeemCode={redeemParentCode}
-            onUnlinkStudent={unlinkStudentFromParent}
-            onResolveFocusApproval={resolveParentFocusApproval}
-            onApproveRecoveryPlan={approveParentRecoveryPlan}
-            onDeliverContractReward={deliverContractReward}
-            onResetDemo={resetDemoData}
-            onExportData={exportMyData}
-            onDeleteAccount={deleteMyAccount}
-            onSaveGoalContract={saveGoalContract}
-            onSendParentTeacherMessage={sendParentTeacherMessage}
-          />
-        ) : profile.rol === 'ogretmen' &&
-          canAccessCapability(profile.rol, 'teacher:pilot_stats') ? (
-          <TeacherDashboardView
-            profile={profile}
-            authMode={authMode}
-            isBusy={isBusy}
-            stats={teacherStats}
-            microInterventions={teacherMicroInterventions}
-            classGroups={classGroups}
-            parentTeacherMessages={parentTeacherMessages}
-            onSelectPilotGroupFilter={fetchTeacherPilotStatsForGroup}
-            onFetchStudentDetail={fetchTeacherStudentDetail}
-            onAssignStudyBlocks={assignTeacherStudyBlocks}
-            onSendParentTeacherMessage={sendParentTeacherMessage}
-            onCreateGroup={createGroup}
-            onUpdateGroup={updateGroup}
-            onDeleteGroup={deleteGroup}
-            onRemoveStudentFromGroup={removeStudentFromGroup}
-            onJoinGroup={joinGroupByCode}
-            onCreateAssignment={createAssignment}
-            onUpdateAssignment={updateAssignment}
-            onDeleteAssignment={deleteAssignment}
-            onSubmitAssignment={submitAssignment}
-            onGradeSubmission={gradeSubmission}
-            onCreateAnnouncement={createClassAnnouncement}
-            onDeleteAnnouncement={deleteClassAnnouncement}
-            onExportData={exportMyData}
-            onDeleteAccount={deleteMyAccount}
-            hasActiveAiProvider={Boolean(activeAiConnection)}
-            onAnalyzeAssignment={analyzeAssignmentWithAi}
-          />
-        ) : (
-          <>
-            {activeTab === 'planner' &&
-              canAccessCapability(profile.rol, 'planner:read') && (
-              <WeeklyPlannerView
-                profile={profile}
-                blocks={blocks}
-                sessions={sessions}
-                analysis={analysis}
-                latestCoachLog={coachLogs[0] ?? null}
-                academicState={academicState}
-                goalContract={goalContract}
-                isBusy={isBusy}
-                scrollToConfigTrigger={plannerScrollTrigger}
-                onStartFocus={handleStartFocus}
-                onAddBlock={addStudyBlock}
-                onUpdateBlock={updateStudyBlock}
-                onDeleteBlock={removeStudyBlock}
-                onApplyAutopilotPlan={applyAutopilotPlan}
-                onRespondCoach={respondToCoachLog}
-                onSaveAvailabilityAndGenerate={async (haftalikMusaitlik, smartBalance) => {
-                  await saveProfileAndGeneratePlan({
-                    adSoyad: profile.adSoyad,
-                    sinifDuzeyi: profile.sinifDuzeyi,
-                    hedefSinav: profile.hedefSinav,
-                    gunlukHedefDk: profile.gunlukHedefDk,
-                    oturumSuresiDk: profile.oturumSuresiDk,
-                    molaSuresiDk: profile.molaSuresiDk,
-                    haftalikMusaitlik,
-                    smartBalance,
-                  });
-                }}
-                onOpenCoachTab={() => navigateToTab('coach')}
-                onAddTrialExam={addTrialExam}
-                onDeleteTrialExam={deleteTrialExam}
-                onUpdateTargetNet={updateTargetNet}
-                onAddMistakeCard={addMistakeCard}
-                onExtractMistakeCard={extractMistakeCardFromMedia}
-                onAdvanceMistakeCard={advanceMistakeCard}
-                onDeleteMistakeCard={deleteMistakeCard}
-                onScheduleMistakeReview={scheduleMistakeReviewBlock}
-                onGenerateMiniQuiz={generateMiniQuiz}
-                hasActiveAiProvider={Boolean(activeAiConnection)}
-                onUpdateCurriculumStatus={updateCurriculumTopicStatus}
-                onAddExamEvent={addExamEvent}
-                onDeleteExamEvent={deleteExamEvent}
-                remindersSupported={remindersSupported}
-                remindersEnabled={remindersEnabled}
-                reminderPermission={reminderPermission}
-                reminderAlertsCount={remindersDueSummary.totalAlertsCount}
-                nudgePreview={remindersDueSummary.previewNudge}
-                onToggleReminders={toggleReminders}
-                onSendSampleNudge={sendSampleNudgeNow}
-              />
-            )}
-
-            {activeTab === 'focus' && (
-              <FocusModeView
-                profile={profile}
-                blocks={blocks}
-                sessions={sessions}
-                blockedSites={blockedSites}
-                activeBlock={activeFocusBlock}
-                hasLinkedParent={hasLinkedParent}
-                pendingFocusApprovals={pendingFocusApprovals}
-                onSelectBlock={setActiveFocusBlock}
-                onSessionSaved={async (payload) => {
-                  const res = await completeFocusSession(payload);
-                  if (res.status === 'saved') {
-                    setActiveFocusBlock(null);
-                  }
-                  return res;
-                }}
-                onUpdateSound={updateFocusSound}
-                onRunningChange={setIsFocusRunning}
-                activeAiConnection={activeAiConnection}
-                lastModelUsed={lastModelUsed}
-                onAskQuestion={askFocusCoachQuestion}
-                onAddMistakeCard={addMistakeCard}
-                onExtractMistakeCard={extractMistakeCardFromMedia}
-                onGenerateMiniQuiz={generateMiniQuiz}
-                onOpenAiSettings={() => navigateToTab('profile')}
-              />
-            )}
-
-            {activeTab === 'coach' && (
-              <AiCoachPanel
-                profile={profile}
-                blocks={blocks}
-                sessions={sessions}
-                analysis={analysis}
-                coachLogs={coachLogs}
-                presetMessages={presetMessages}
-                guideMessages={guideMessages}
-                defaultAvailability={defaultAvailability}
-                activeAiConnection={activeAiConnection}
-                lastModelUsed={lastModelUsed}
-                accessToken={accessToken}
-                demoGeminiApiKey={demoGeminiApiKey}
-                isBusy={isBusy}
-                isDemoMode={authMode === 'demo'}
-                hasActiveAiProvider={Boolean(activeAiConnection)}
-                onRespondCoach={respondToCoachLog}
-                onSendChatMessage={sendGuideCommand}
-                onLiveStateSync={(payload) => {
-                  applyLiveCoachSync(payload);
-                  if (payload.focusBlock) {
-                    handleStartFocus(payload.focusBlock);
-                  }
-                }}
-                onStartFocus={handleStartFocus}
-                onResetDemo={resetDemoData}
-                onOpenSettings={() => navigateToTab('profile')}
-                onAskQuestion={askFocusCoachQuestion}
-                onAddMistakeCard={addMistakeCard}
-                onExtractMistakeCard={extractMistakeCardFromMedia}
-              />
-            )}
-
-            {activeTab === 'community' && (
-              <div className="space-y-6">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
-                      Ortak Odaklanma ve Sınıf Ödev Takibi
-                    </p>
-                    <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
-                      Sosyal Odak Odaları ve Sınıflarım
-                    </h1>
-                  </div>
-                  <div
-                    role="tablist"
-                    aria-label="Topluluk alt bölümleri"
-                    className="inline-flex flex-wrap rounded-full border border-slate-200 bg-slate-100 p-1 self-start dark:border-[#1f2633] dark:bg-[#0d1017]"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={communitySection === 'rooms'}
-                      onClick={() => handleSetCommunitySection('rooms')}
-                      className={`rounded-full px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                        communitySection === 'rooms'
-                          ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                          : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-                      }`}
-                    >
-                      Sosyal Odak Odaları
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={communitySection === 'classes'}
-                      onClick={() => handleSetCommunitySection('classes')}
-                      className={`rounded-full px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                        communitySection === 'classes'
-                          ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                          : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-                      }`}
-                    >
-                      Sınıf / Dershane Grupları
-                    </button>
-                  </div>
-                </div>
-
-                {communitySection === 'rooms' ? (
-                  <FocusRoomsView
+          {profile.rol === 'veli' && canAccessCapability(profile.rol, 'parent:students_read') ? (
+            <ParentDashboardView
+              profile={profile}
+              authMode={authMode}
+              activeSection={parentSection}
+              linkedStudents={linkedStudents}
+              pendingFocusApprovals={pendingFocusApprovals}
+              approvalHistory={approvalHistory}
+              parentTeacherMessages={parentTeacherMessages}
+              isBusy={isBusy}
+              onRedeemCode={redeemParentCode}
+              onUnlinkStudent={unlinkStudentFromParent}
+              onResolveFocusApproval={resolveParentFocusApproval}
+              onApproveRecoveryPlan={approveParentRecoveryPlan}
+              onDeliverContractReward={deliverContractReward}
+              onResetDemo={resetDemoData}
+              onExportData={exportMyData}
+              onDeleteAccount={deleteMyAccount}
+              onSaveGoalContract={saveGoalContract}
+              onSendParentTeacherMessage={sendParentTeacherMessage}
+            />
+          ) : profile.rol === 'ogretmen' &&
+            canAccessCapability(profile.rol, 'teacher:pilot_stats') ? (
+            <TeacherDashboardView
+              profile={profile}
+              authMode={authMode}
+              activeSection={teacherSection}
+              isBusy={isBusy}
+              stats={teacherStats}
+              microInterventions={teacherMicroInterventions}
+              classGroups={classGroups}
+              parentTeacherMessages={parentTeacherMessages}
+              onSelectPilotGroupFilter={fetchTeacherPilotStatsForGroup}
+              onFetchStudentDetail={fetchTeacherStudentDetail}
+              onAssignStudyBlocks={assignTeacherStudyBlocks}
+              onSendParentTeacherMessage={sendParentTeacherMessage}
+              onCreateGroup={createGroup}
+              onUpdateGroup={updateGroup}
+              onDeleteGroup={deleteGroup}
+              onRemoveStudentFromGroup={removeStudentFromGroup}
+              onJoinGroup={joinGroupByCode}
+              onCreateAssignment={createAssignment}
+              onUpdateAssignment={updateAssignment}
+              onDeleteAssignment={deleteAssignment}
+              onSubmitAssignment={submitAssignment}
+              onGradeSubmission={gradeSubmission}
+              onCreateAnnouncement={createClassAnnouncement}
+              onDeleteAnnouncement={deleteClassAnnouncement}
+              onExportData={exportMyData}
+              onDeleteAccount={deleteMyAccount}
+              hasActiveAiProvider={Boolean(activeAiConnection)}
+              onAnalyzeAssignment={analyzeAssignmentWithAi}
+            />
+          ) : (
+            <>
+              {currentScreen === 'planner' &&
+                canAccessCapability(profile.rol, 'planner:read') && (
+                  <WeeklyPlannerView
                     profile={profile}
-                    rooms={focusRooms}
+                    blocks={blocks}
+                    sessions={sessions}
+                    analysis={analysis}
+                    latestCoachLog={coachLogs[0] ?? null}
+                    academicState={academicState}
                     goalContract={goalContract}
-                    totalFocusedMinutes={analysis.totalFocusedMinutes}
-                    onCreateRoom={createRoom}
-                    onJoinRoom={joinRoomByCode}
-                    onModerateRoom={moderateRoom}
-                    onSendRoomMessage={sendRoomMessage}
-                    onReportMember={reportRoomMember}
-                    onControlRoomTimer={controlRoomTimer}
-                  />
-                ) : (
-                  <ClassGroupsView
-                    role="ogrenci"
-                    groups={classGroups}
-                    onCreateGroup={createGroup}
-                    onJoinGroup={joinGroupByCode}
-                    onCreateAssignment={createAssignment}
-                    onSubmitAssignment={submitAssignment}
-                    onGradeSubmission={gradeSubmission}
-                    onCreateAnnouncement={createClassAnnouncement}
-                    onDeleteAnnouncement={deleteClassAnnouncement}
-                    hasActiveAiProvider={Boolean(activeAiConnection)}
-                    onAnalyzeAssignment={analyzeAssignmentWithAi}
+                    isBusy={isBusy}
+                    onStartFocus={handleStartFocus}
+                    onAddBlock={addStudyBlock}
+                    onUpdateBlock={updateStudyBlock}
+                    onDeleteBlock={removeStudyBlock}
+                    onApplyAutopilotPlan={applyAutopilotPlan}
+                    onRespondCoach={respondToCoachLog}
+                    onSaveAvailabilityAndGenerate={async (haftalikMusaitlik, smartBalance) => {
+                      await saveProfileAndGeneratePlan({
+                        adSoyad: profile.adSoyad,
+                        sinifDuzeyi: profile.sinifDuzeyi,
+                        hedefSinav: profile.hedefSinav,
+                        gunlukHedefDk: profile.gunlukHedefDk,
+                        oturumSuresiDk: profile.oturumSuresiDk,
+                        molaSuresiDk: profile.molaSuresiDk,
+                        haftalikMusaitlik,
+                        smartBalance,
+                      });
+                    }}
+                    onOpenCoachTab={() => navigateToScreen('coach')}
+                    onOpenCurriculum={() =>
+                      navigateToScreen('review', { reviewTab: 'curriculum' })
+                    }
+                    onAddExamEvent={addExamEvent}
+                    onDeleteExamEvent={deleteExamEvent}
+                    remindersSupported={remindersSupported}
+                    remindersEnabled={remindersEnabled}
+                    reminderPermission={reminderPermission}
+                    reminderAlertsCount={remindersDueSummary.totalAlertsCount}
+                    nudgePreview={remindersDueSummary.previewNudge}
+                    onToggleReminders={toggleReminders}
+                    onSendSampleNudge={sendSampleNudgeNow}
                   />
                 )}
-              </div>
-            )}
 
-            {activeTab === 'profile' && (
-              <ProfileSetupView
-                profile={profile}
-                authMode={authMode}
-                isBusy={isBusy}
-                apiConnections={apiConnections}
+              {currentScreen === 'exams' && (
+                <StudentExamsPage
+                  profile={profile}
+                  academicState={academicState}
+                  onUpdateTargetNet={updateTargetNet}
+                  onAddTrialExam={addTrialExam}
+                  onDeleteTrialExam={deleteTrialExam}
+                  onBoostSubjectBlock={handleBoostSubjectBlock}
+                />
+              )}
+
+              {currentScreen === 'review' && (
+                <StudentReviewPage
+                  profile={profile}
+                  academicState={academicState}
+                  hasActiveAiProvider={Boolean(activeAiConnection)}
+                  initialSubTab={reviewInitialTab}
+                  onAddMistakeCard={addMistakeCard}
+                  onExtractMistakeCard={extractMistakeCardFromMedia}
+                  onAdvanceMistakeCard={advanceMistakeCard}
+                  onDeleteMistakeCard={deleteMistakeCard}
+                  onScheduleMistakeReview={scheduleMistakeReviewBlock}
+                  onGenerateMiniQuiz={generateMiniQuiz}
+                  onUpdateCurriculumStatus={updateCurriculumTopicStatus}
+                  onAddTopicBlock={handleAddCurriculumTopicBlock}
+                />
+              )}
+
+              {currentScreen === 'focus' && (
+                <FocusModeView
+                  profile={profile}
+                  blocks={blocks}
+                  sessions={sessions}
+                  blockedSites={blockedSites}
+                  activeBlock={activeFocusBlock}
+                  hasLinkedParent={hasLinkedParent}
+                  pendingFocusApprovals={pendingFocusApprovals}
+                  onSelectBlock={setActiveFocusBlock}
+                  onSessionSaved={async (payload) => {
+                    const res = await completeFocusSession(payload);
+                    if (res.status === 'saved') {
+                      setActiveFocusBlock(null);
+                    }
+                    return res;
+                  }}
+                  onUpdateSound={updateFocusSound}
+                  onRunningChange={setIsFocusRunning}
+                  activeAiConnection={activeAiConnection}
+                  lastModelUsed={lastModelUsed}
+                  onAskQuestion={askFocusCoachQuestion}
+                  onAddMistakeCard={addMistakeCard}
+                  onExtractMistakeCard={extractMistakeCardFromMedia}
+                  onGenerateMiniQuiz={generateMiniQuiz}
+                  onOpenAiSettings={() => navigateToScreen('profile')}
+                />
+              )}
+
+              {currentScreen === 'coach' && (
+                <AiCoachPanel
+                  profile={profile}
+                  blocks={blocks}
+                  sessions={sessions}
+                  analysis={analysis}
+                  coachLogs={coachLogs}
+                  presetMessages={presetMessages}
+                  guideMessages={guideMessages}
+                  defaultAvailability={defaultAvailability}
+                  activeAiConnection={activeAiConnection}
+                  lastModelUsed={lastModelUsed}
+                  accessToken={accessToken}
+                  demoGeminiApiKey={demoGeminiApiKey}
+                  isBusy={isBusy}
+                  isDemoMode={authMode === 'demo'}
+                  hasActiveAiProvider={Boolean(activeAiConnection)}
+                  onRespondCoach={respondToCoachLog}
+                  onSendChatMessage={sendGuideCommand}
+                  onLiveStateSync={(payload) => {
+                    applyLiveCoachSync(payload);
+                    if (payload.focusBlock) {
+                      handleStartFocus(payload.focusBlock);
+                    }
+                  }}
+                  onStartFocus={handleStartFocus}
+                  onResetDemo={resetDemoData}
+                  onOpenSettings={() => navigateToScreen('profile')}
+                  onAskQuestion={askFocusCoachQuestion}
+                  onAddMistakeCard={addMistakeCard}
+                  onExtractMistakeCard={extractMistakeCardFromMedia}
+                />
+              )}
+
+              {currentScreen === 'community' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                    <div>
+                      <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
+                        Ortak Odaklanma ve Sınıf Ödev Takibi
+                      </p>
+                      <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+                        Sosyal Odak Odaları ve Sınıflarım
+                      </h1>
+                    </div>
+                    <div
+                      role="tablist"
+                      aria-label="Topluluk alt bölümleri"
+                      className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100 p-1 self-start dark:border-[#1f2633] dark:bg-[#0d1017]"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={communitySection === 'rooms'}
+                        onClick={() => handleSetCommunitySection('rooms')}
+                        className={`rounded-lg px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+                          communitySection === 'rooms'
+                            ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
+                            : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
+                        }`}
+                      >
+                        Sosyal Odak Odaları
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={communitySection === 'classes'}
+                        onClick={() => handleSetCommunitySection('classes')}
+                        className={`rounded-lg px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
+                          communitySection === 'classes'
+                            ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
+                            : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
+                        }`}
+                      >
+                        Sınıf / Dershane Grupları
+                      </button>
+                    </div>
+                  </div>
+
+                  {communitySection === 'rooms' ? (
+                    <FocusRoomsView
+                      profile={profile}
+                      rooms={focusRooms}
+                      goalContract={goalContract}
+                      totalFocusedMinutes={analysis.totalFocusedMinutes}
+                      onCreateRoom={createRoom}
+                      onJoinRoom={joinRoomByCode}
+                      onModerateRoom={moderateRoom}
+                      onSendRoomMessage={sendRoomMessage}
+                      onReportMember={reportRoomMember}
+                      onControlRoomTimer={controlRoomTimer}
+                    />
+                  ) : (
+                    <ClassGroupsView
+                      role="ogrenci"
+                      groups={classGroups}
+                      onCreateGroup={createGroup}
+                      onJoinGroup={joinGroupByCode}
+                      onCreateAssignment={createAssignment}
+                      onSubmitAssignment={submitAssignment}
+                      onGradeSubmission={gradeSubmission}
+                      onCreateAnnouncement={createClassAnnouncement}
+                      onDeleteAnnouncement={deleteClassAnnouncement}
+                      hasActiveAiProvider={Boolean(activeAiConnection)}
+                      onAnalyzeAssignment={analyzeAssignmentWithAi}
+                    />
+                  )}
+                </div>
+              )}
+
+              {currentScreen === 'profile' && (
+                <ProfileSetupView
+                  profile={profile}
+                  authMode={authMode}
+                  isBusy={isBusy}
+                  apiConnections={apiConnections}
+                  nvidiaModels={nvidiaModels}
+                  serverGeminiConfigured={serverGeminiConfigured}
+                  parentInvite={parentInvite}
+                  approvedParents={approvedParents}
+                  onSaveProfileInfo={saveProfileInfo}
+                  onTestAiConnection={testAiConnection}
+                  onLoadNvidiaModels={loadNvidiaModels}
+                  onSaveAiConnection={saveAiConnection}
+                  onConnectServerGemini={connectServerGemini}
+                  onUpdateAiModel={updateAiConnectionModel}
+                  onActivateAiConnection={activateAiConnection}
+                  onRemoveAiConnection={removeAiConnection}
+                  onOpenWizard={() => setShowOnboardingWizard(true)}
+                  onGenerateParentCode={generateParentCode}
+                  onRevokeParentLink={revokeParentLink}
+                  onExportData={exportMyData}
+                  onDeleteAccount={deleteMyAccount}
+                  onLogout={handleLogout}
+                />
+              )}
+
+              <ApiSetupWizardModal
+                isOpen={showOnboardingWizard}
+                onClose={() => setShowOnboardingWizard(false)}
                 nvidiaModels={nvidiaModels}
-                serverGeminiConfigured={serverGeminiConfigured}
-                parentInvite={parentInvite}
-                approvedParents={approvedParents}
-                onSaveProfileInfo={saveProfileInfo}
-                onTestAiConnection={testAiConnection}
+                isBusy={isBusy}
+                onTestConnection={testAiConnection}
                 onLoadNvidiaModels={loadNvidiaModels}
-                onSaveAiConnection={saveAiConnection}
-                onConnectServerGemini={connectServerGemini}
-                onUpdateAiModel={updateAiConnectionModel}
-                onActivateAiConnection={activateAiConnection}
-                onRemoveAiConnection={removeAiConnection}
-                onOpenWizard={() => setShowOnboardingWizard(true)}
-                onGenerateParentCode={generateParentCode}
-                onRevokeParentLink={revokeParentLink}
-                onExportData={exportMyData}
-                onDeleteAccount={deleteMyAccount}
-                onLogout={() => {
-                  focusSoundEngine.stop();
-                  clearAllNotifications();
-                  void logout().then(() => navigateToPath('/giris', true));
-                }}
+                onSaveConnection={saveAiConnection}
               />
-            )}
-
-            <ApiSetupWizardModal
-              isOpen={showOnboardingWizard}
-              onClose={() => setShowOnboardingWizard(false)}
-              nvidiaModels={nvidiaModels}
-              isBusy={isBusy}
-              onTestConnection={testAiConnection}
-              onLoadNvidiaModels={loadNvidiaModels}
-              onSaveConnection={saveAiConnection}
-            />
-          </>
-        )}
-      </main>
+            </>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

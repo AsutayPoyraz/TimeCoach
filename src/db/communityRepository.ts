@@ -125,6 +125,7 @@ export async function createFocusApprovalRequest(params: {
   hedefSureDk: number;
   gerceklesenSure: number;
   gerceklesenSaniye: number;
+  molaVerilenDk?: number;
   engellenenUygulamaSayisi: number;
   kesintiNedeni: string | null;
   markCompleted: boolean;
@@ -164,6 +165,7 @@ export async function createFocusApprovalRequest(params: {
         hedefSureDk: params.hedefSureDk,
         gerceklesenSure: params.gerceklesenSure,
         gerceklesenSaniye: params.gerceklesenSaniye,
+        molaVerilenDk: Math.max(0, Math.round(params.molaVerilenDk ?? 0)),
         engellenenUygulamaSayisi: params.engellenenUygulamaSayisi,
         kesintiNedeni: params.kesintiNedeni,
         markCompleted: params.markCompleted,
@@ -181,6 +183,7 @@ export async function createFocusApprovalRequest(params: {
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
+    molaVerilenDk: row.molaVerilenDk ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     markCompleted: row.markCompleted,
@@ -211,6 +214,7 @@ export async function listPendingFocusApprovalsForStudent(
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
+    molaVerilenDk: row.molaVerilenDk ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     markCompleted: row.markCompleted,
@@ -403,6 +407,7 @@ export async function resolveFocusApprovalRequest(params: {
       hedefSureDk: reqRow.hedefSureDk,
       gerceklesenSure: reqRow.gerceklesenSure,
       gerceklesenSaniye: reqRow.gerceklesenSaniye,
+      molaVerilenDk: reqRow.molaVerilenDk ?? 0,
       engellenenUygulamaSayisi: reqRow.engellenenUygulamaSayisi,
       kesintiNedeni: reqRow.kesintiNedeni,
       veliOnayDurumu: 'onaylandi',

@@ -110,6 +110,7 @@ export function applyFocusApprovalAtomic(
     hedefSureDk: target.hedefSureDk,
     gerceklesenSure: realizedMinutes,
     gerceklesenSaniye: realizedSeconds,
+    molaVerilenDk: Math.max(0, Math.round(target.molaVerilenDk ?? 0)),
     engellenenUygulamaSayisi: Math.max(0, target.engellenenUygulamaSayisi || 0),
     kesintiNedeni: target.kesintiNedeni,
     veliOnayDurumu: 'onaylandi',

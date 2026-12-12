@@ -95,6 +95,7 @@ export const odakOnayIstekleri = pgTable('odak_onay_istekleri', {
   hedefSureDk: integer('hedef_sure_dk').notNull(),
   gerceklesenSure: integer('gerceklesen_sure').notNull(),
   gerceklesenSaniye: integer('gerceklesen_saniye').notNull().default(0),
+  molaVerilenDk: integer('mola_verilen_dk').notNull().default(0),
   engellenenUygulamaSayisi: integer('engellenen_uygulama_sayisi').notNull().default(0),
   kesintiNedeni: text('kesinti_nedeni'),
   markCompleted: boolean('mark_completed').notNull().default(true),

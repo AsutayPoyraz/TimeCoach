@@ -72,6 +72,7 @@ import { applyScheduleOperations } from '../utils/guide';
 import { buildKvkkExportPayload } from '../utils/security';
 import {
   buildHeuristicMistakeExtractionFromHint,
+  checkGoalReachedTransition,
   matchCurriculumTopicForMistake,
 } from '../utils/smartFeatures';
 import {
@@ -1175,6 +1176,8 @@ export function useTimeCoach() {
     try {
       window.localStorage.removeItem(DEMO_STORAGE_KEY);
       window.localStorage.removeItem('timecoach_wellness_today_v1');
+      window.localStorage.removeItem('timecoach_daily_wellness_v1');
+      window.localStorage.removeItem('timecoach_daily_checkin_seen_date_v1');
       window.sessionStorage.removeItem('timecoach_wellness_dismissed_today');
       if (fresh.profile.uid && fresh.profile.rol === 'ogrenci') {
         window.localStorage.setItem(
@@ -1540,6 +1543,7 @@ export function useTimeCoach() {
         konuNotu?: string;
         baslangicZamani?: string;
         sureDk?: number;
+        molaDk?: number;
       }
     ) => {
       setErrorMessage(null);
@@ -1566,6 +1570,7 @@ export function useTimeCoach() {
               ? { baslangicZamani: updates.baslangicZamani }
               : {}),
             ...(updates.sureDk !== undefined ? { sureDk: updates.sureDk } : {}),
+            ...(updates.molaDk !== undefined ? { molaDk: updates.molaDk } : {}),
           };
           return updatedBlock;
         });
@@ -1687,6 +1692,7 @@ export function useTimeCoach() {
           hedefSureDk: payload.hedefSureDk,
           gerceklesenSure: payload.gerceklesenSure,
           gerceklesenSaniye: payload.gerceklesenSaniye,
+          molaVerilenDk: Math.max(0, Math.round(payload.molaVerilenDk ?? 0)),
           engellenenUygulamaSayisi: payload.engellenenUygulamaSayisi,
           kesintiNedeni: payload.kesintiNedeni,
           markCompleted: payload.completed,
@@ -1836,15 +1842,30 @@ export function useTimeCoach() {
     async (istekId: number, decision: 'onaylandi' | 'reddedildi', veliNotu?: string) => {
       setErrorMessage(null);
       if (authMode === 'supabase') {
+        const prevStudents = linkedStudents;
         const res = await authFetch(`/api/parent/focus-approvals/${istekId}/resolve`, {
           method: 'POST',
           body: JSON.stringify({ decision, veliNotu }),
         });
         setPendingFocusApprovals(res.requests ?? []);
         if (Array.isArray(res.history)) setApprovalHistory(res.history);
-        if (res.students) setLinkedStudents(res.students);
+        const nextStudents = (res.students ?? []) as ParentStudentSummary[];
+        if (res.students) setLinkedStudents(nextStudents);
+        const crossedGoal =
+          decision === 'onaylandi' &&
+          nextStudents.some((nextSt) => {
+            const prevSt = prevStudents.find((p) => p.ogrenciUserId === nextSt.ogrenciUserId);
+            const target = nextSt.haftalikHedefDk ?? 0;
+            return checkGoalReachedTransition({
+              prevMinutes: prevSt?.toplamOdakDakika ?? 0,
+              nextMinutes: nextSt.toplamOdakDakika,
+              weeklyTargetDk: target,
+            });
+          });
         setStatusNotice(
-          decision === 'onaylandi'
+          crossedGoal
+            ? 'Tebrikler! Öğrenciniz haftalık sözleşme hedefine (%100) ulaştı — ödül teslimini onaylayabilirsiniz.'
+            : decision === 'onaylandi'
             ? 'Oturum kapatma isteği onaylandı, blok tamamlandı ve odak süresi istatistiklere işlendi.'
             : 'İstek reddedildi; öğrenci çalışmaya devam edebilir.'
         );
@@ -1865,6 +1886,26 @@ export function useTimeCoach() {
       if (!atomic.found) return;
 
       const resolvedItem = atomic.resolvedRequest;
+      const prevMinutes = worldBefore.studentSessions.reduce(
+        (sum, s) => sum + Math.max(0, s.gerceklesenSure || 0),
+        0
+      );
+      const nextMinutes = atomic.nextSessions.reduce(
+        (sum, s) => sum + Math.max(0, s.gerceklesenSure || 0),
+        0
+      );
+      const weeklyTargetDk = resolveEffectiveWeeklyGoal({
+        gunlukHedefDk: worldBefore.studentProfile.gunlukHedefDk,
+        goalContract: worldBefore.goalContract,
+      });
+      const crossedGoal =
+        decision === 'onaylandi' &&
+        checkGoalReachedTransition({
+          prevMinutes,
+          nextMinutes,
+          weeklyTargetDk,
+        });
+
       mutateDemoWorld((w) => ({
         ...w,
         pendingFocusApprovals: atomic.nextPendingApprovals,
@@ -1875,7 +1916,11 @@ export function useTimeCoach() {
         studentSessions: atomic.nextSessions,
       }));
 
-      if (decision === 'onaylandi') {
+      if (crossedGoal) {
+        setStatusNotice(
+          'Tebrikler! Öğrenciniz haftalık sözleşme hedefine (%100) ulaştı — ödül teslimini onaylayabilirsiniz!'
+        );
+      } else if (decision === 'onaylandi') {
         setStatusNotice(
           'Veli onayı verildi: blok tamamlandı olarak işaretlendi ve odak süresi istatistiklere eklendi.'
         );

@@ -2,11 +2,21 @@
 // Üst çubukta paylaşılan Açık/Koyu Mod düğmesi ve tablet/masaüstü Aa erişilebilirlik + ızgara saydamlık açılır menüsü.
 
 import { useEffect, useRef, useState } from 'react';
-import { Moon, Sun } from 'lucide-react';
+import { ChevronDown, Moon, SlidersHorizontal, Sun } from 'lucide-react';
 import { useThemeA11y } from '../hooks/useThemeA11y';
 import { clampGridOpacityPct } from '../utils/visionPreview';
 
-export function ThemeA11yControls() {
+interface ThemeA11yControlsProps {
+  menuPlacement?: 'down' | 'up';
+  fullWidth?: boolean;
+  buttonLabel?: string;
+}
+
+export function ThemeA11yControls({
+  menuPlacement = 'down',
+  fullWidth = false,
+  buttonLabel = 'Görünüm Ayarları',
+}: ThemeA11yControlsProps = {}) {
   const {
     isDark,
     setIsDark,
@@ -20,19 +30,19 @@ export function ThemeA11yControls() {
     setGridOpacity,
   } = useThemeA11y();
 
-  const [showA11yMenu, setShowA11yMenu] = useState(false);
+  const [showViewMenu, setShowViewMenu] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!showA11yMenu) return;
+    if (!showViewMenu) return;
     const handlePointerDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setShowA11yMenu(false);
+        setShowViewMenu(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setShowA11yMenu(false);
+        setShowViewMenu(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -41,67 +51,101 @@ export function ThemeA11yControls() {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showA11yMenu]);
+  }, [showViewMenu]);
 
   const headingText = isDark ? 'text-white' : 'text-slate-900';
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
 
-  return (
-    <div ref={containerRef} className="relative flex items-center gap-1.5 sm:gap-2 shrink-0">
-      <button
-        type="button"
-        onClick={() => setIsDark((prev) => !prev)}
-        aria-label={isDark ? 'Açık Moda Geç' : 'Koyu Moda Geç'}
-        className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] sm:px-3 sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
-          isDark
-            ? 'border-[#252d3d] bg-[#11161f] text-slate-200 hover:border-slate-600'
-            : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
-        }`}
-      >
-        {isDark ? (
-          <>
-            <Sun className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-            <span className="hidden xs:inline sm:inline">Açık Mod</span>
-            <span className="xs:hidden sm:hidden">Açık</span>
-          </>
-        ) : (
-          <>
-            <Moon className="h-3.5 w-3.5 text-slate-700" aria-hidden="true" />
-            <span className="hidden xs:inline sm:inline">Koyu Mod</span>
-            <span className="xs:hidden sm:hidden">Koyu</span>
-          </>
-        )}
-      </button>
+  const popoverPositionClass =
+    menuPlacement === 'up'
+      ? 'fixed left-3 right-3 bottom-20 md:absolute md:left-0 md:right-auto md:bottom-full md:top-auto md:mb-2 md:w-72'
+      : 'fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-76';
 
+  return (
+    <div
+      ref={containerRef}
+      className={`relative flex items-center ${fullWidth ? 'w-full' : 'shrink-0'}`}
+    >
       <button
         type="button"
-        onClick={() => setShowA11yMenu((prev) => !prev)}
-        aria-expanded={showA11yMenu}
-        aria-label="Erişilebilirlik Ayarları"
-        className={`inline-flex items-center justify-center rounded-lg border px-2.5 sm:px-3 py-2 text-xs font-bold transition-colors whitespace-nowrap shrink-0 min-h-[40px] min-w-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
-          showA11yMenu
+        onClick={() => setShowViewMenu((prev) => !prev)}
+        aria-expanded={showViewMenu}
+        aria-haspopup="dialog"
+        aria-label={buttonLabel}
+        className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors whitespace-nowrap min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 ${
+          fullWidth ? 'w-full justify-between' : 'shrink-0'
+        } ${
+          showViewMenu
             ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
             : isDark
-            ? 'border-[#252d3d] bg-[#11161f] text-slate-200 hover:border-slate-600'
+            ? 'border-[#252d3d] bg-[#11161f] text-slate-200 hover:border-slate-600 hover:bg-[#161c28]'
             : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
         }`}
       >
-        Aa
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className={fullWidth ? 'truncate' : 'hidden sm:inline'}>{buttonLabel}</span>
+          {!fullWidth && <span className="sm:hidden">Görünüm</span>}
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+            showViewMenu ? 'rotate-180' : ''
+          }`}
+          aria-hidden="true"
+        />
       </button>
 
-      {showA11yMenu && (
+      {showViewMenu && (
         <div
           role="dialog"
-          aria-label="Görsel Erişilebilirlik Ayarları"
-          className={`fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-72 z-50 rounded-2xl border p-4 shadow-2xl space-y-3.5 ${
+          aria-label="Görünüm ve Erişilebilirlik Ayarları"
+          className={`${popoverPositionClass} z-50 rounded-2xl border p-4 shadow-2xl space-y-3.5 ${
             isDark
               ? 'border-[#2d3748] bg-[#11161f] shadow-black/80'
               : 'border-slate-300 bg-white shadow-slate-900/20'
           }`}
         >
           <div className="flex items-center justify-between border-b pb-2.5 border-slate-200 dark:border-slate-800">
-            <p className={`text-xs font-semibold ${headingText}`}>Görsel Erişilebilirlik</p>
+            <p className={`text-xs font-semibold ${headingText}`}>Görünüm Ayarları</p>
             <span className="text-[11px] font-semibold text-sky-800 dark:text-sky-300">WCAG AAA</span>
+          </div>
+
+          <div className="space-y-1.5">
+            <p className={`text-[11px] font-semibold ${headingText}`}>Tema Modu</p>
+            <div
+              role="group"
+              aria-label="Tema seçimi"
+              className={`grid grid-cols-2 gap-1 rounded-xl border p-1 ${
+                isDark ? 'border-[#1f2633] bg-[#0a0d12]' : 'border-slate-200 bg-slate-100'
+              }`}
+            >
+              <button
+                type="button"
+                aria-pressed={!isDark}
+                onClick={() => setIsDark(false)}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold min-h-[36px] transition-colors ${
+                  !isDark
+                    ? 'bg-white text-sky-900 shadow-xs'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+                Açık Mod
+              </button>
+              <button
+                type="button"
+                aria-pressed={isDark}
+                onClick={() => setIsDark(true)}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold min-h-[36px] transition-colors ${
+                  isDark
+                    ? 'bg-[#102538] text-sky-300 shadow-xs'
+                    : 'text-slate-700 hover:text-slate-950'
+                }`}
+              >
+                <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+                Koyu Mod
+              </button>
+            </div>
           </div>
 
           <div
@@ -133,7 +177,6 @@ export function ThemeA11yControls() {
               step={1}
               value={gridOpacity}
               onChange={(e) => setGridOpacity(clampGridOpacityPct(Number(e.target.value)))}
-              aria-label="Arka Plan Kare Saydamlığı"
               aria-valuetext={`Yüzde ${gridOpacity}`}
               className="tc-apple-slider w-full cursor-pointer"
             />

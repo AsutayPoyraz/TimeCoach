@@ -21,6 +21,7 @@ import type {
   ParentRecoveryProposal,
   StudyBlock,
   SubjectRoiScore,
+  TeacherMicroIntervention,
   UserProfile,
   WeeklyAvailability,
 } from '../types/timecoach.ts';
@@ -902,10 +903,10 @@ export function validateGoalContractInput(params: {
     return { ok: false, error: 'Haftalık blok hedefi 1 ile 70 arasında olmalıdır.' };
   }
   const odul = String(params.odulHedefi ?? '').trim();
-  if (params.odulHedefi !== undefined && odul.length > 0 && odul.length < 3) {
+  if (params.odulHedefi !== undefined && odul.length < 3) {
     return {
       ok: false,
-      error: 'Ödül / serbest zaman hedefi en az 3 karakter olmalıdır.',
+      error: 'Haftalık ödül / serbest zaman hedefi boş bırakılamaz (en az 3 karakter).',
     };
   }
   if (odul.length > 140) {
@@ -915,4 +916,41 @@ export function validateGoalContractInput(params: {
     };
   }
   return { ok: true };
+}
+
+export function buildMicroInterventionAssignmentDraft(
+  item: TeacherMicroIntervention,
+  referenceDate: Date = new Date()
+): {
+  grupId: number;
+  baslik: string;
+  aciklama: string;
+  sonTarih: string;
+} {
+  const due = new Date(referenceDate);
+  due.setDate(due.getDate() + 3);
+  due.setHours(21, 0, 0, 0);
+  const studentsText =
+    item.studentNames.length > 0 ? `Öncelikli grup: ${item.studentNames.join(', ')}. ` : '';
+  return {
+    grupId: item.grupId,
+    baslik: `${item.dersAdi} Telafi Testi: ${item.konu}`.slice(0, 120),
+    aciklama: `${studentsText}Ortak Yanlış Kutusu kümesinde tespit edilen "${item.konu}" kazanımı için ${item.recommendedDurationDk} dk odaklı mini telafi testi ve çözüm yüklemesi.`.slice(
+      0,
+      600
+    ),
+    sonTarih: due.toISOString(),
+  };
+}
+
+export function checkGoalReachedTransition(params: {
+  prevMinutes: number;
+  nextMinutes: number;
+  weeklyTargetDk: number;
+}): boolean {
+  return (
+    params.weeklyTargetDk > 0 &&
+    params.prevMinutes < params.weeklyTargetDk &&
+    params.nextMinutes >= params.weeklyTargetDk
+  );
 }

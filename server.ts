@@ -710,6 +710,7 @@ async function startServer() {
           hedefSureDk: Math.max(1, Number(hedefSureDk || 50)),
           gerceklesenSure: Math.max(0, Number(gerceklesenSure || 0)),
           gerceklesenSaniye: Math.max(0, Number(gerceklesenSaniye || 0)),
+          molaVerilenDk: Math.max(0, Number(molaVerilenDk || 0)),
           engellenenUygulamaSayisi: Math.max(0, Number(engellenenUygulamaSayisi || 0)),
           kesintiNedeni: typeof kesintiNedeni === 'string' ? kesintiNedeni : null,
           markCompleted: false,
@@ -767,6 +768,7 @@ async function startServer() {
         hedefSureDk,
         gerceklesenSure,
         gerceklesenSaniye,
+        molaVerilenDk,
         engellenenUygulamaSayisi,
         kesintiNedeni,
         completed,
@@ -792,6 +794,7 @@ async function startServer() {
         hedefSureDk: Math.max(1, Number(hedefSureDk || 50)),
         gerceklesenSure: Math.max(0, Number(gerceklesenSure || 0)),
         gerceklesenSaniye: Math.max(0, Number(gerceklesenSaniye || 0)),
+        molaVerilenDk: Math.max(0, Number(molaVerilenDk || 0)),
         engellenenUygulamaSayisi: Math.max(0, Number(engellenenUygulamaSayisi || 0)),
         kesintiNedeni: typeof kesintiNedeni === 'string' ? kesintiNedeni : null,
         markCompleted: Boolean(completed),
@@ -2904,6 +2907,7 @@ async function startServer() {
       const pool = createPool();
       await pool.query(`
         ALTER TABLE IF EXISTS focus_sessions ADD COLUMN IF NOT EXISTS mola_verilen_dk INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE IF EXISTS odak_onay_istekleri ADD COLUMN IF NOT EXISTS mola_verilen_dk INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_hedefi TEXT;
         ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_teslim_edildi BOOLEAN NOT NULL DEFAULT FALSE;
         ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_teslim_tarihi TIMESTAMPTZ;

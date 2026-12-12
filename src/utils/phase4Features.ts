@@ -471,6 +471,57 @@ export interface FatigueAdaptationResult {
 }
 
 export const WELLNESS_STORAGE_KEY = 'timecoach_daily_wellness_v1';
+export const DAILY_CHECKIN_SEEN_KEY = 'timecoach_daily_checkin_seen_date_v1';
+
+export function readDailyCheckinSeenDate(
+  storage?: Pick<StorageLike, 'getItem'> | null
+): string | null {
+  const store =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+      ? window.localStorage
+      : null;
+  if (!store) return null;
+  try {
+    const val = store.getItem(DAILY_CHECKIN_SEEN_KEY);
+    return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())
+      ? val.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function markDailyCheckinHandledToday(
+  storage?: Pick<StorageLike, 'setItem'> | null,
+  referenceDate = new Date()
+): string {
+  const todayKey = toYmdLocal(referenceDate);
+  const store =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+      ? window.localStorage
+      : null;
+  try {
+    store?.setItem(DAILY_CHECKIN_SEEN_KEY, todayKey);
+  } catch {
+    // depolama kapalıysa bellek durumunu koru
+  }
+  return todayKey;
+}
+
+export function shouldAutoOpenDailyCheckin(
+  storage?: Pick<StorageLike, 'getItem'> | null,
+  referenceDate = new Date()
+): boolean {
+  const todayKey = toYmdLocal(referenceDate);
+  if (readDailyCheckinSeenDate(storage) === todayKey) {
+    return false;
+  }
+  return readTodayWellnessCheckin(storage, referenceDate) === null;
+}
 
 export function readTodayWellnessCheckin(
   storage?: Pick<StorageLike, 'getItem'> | null,
@@ -531,6 +582,7 @@ export function saveTodayWellnessCheckin(
       : null;
   try {
     store?.setItem(WELLNESS_STORAGE_KEY, JSON.stringify(record));
+    store?.setItem(DAILY_CHECKIN_SEEN_KEY, record.dateKey);
   } catch {
     // depolama kapalıysa bellek durumunu koru
   }

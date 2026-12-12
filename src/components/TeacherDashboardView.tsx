@@ -3,7 +3,7 @@
 // D4 Sınıf / Dershane Grupları + Ödev Değerlendirme yönetimi.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { CalendarPlus, Download, Filter, Loader2, MessageSquare, Printer, Send, ShieldCheck, Sparkles } from 'lucide-react';
+import { BookCheck, CalendarPlus, Download, Filter, Loader2, MessageSquare, Printer, Send, ShieldCheck, Sparkles } from 'lucide-react';
 import type {
   AssignmentAiReviewResult,
   ClassAssignmentSubmission,
@@ -19,13 +19,17 @@ import {
   toYmdLocal,
 } from '../utils/academicFeatures';
 import { computeGroupFilteredTeacherStats } from '../utils/phase3Features';
+import { buildMicroInterventionAssignmentDraft } from '../utils/smartFeatures';
 import { formatDateTime24h } from '../utils/timeFormat';
 import { ClassGroupsView } from './ClassGroupsView';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 
+export type TeacherDashboardSection = 'classes' | 'assignments' | 'analytics' | 'profile';
+
 interface TeacherDashboardViewProps {
   profile: UserProfile;
   authMode: 'supabase' | 'demo';
+  activeSection?: TeacherDashboardSection;
   isBusy: boolean;
   stats: TeacherPilotStats | null;
   microInterventions?: TeacherMicroIntervention[];
@@ -101,6 +105,7 @@ interface TeacherDashboardViewProps {
 export function TeacherDashboardView({
   profile,
   authMode,
+  activeSection = 'classes',
   isBusy,
   stats,
   microInterventions = [],
@@ -135,6 +140,7 @@ export function TeacherDashboardView({
   const [msgSuccess, setMsgSuccess] = useState<string | null>(null);
   const [isSendingMsg, setIsSendingMsg] = useState(false);
   const [assigningInterventionId, setAssigningInterventionId] = useState<string | null>(null);
+  const [assigningTestInterventionId, setAssigningTestInterventionId] = useState<string | null>(null);
   const [interventionNotice, setInterventionNotice] = useState<string | null>(null);
   const [interventionError, setInterventionError] = useState<string | null>(null);
   const msgLockRef = useRef(false);
@@ -268,6 +274,28 @@ export function TeacherDashboardView({
     }
   };
 
+  const handleAssignMicroTest = async (item: TeacherMicroIntervention) => {
+    if (interventionLockRef.current || assigningTestInterventionId) return;
+    setInterventionError(null);
+    setInterventionNotice(null);
+    interventionLockRef.current = true;
+    setAssigningTestInterventionId(item.id);
+    try {
+      const draft = buildMicroInterventionAssignmentDraft(item);
+      await onCreateAssignment(draft);
+      setInterventionNotice(
+        `"${draft.baslik}" telafi ödevi/testi ${item.grupAdi} grubuna (${item.studentCount} öncelikli öğrenci) tek tıkla atandı.`
+      );
+    } catch (err) {
+      setInterventionError(
+        err instanceof Error ? err.message : 'Telafi testi/ödevi atanamadı.'
+      );
+    } finally {
+      interventionLockRef.current = false;
+      setAssigningTestInterventionId(null);
+    }
+  };
+
   const handleDownloadClassReport = () => {
     const html = buildWeeklyProgressReportHtml({
       title: 'TimeCoach AI · Sınıf & Pilot Haftalık Raporu',
@@ -285,74 +313,87 @@ export function TeacherDashboardView({
     URL.revokeObjectURL(url);
   };
 
+  const sectionTitle =
+    activeSection === 'assignments'
+      ? 'Ödev & Duyurular'
+      : activeSection === 'analytics'
+      ? 'Analiz & Raporlar'
+      : activeSection === 'profile'
+      ? 'Profilim & KVKK Veri Yönetimi'
+      : 'Sınıflar & Öğrenciler';
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-400">
             {profile.adSoyad} · Öğretmen Paneli {authMode === 'demo' ? '· Demo Modu' : ''}
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
-            Sınıf Grupları ve Toplu Pilot Özeti
+            {sectionTitle}
           </h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 print:hidden">
-          <div className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 dark:border-[#252d3d] dark:bg-[#11161f] min-h-[40px]">
-            <Filter className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400 shrink-0" aria-hidden="true" />
-            <label htmlFor="teacher-pilot-group-filter" className="sr-only">
-              Pilot metrik sınıf filtresi
-            </label>
-            <select
-              id="teacher-pilot-group-filter"
-              aria-label="Pilot metrik sınıf filtresi"
-              value={selectedGroupId === 'all' ? 'all' : String(selectedGroupId)}
-              onChange={(e) => handleGroupFilterChange(e.target.value)}
-              className="bg-transparent pr-2 text-xs font-semibold text-slate-800 focus:outline-none dark:text-slate-100 min-h-[32px]"
-            >
-              <option value="all" className="bg-white text-slate-900 dark:bg-[#11161f] dark:text-slate-100">
-                Tüm Sınıflar (Pilot Geneli)
-              </option>
-              {classGroups.map((g) => (
-                <option
-                  key={g.grupId}
-                  value={String(g.grupId)}
-                  className="bg-white text-slate-900 dark:bg-[#11161f] dark:text-slate-100"
-                >
-                  {g.grupAdi}
+        {activeSection === 'analytics' && (
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <div className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 dark:border-[#252d3d] dark:bg-[#11161f] min-h-[40px]">
+              <Filter className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400 shrink-0" aria-hidden="true" />
+              <label htmlFor="teacher-pilot-group-filter" className="sr-only">
+                Pilot metrik sınıf filtresi
+              </label>
+              <select
+                id="teacher-pilot-group-filter"
+                aria-label="Pilot metrik sınıf filtresi"
+                value={selectedGroupId === 'all' ? 'all' : String(selectedGroupId)}
+                onChange={(e) => handleGroupFilterChange(e.target.value)}
+                className="bg-transparent pr-2 text-xs font-semibold text-slate-800 focus:outline-none dark:text-slate-100 min-h-[32px]"
+              >
+                <option value="all" className="bg-white text-slate-900 dark:bg-[#11161f] dark:text-slate-100">
+                  Tüm Sınıflar (Pilot Geneli)
                 </option>
-              ))}
-            </select>
+                {classGroups.map((g) => (
+                  <option
+                    key={g.grupId}
+                    value={String(g.grupId)}
+                    className="bg-white text-slate-900 dark:bg-[#11161f] dark:text-slate-100"
+                  >
+                    {g.grupAdi}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleDownloadClassReport}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-400 bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-slate-200 hover:border-slate-500 active:bg-slate-300 dark:border-slate-600 dark:bg-[#141c2b] dark:text-white dark:hover:bg-[#1b263b] dark:hover:border-slate-400 dark:active:bg-[#24324d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              Sınıf Raporu İndir
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-800 dark:hover:bg-sky-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
+            >
+              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+              Yazdır
+            </button>
+          </div>
+        )}
+      </div>
+
+      {activeSection === 'analytics' && (
+        <div className="space-y-6">
+          <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-5 py-4 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-300">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+            <span>
+              Öğrenci gizliliği kapsamında genel pilot metrikleri anonim olarak sunulur; bireysel ödev yanıtları ise yalnızca kendi davet kodunuzla katılan sınıf grubunuz içinde görünür. Şu an görüntülenen kapsam:{' '}
+              <strong className="font-semibold text-slate-900 dark:text-white">{selectedGroupName}</strong>.
+            </span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleDownloadClassReport}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-400 bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-slate-200 hover:border-slate-500 active:bg-slate-300 dark:border-slate-600 dark:bg-[#141c2b] dark:text-white dark:hover:bg-[#1b263b] dark:hover:border-slate-400 dark:active:bg-[#24324d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            Sınıf Raporu İndir
-          </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-800 dark:hover:bg-sky-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
-          >
-            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-            Yazdır
-          </button>
-        </div>
-      </div>
-
-      <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-5 py-4 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-300">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
-        <span>
-          Öğrenci gizliliği kapsamında genel pilot metrikleri anonim olarak sunulur; bireysel ödev yanıtları ise yalnızca kendi davet kodunuzla katılan sınıf grubunuz içinde görünür. Şu an görüntülenen kapsam:{' '}
-          <strong className="font-semibold text-slate-900 dark:text-white">{selectedGroupName}</strong>.
-        </span>
-      </div>
-
-      {reconciledStats && (
+          {reconciledStats && (
         <>
           <section
             aria-label="Anonim pilot metrikleri"
@@ -484,11 +525,34 @@ export function TeacherDashboardView({
                       </p>
                     )}
                   </div>
-                  {onAssignStudyBlocks && (
-                    <div className="flex justify-end pt-1">
+                  <div className="flex flex-wrap justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={
+                        assigningTestInterventionId === item.id ||
+                        assigningTestInterventionId !== null ||
+                        assigningInterventionId !== null
+                      }
+                      onClick={() => void handleAssignMicroTest(item)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/45 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#15314b] disabled:opacity-60"
+                    >
+                      {assigningTestInterventionId === item.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <BookCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {assigningTestInterventionId === item.id
+                        ? 'Test Atanıyor...'
+                        : 'Telafi Testi / Ödevi Ata'}
+                    </button>
+                    {onAssignStudyBlocks && (
                       <button
                         type="button"
-                        disabled={isAssigning || assigningInterventionId !== null}
+                        disabled={
+                          isAssigning ||
+                          assigningInterventionId !== null ||
+                          assigningTestInterventionId !== null
+                        }
                         onClick={() => void handleAssignMicroIntervention(item)}
                         className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 disabled:opacity-60"
                       >
@@ -499,40 +563,46 @@ export function TeacherDashboardView({
                         )}
                         {isAssigning
                           ? 'Atanıyor...'
-                          : `Gruba Telafi Bloğu Ata (${item.recommendedDurationDk} dk)`}
+                          : `Telafi Bloğu Ata (${item.recommendedDurationDk} dk)`}
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </article>
               );
             })}
           </div>
         </section>
       )}
+        </div>
+      )}
 
-      {/* D4: Sınıf / Dershane Grupları ve Ödev Atama */}
-      <ClassGroupsView
-        role="ogretmen"
-        groups={classGroups}
-        onCreateGroup={onCreateGroup}
-        onUpdateGroup={onUpdateGroup}
-        onDeleteGroup={onDeleteGroup}
-        onRemoveStudentFromGroup={onRemoveStudentFromGroup}
-        onJoinGroup={onJoinGroup}
-        onCreateAssignment={onCreateAssignment}
-        onUpdateAssignment={onUpdateAssignment}
-        onDeleteAssignment={onDeleteAssignment}
-        onSubmitAssignment={onSubmitAssignment}
-        onGradeSubmission={onGradeSubmission}
-        onCreateAnnouncement={onCreateAnnouncement}
-        onDeleteAnnouncement={onDeleteAnnouncement}
-        hasActiveAiProvider={hasActiveAiProvider}
-        onAnalyzeAssignment={onAnalyzeAssignment}
-        onFetchStudentDetail={onFetchStudentDetail}
-        onAssignStudyBlocks={onAssignStudyBlocks}
-      />
+      {/* D4: Sınıflar & Öğrenciler veya Ödev & Duyurular */}
+      {(activeSection === 'classes' || activeSection === 'assignments') && (
+        <ClassGroupsView
+          role="ogretmen"
+          teacherSection={activeSection === 'assignments' ? 'assignments' : 'classes'}
+          groups={classGroups}
+          onCreateGroup={onCreateGroup}
+          onUpdateGroup={onUpdateGroup}
+          onDeleteGroup={onDeleteGroup}
+          onRemoveStudentFromGroup={onRemoveStudentFromGroup}
+          onJoinGroup={onJoinGroup}
+          onCreateAssignment={onCreateAssignment}
+          onUpdateAssignment={onUpdateAssignment}
+          onDeleteAssignment={onDeleteAssignment}
+          onSubmitAssignment={onSubmitAssignment}
+          onGradeSubmission={onGradeSubmission}
+          onCreateAnnouncement={onCreateAnnouncement}
+          onDeleteAnnouncement={onDeleteAnnouncement}
+          hasActiveAiProvider={hasActiveAiProvider}
+          onAnalyzeAssignment={onAnalyzeAssignment}
+          onFetchStudentDetail={onFetchStudentDetail}
+          onAssignStudyBlocks={onAssignStudyBlocks}
+        />
+      )}
 
       {/* Veli ↔ Öğretmen Mesajlaşma / Bildirim Kutusu */}
+      {activeSection === 'assignments' && (
       <section
         aria-label="Veli mesajlaşma ve bildirim kutusu"
         className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
@@ -693,14 +763,41 @@ export function TeacherDashboardView({
           </div>
         )}
       </section>
+      )}
 
-      <KvkkRightsPanel
-        profile={profile}
-        authMode={authMode}
-        isBusy={isBusy}
-        onExportData={onExportData}
-        onDeleteAccount={onDeleteAccount}
-      />
+      {activeSection === 'profile' && (
+        <div className="space-y-6">
+          <section className="rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
+            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Hesap Bilgileri
+            </h2>
+            <dl className="mt-4 grid gap-4 sm:grid-cols-3 text-xs">
+              <div>
+                <dt className="text-slate-500 dark:text-slate-400">Ad Soyad</dt>
+                <dd className="mt-1 font-semibold text-slate-900 dark:text-white">{profile.adSoyad}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-500 dark:text-slate-400">E-posta</dt>
+                <dd className="mt-1 font-semibold text-slate-900 dark:text-white">{profile.email}</dd>
+              </div>
+              <div>
+                <dt className="text-slate-500 dark:text-slate-400">Rol / Mod</dt>
+                <dd className="mt-1 font-semibold text-sky-800 dark:text-sky-300">
+                  Öğretmen {authMode === 'demo' ? '(Demo)' : ''}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <KvkkRightsPanel
+            profile={profile}
+            authMode={authMode}
+            isBusy={isBusy}
+            onExportData={onExportData}
+            onDeleteAccount={onDeleteAccount}
+          />
+        </div>
+      )}
     </div>
   );
 }

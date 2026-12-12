@@ -51,8 +51,11 @@ import { toDateInputValue, validateAssignmentDueDate } from '../utils/phase3Feat
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { TimePicker24h } from './TimePicker24h';
 
+export type TeacherGroupSection = 'all' | 'classes' | 'assignments';
+
 interface ClassGroupsViewProps {
   role: UserRole;
+  teacherSection?: TeacherGroupSection;
   groups: ClassGroupSummary[];
   onCreateGroup: (grupAdi: string) => Promise<void>;
   onUpdateGroup?: (grupId: number, grupAdi: string) => Promise<void>;
@@ -114,6 +117,7 @@ interface ClassGroupsViewProps {
 
 export function ClassGroupsView({
   role,
+  teacherSection = 'all',
   groups,
   onCreateGroup,
   onUpdateGroup,
@@ -754,62 +758,68 @@ export function ClassGroupsView({
   const selectedBlockGroup =
     groups.find((g) => g.grupId === (blockGroupId || groups[0]?.grupId)) ?? groups[0] ?? null;
 
+  const showTeacherClasses = role === 'ogretmen' && (teacherSection === 'all' || teacherSection === 'classes');
+  const showTeacherAssignments = role === 'ogretmen' && (teacherSection === 'all' || teacherSection === 'assignments');
+
   return (
     <div className="space-y-6">
       {/* Üst aksiyon alanı: Öğretmen grup kurar / Öğrenci davet koduyla katılır */}
       {role === 'ogretmen' ? (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <form
-            onSubmit={handleCreateGroup}
-            noValidate
-            className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
-          >
-            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Yeni Sınıf / Dershane Grubu Oluştur
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Oluşturduğun sınıf için otomatik davet kodu üretilir; öğrencilerin bu kodla gruba katılır.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <label htmlFor="new-class-group" className="sr-only">
-                Sınıf grubu adı
-              </label>
-              <input
-                id="new-class-group"
-                type="text"
-                value={newGroupName}
-                aria-invalid={Boolean(groupFormError)}
-                onChange={(e) => {
-                  setNewGroupName(e.target.value);
-                  if (groupFormError) setGroupFormError(null);
-                  if (localError) setLocalError(null);
-                }}
-                placeholder="Örn: 12-B Sayısal Deneme Grubu"
-                className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
-              />
-              <button
-                type="submit"
-                disabled={isCreatingGroup}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
-              >
-                {isCreatingGroup ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                {isCreatingGroup ? 'Kuruluyor...' : 'Grup Kur'}
-              </button>
-            </div>
-            {groupFormError && (
-              <p
-                role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
-              >
-                {groupFormError}
+        <div className={`grid gap-4 ${showTeacherClasses && showTeacherAssignments ? 'lg:grid-cols-2' : ''}`}>
+          {showTeacherClasses && (
+            <form
+              onSubmit={handleCreateGroup}
+              noValidate
+              className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
+            >
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                Yeni Sınıf / Dershane Grubu Oluştur
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Oluşturduğun sınıf için otomatik davet kodu üretilir; öğrencilerin bu kodla gruba katılır.
               </p>
-            )}
-          </form>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <label htmlFor="new-class-group" className="sr-only">
+                  Sınıf grubu adı
+                </label>
+                <input
+                  id="new-class-group"
+                  type="text"
+                  value={newGroupName}
+                  aria-invalid={Boolean(groupFormError)}
+                  onChange={(e) => {
+                    setNewGroupName(e.target.value);
+                    if (groupFormError) setGroupFormError(null);
+                    if (localError) setLocalError(null);
+                  }}
+                  placeholder="Örn: 12-B Sayısal Deneme Grubu"
+                  className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
+                />
+                <button
+                  type="submit"
+                  disabled={isCreatingGroup}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
+                >
+                  {isCreatingGroup ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {isCreatingGroup ? 'Kuruluyor...' : 'Grup Kur'}
+                </button>
+              </div>
+              {groupFormError && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
+                >
+                  {groupFormError}
+                </p>
+              )}
+            </form>
+          )}
 
+          {showTeacherAssignments && (
           <form
             onSubmit={handleCreateAssignment}
             noValidate
@@ -910,8 +920,9 @@ export function ClassGroupsView({
               </button>
             </div>
           </form>
+          )}
 
-          {onCreateAnnouncement && (
+          {showTeacherAssignments && onCreateAnnouncement && (
             <form
               onSubmit={handleCreateAnnouncement}
               noValidate
@@ -1005,7 +1016,7 @@ export function ClassGroupsView({
             </form>
           )}
 
-          {onAssignStudyBlocks && (
+          {showTeacherAssignments && onAssignStudyBlocks && (
             <form
               onSubmit={handleAssignWeeklyBlocks}
               noValidate
@@ -1346,7 +1357,7 @@ export function ClassGroupsView({
                     {copiedCode === grp.davetKodu ? 'Kopyalandı' : 'Kodu Kopyala'}
                   </button>
 
-                  {role === 'ogretmen' && onUpdateGroup && editingGroupId !== grp.grupId && (
+                  {showTeacherClasses && onUpdateGroup && editingGroupId !== grp.grupId && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1362,7 +1373,7 @@ export function ClassGroupsView({
                     </button>
                   )}
 
-                  {role === 'ogretmen' && onDeleteGroup && (
+                  {showTeacherClasses && onDeleteGroup && (
                     <button
                       type="button"
                       disabled={deletingGroupId === grp.grupId}
@@ -1383,7 +1394,7 @@ export function ClassGroupsView({
               </div>
 
               {/* Kayıtlı Öğrenci Listesi (Öğretmen Görünümü: Görüntüleme ve Çıkarma) */}
-              {role === 'ogretmen' && (
+              {showTeacherClasses && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
@@ -1466,7 +1477,7 @@ export function ClassGroupsView({
               )}
 
               {/* Sabit Sınıf Duyuruları */}
-              {(grp.announcements?.length ?? 0) > 0 && (
+              {(role === 'ogrenci' || showTeacherAssignments) && (grp.announcements?.length ?? 0) > 0 && (
                 <div className="space-y-2" aria-label="Sınıf duyuruları">
                   {grp.announcements?.map((ann) => {
                     const isExam = ann.oncelik === 'sinav_hatirlatma';
@@ -1526,10 +1537,11 @@ export function ClassGroupsView({
                 </div>
               )}
 
-              {grp.assignments.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">Bu gruba henüz ödev/test atanmadı.</p>
-              ) : (
-                <div className="space-y-4">
+              {(role === 'ogrenci' || showTeacherAssignments) && (
+                grp.assignments.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Bu gruba henüz ödev/test atanmadı.</p>
+                ) : (
+                  <div className="space-y-4">
                   {grp.assignments.map((odev) => (
                     <article
                       key={odev.odevId}
@@ -1985,7 +1997,8 @@ export function ClassGroupsView({
                       )}
                     </article>
                   ))}
-                </div>
+                  </div>
+                )
               )}
             </section>
           ))}
