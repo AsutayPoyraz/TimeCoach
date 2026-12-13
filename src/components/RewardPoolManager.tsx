@@ -9,6 +9,7 @@ import {
   listFamilyRewards,
   updateFamilyRewardStatus,
 } from '../lib/v2Service';
+import { GlassActionButton } from './GlassMotionControls';
 
 interface RewardPoolManagerProps {
   parentId: string | number;
@@ -52,7 +53,7 @@ export function RewardPoolManager({
   return (
     <section
       aria-label="Aile Ödül Havuzu Yönetimi"
-      className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+      className="tc-glass-panel rounded-2xl p-6 space-y-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -109,13 +110,15 @@ export function RewardPoolManager({
           />
         </div>
         <div className="sm:col-span-3">
-          <button
+          <GlassActionButton
             type="submit"
-            className="inline-flex w-full min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-900"
+            variant="sky"
+            size="md"
+            fullWidth
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             Ödül Ekle
-          </button>
+          </GlassActionButton>
         </div>
         {error && (
           <p role="alert" className="sm:col-span-12 text-xs font-medium text-red-700 dark:text-red-400">
@@ -147,14 +150,15 @@ export function RewardPoolManager({
                   <span className="rounded-md bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
                     Talep Edildi
                   </span>
-                  <button
+                  <GlassActionButton
                     type="button"
+                    variant="emerald"
+                    size="xs"
                     onClick={() => handleMarkFulfilled(reward.id)}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
                   >
                     <Award className="h-3.5 w-3.5" aria-hidden="true" />
                     Teslim Edildi İşaretle
-                  </button>
+                  </GlassActionButton>
                 </>
               )}
               {reward.status === 'fulfilled' && (

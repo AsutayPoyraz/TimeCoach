@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Flame, Loader2, Pause, Play, RefreshCw, X } from 'lucide-react';
 import type { MicroStartStep, StudyBlock } from '../types/timecoach';
 import { callMicroStepsAi, logMicroStartSession } from '../lib/v2Service';
+import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
 interface MicroStartDrawerProps {
   block: StudyBlock | null;
@@ -160,7 +161,7 @@ export function MicroStartDrawer({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-md flex-col overflow-y-auto border-l border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel flex h-full w-full max-w-md flex-col overflow-y-auto border-l shadow-2xl"
       >
         <div className="h-[2px] w-full bg-emerald-500" aria-hidden="true" />
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
@@ -175,24 +176,26 @@ export function MicroStartDrawer({
               {block.dersAdi} · 2 Dk ile Başla
             </h2>
           </div>
-          <button
+          <GlassActionButton
             type="button"
+            variant="secondary"
+            iconOnly
             onClick={handleCloseWithoutConvert}
             aria-label="Mikro başlangıç çekmecesini kapat"
-            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 dark:border-[#252d3d] dark:text-slate-300"
           >
             <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          </GlassActionButton>
         </div>
 
         <div className="flex-1 p-5 space-y-5">
           <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-center space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]">
             <TwoMinuteTimerRing remainingSeconds={remainingSeconds} />
-            <div className="flex items-center justify-center gap-2">
-              <button
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <GlassActionButton
                 type="button"
+                variant="secondary"
+                size="sm"
                 onClick={() => setIsRunning((r) => !r)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
               >
                 {isRunning ? (
                   <>
@@ -205,15 +208,16 @@ export function MicroStartDrawer({
                     Devam Et
                   </>
                 )}
-              </button>
-              <button
+              </GlassActionButton>
+              <GlassActionButton
                 type="button"
+                variant="emerald"
+                size="sm"
                 onClick={() => setFinished(true)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
               >
                 <Flame className="h-3.5 w-3.5" aria-hidden="true" />
                 İvmeyi Yakaladım!
-              </button>
+              </GlassActionButton>
             </div>
           </div>
 
@@ -244,23 +248,23 @@ export function MicroStartDrawer({
               {source === 'fallback' && (
                 <div className="flex items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
                   <span>Yerel başlangıç adımları yüklendi.</span>
-                  <button
-                    type="button"
+                  <GlassInteractiveButton
+                    contentClassName="relative z-10 inline-flex items-center gap-1"
                     onClick={() => void loadSteps(block)}
-                    className="inline-flex items-center gap-1 font-semibold underline"
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold underline"
                   >
                     <RefreshCw className="h-3 w-3" aria-hidden="true" />
                     Yeniden Dene
-                  </button>
+                  </GlassInteractiveButton>
                 </div>
               )}
 
               {steps.map((step) => {
                 const checked = checkedSteps.includes(step.step);
                 return (
-                  <button
+                  <GlassInteractiveButton
                     key={step.step}
-                    type="button"
+                    contentClassName="relative z-10 flex w-full items-start gap-3 text-left"
                     onClick={() => toggleStep(step.step)}
                     className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
                       checked
@@ -289,7 +293,7 @@ export function MicroStartDrawer({
                         {step.action}
                       </p>
                     </div>
-                  </button>
+                  </GlassInteractiveButton>
                 );
               })}
             </div>
@@ -301,20 +305,23 @@ export function MicroStartDrawer({
                 İvmeyi yakaladın! Ana odak oturumuna (25 dk) devam edelim mi?
               </p>
               <div className="flex flex-wrap gap-2">
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="emerald"
+                  size="md"
                   onClick={handleConvertToFullSession}
-                  className="flex-1 min-h-[40px] rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                  className="flex-1"
                 >
                   Evet, 25 Dk Odak Başlat
-                </button>
-                <button
+                </GlassActionButton>
+                <GlassActionButton
                   type="button"
+                  variant="secondary"
+                  size="md"
                   onClick={handleCloseWithoutConvert}
-                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200"
                 >
                   Şimdilik Yeterli
-                </button>
+                </GlassActionButton>
               </div>
             </div>
           )}

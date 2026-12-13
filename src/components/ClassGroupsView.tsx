@@ -49,6 +49,7 @@ import {
 } from '../utils/formValidation';
 import { toDateInputValue, validateAssignmentDueDate } from '../utils/phase3Features';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 import { TimePicker24h } from './TimePicker24h';
 
 export type TeacherGroupSection = 'all' | 'classes' | 'assignments';
@@ -770,7 +771,7 @@ export function ClassGroupsView({
             <form
               onSubmit={handleCreateGroup}
               noValidate
-              className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
+              className="tc-glass-panel rounded-2xl p-5 space-y-3"
             >
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                 Yeni Sınıf / Dershane Grubu Oluştur
@@ -795,10 +796,11 @@ export function ClassGroupsView({
                   placeholder="Örn: 12-B Sayısal Deneme Grubu"
                   className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
                 />
-                <button
+                <GlassActionButton
                   type="submit"
+                  variant="sky"
+                  size="md"
                   disabled={isCreatingGroup}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
                 >
                   {isCreatingGroup ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -806,7 +808,7 @@ export function ClassGroupsView({
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   {isCreatingGroup ? 'Kuruluyor...' : 'Grup Kur'}
-                </button>
+                </GlassActionButton>
               </div>
               {groupFormError && (
                 <p
@@ -823,7 +825,7 @@ export function ClassGroupsView({
           <form
             onSubmit={handleCreateAssignment}
             noValidate
-            className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
+            className="tc-glass-panel rounded-2xl p-5 space-y-3"
           >
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Gruba Test / Ödev Ata
@@ -906,10 +908,11 @@ export function ClassGroupsView({
                   />
                 </div>
               </div>
-              <button
+              <GlassActionButton
                 type="submit"
+                variant="primary"
+                size="md"
                 disabled={isCreatingAssign || groups.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 active:bg-slate-950 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px]"
               >
                 {isCreatingAssign ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -917,7 +920,7 @@ export function ClassGroupsView({
                   <BookCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 {isCreatingAssign ? 'Yayınlanıyor...' : 'Ödevi Yayınla'}
-              </button>
+              </GlassActionButton>
             </div>
           </form>
           )}
@@ -926,7 +929,7 @@ export function ClassGroupsView({
             <form
               onSubmit={handleCreateAnnouncement}
               noValidate
-              className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017] lg:col-span-2"
+              className="tc-glass-panel rounded-2xl p-5 space-y-3 lg:col-span-2"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -992,10 +995,11 @@ export function ClassGroupsView({
                   placeholder="Öğrencilere iletilecek açıklama veya hazırlık notu..."
                   className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 min-h-[40px]"
                 />
-                <button
+                <GlassActionButton
                   type="submit"
+                  variant="sky"
+                  size="md"
                   disabled={isCreatingAnn || groups.length === 0}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px] shrink-0"
                 >
                   {isCreatingAnn ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1003,7 +1007,7 @@ export function ClassGroupsView({
                     <Megaphone className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   {isCreatingAnn ? 'Yayınlanıyor...' : 'Duyuru Yayınla'}
-                </button>
+                </GlassActionButton>
               </div>
               {annFormError && (
                 <p
@@ -1020,7 +1024,7 @@ export function ClassGroupsView({
             <form
               onSubmit={handleAssignWeeklyBlocks}
               noValidate
-              className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017] lg:col-span-2"
+              className="tc-glass-panel rounded-2xl p-5 space-y-3 lg:col-span-2"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="inline-flex items-center gap-2 font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -1160,10 +1164,11 @@ export function ClassGroupsView({
                   placeholder="Konu veya hedef çalışma notu (Örn: Türev Karma Test 25 soru)..."
                   className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
                 />
-                <button
+                <GlassActionButton
                   type="submit"
+                  variant="sky"
+                  size="md"
                   disabled={isAssigningBlocks || groups.length === 0}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px] shrink-0"
                 >
                   {isAssigningBlocks ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1171,7 +1176,7 @@ export function ClassGroupsView({
                     <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   {isAssigningBlocks ? 'Atanıyor...' : 'Çalışma Bloğu Ata'}
-                </button>
+                </GlassActionButton>
               </div>
 
               {blockFormError && (
@@ -1197,7 +1202,7 @@ export function ClassGroupsView({
         <form
           onSubmit={handleJoinGroup}
           noValidate
-          className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
+          className="tc-glass-panel rounded-2xl p-5 space-y-3"
         >
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
             Öğretmen Davet Koduyla Sınıf / Dershane Grubuna Katıl
@@ -1222,10 +1227,11 @@ export function ClassGroupsView({
               placeholder="Örn: SNF-DEMO11"
               className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs uppercase text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
             />
-            <button
+            <GlassActionButton
               type="submit"
+              variant="sky"
+              size="md"
               disabled={isJoiningGroup}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
             >
               {isJoiningGroup ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1233,7 +1239,7 @@ export function ClassGroupsView({
                 <Users className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               {isJoiningGroup ? 'Katılınıyor...' : 'Sınıfa Katıl'}
-            </button>
+            </GlassActionButton>
           </div>
           {joinFormError && (
             <p
@@ -1253,19 +1259,20 @@ export function ClassGroupsView({
         >
           <span>{localError}</span>
           {failedAttachmentRetry && (
-            <button
+            <GlassActionButton
               type="button"
+              variant="danger"
+              size="xs"
               onClick={() =>
                 processAttachmentFile(
                   failedAttachmentRetry.file,
                   failedAttachmentRetry.onLoaded
                 )
               }
-              className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-900 hover:bg-red-100 dark:border-red-700 dark:bg-red-950 dark:text-red-100"
             >
               <RotateCcw className="h-3 w-3" aria-hidden="true" />
               Tekrar Dene
-            </button>
+            </GlassActionButton>
           )}
         </div>
       )}
@@ -1280,7 +1287,7 @@ export function ClassGroupsView({
           {groups.map((grp) => (
             <section
               key={grp.grupId}
-              className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 dark:border-[#1f2633] dark:bg-[#0d1017]"
+              className="tc-glass-panel rounded-2xl p-6 space-y-5"
             >
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4 dark:border-[#1f2633]">
                 <div className="min-w-0 flex-1">
@@ -1300,27 +1307,29 @@ export function ClassGroupsView({
                           }}
                           className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[36px]"
                         />
-                        <button
+                        <GlassActionButton
                           type="button"
+                          variant="sky"
+                          size="xs"
                           disabled={isUpdatingGroup}
                           onClick={() => void handleSaveGroupEdit(grp.grupId)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-60 min-h-[36px]"
                         >
                           <Check className="h-3.5 w-3.5" aria-hidden="true" />
                           {isUpdatingGroup ? 'Kaydediliyor...' : 'Kaydet'}
-                        </button>
-                        <button
+                        </GlassActionButton>
+                        <GlassActionButton
                           type="button"
+                          variant="secondary"
+                          size="xs"
                           disabled={isUpdatingGroup}
                           onClick={() => {
                             setEditingGroupId(null);
                             setEditingGroupError(null);
                           }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 min-h-[36px]"
                         >
                           <X className="h-3.5 w-3.5" aria-hidden="true" />
                           İptal
-                        </button>
+                        </GlassActionButton>
                       </div>
                       {editingGroupError && (
                         <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
@@ -1344,38 +1353,42 @@ export function ClassGroupsView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
+                  <GlassActionButton
                     type="button"
+                    variant="secondary"
+                    size="sm"
                     onClick={() => {
                       navigator.clipboard?.writeText(grp.davetKodu).catch(() => undefined);
                       setCopiedCode(grp.davetKodu);
                       window.setTimeout(() => setCopiedCode(null), 1800);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 min-h-[40px]"
                   >
                     <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                     {copiedCode === grp.davetKodu ? 'Kopyalandı' : 'Kodu Kopyala'}
-                  </button>
+                  </GlassActionButton>
 
                   {showTeacherClasses && onUpdateGroup && editingGroupId !== grp.grupId && (
-                    <button
+                    <GlassActionButton
                       type="button"
+                      variant="secondary"
+                      size="sm"
                       onClick={() => {
                         setEditingGroupId(grp.grupId);
                         setEditingGroupName(grp.grupAdi);
                         setEditingGroupError(null);
                       }}
                       aria-label={`${grp.grupAdi} sınıfını düzenle`}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 min-h-[40px]"
                     >
                       <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                       Düzenle
-                    </button>
+                    </GlassActionButton>
                   )}
 
                   {showTeacherClasses && onDeleteGroup && (
-                    <button
+                    <GlassActionButton
                       type="button"
+                      variant="danger"
+                      size="sm"
                       disabled={deletingGroupId === grp.grupId}
                       onClick={() =>
                         setPendingDeleteGroup({
@@ -1384,11 +1397,10 @@ export function ClassGroupsView({
                         })
                       }
                       aria-label={`${grp.grupAdi} sınıfını sil`}
-                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50/70 px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300 min-h-[40px]"
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       Sil
-                    </button>
+                    </GlassActionButton>
                   )}
                 </div>
               </div>
@@ -1397,8 +1409,8 @@ export function ClassGroupsView({
               {showTeacherClasses && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
+                    <GlassInteractiveButton
+                      contentClassName="relative z-10 inline-flex items-center gap-2"
                       aria-expanded={!collapsedRosterByGroup[grp.grupId]}
                       onClick={() =>
                         setCollapsedRosterByGroup((prev) => ({
@@ -1406,7 +1418,7 @@ export function ClassGroupsView({
                           [grp.grupId]: !prev[grp.grupId],
                         }))
                       }
-                      className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 hover:text-sky-800 dark:text-slate-200 dark:hover:text-sky-300 min-h-[32px]"
+                      className="inline-flex items-center gap-2 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 hover:text-sky-800 dark:text-slate-200 dark:hover:text-sky-300 min-h-[32px]"
                     >
                       <Users className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
                       <span>
@@ -1417,7 +1429,7 @@ export function ClassGroupsView({
                       ) : (
                         <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
-                    </button>
+                    </GlassInteractiveButton>
                   </div>
 
                   {!collapsedRosterByGroup[grp.grupId] && (
@@ -1434,23 +1446,25 @@ export function ClassGroupsView({
                               className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-[#252d3d] dark:bg-[#11161f]"
                             >
                               {onFetchStudentDetail ? (
-                                <button
-                                  type="button"
+                                <GlassInteractiveButton
+                                  contentClassName="relative z-10 inline-flex min-w-0 items-center gap-1.5"
                                   onClick={() => void handleOpenStudentDetail(grp.grupId, member.userId)}
-                                  className="inline-flex min-w-0 items-center gap-1.5 text-left font-semibold text-sky-800 hover:text-sky-950 hover:underline dark:text-sky-300 dark:hover:text-sky-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[28px]"
+                                  className="inline-flex min-w-0 items-center gap-1.5 rounded px-1 text-left font-semibold text-sky-800 hover:text-sky-950 hover:underline dark:text-sky-300 dark:hover:text-sky-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[28px]"
                                   aria-label={`${member.adSoyad} öğrenci detayını aç`}
                                 >
                                   <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                   <span className="truncate">{member.adSoyad}</span>
-                                </button>
+                                </GlassInteractiveButton>
                               ) : (
                                 <span className="truncate font-medium text-slate-900 dark:text-white">
                                   {member.adSoyad}
                                 </span>
                               )}
                               {onRemoveStudentFromGroup && (
-                                <button
+                                <GlassActionButton
                                   type="button"
+                                  variant="danger"
+                                  size="xs"
                                   disabled={removingMemberUserId === member.userId}
                                   onClick={() =>
                                     setPendingRemoveMember({
@@ -1461,11 +1475,10 @@ export function ClassGroupsView({
                                     })
                                   }
                                   aria-label={`${member.adSoyad} öğrencisini sınıftan çıkar`}
-                                  className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50/70 px-2 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300 shrink-0 min-h-[28px]"
                                 >
                                   <UserMinus className="h-3 w-3" aria-hidden="true" />
                                   Çıkar
-                                </button>
+                                </GlassActionButton>
                               )}
                             </div>
                           ))}
@@ -1510,8 +1523,10 @@ export function ClassGroupsView({
                           </p>
                         </div>
                         {role === 'ogretmen' && onDeleteAnnouncement && (
-                          <button
+                          <GlassActionButton
                             type="button"
+                            variant="danger"
+                            size="xs"
                             disabled={deletingAnnId === ann.duyuruId}
                             onClick={() =>
                               setPendingDeleteAnnouncement({
@@ -1521,7 +1536,6 @@ export function ClassGroupsView({
                               })
                             }
                             aria-label={`${ann.baslik} duyurusunu sil`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-200 disabled:opacity-60 min-h-[40px]"
                           >
                             {deletingAnnId === ann.duyuruId ? (
                               <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -1529,7 +1543,7 @@ export function ClassGroupsView({
                               <Trash2 className="h-3 w-3" aria-hidden="true" />
                             )}
                             Sil
-                          </button>
+                          </GlassActionButton>
                         )}
                       </div>
                     );
@@ -1592,26 +1606,28 @@ export function ClassGroupsView({
                             </p>
                           )}
                           <div className="flex justify-end gap-2">
-                            <button
+                            <GlassActionButton
                               type="button"
+                              variant="secondary"
+                              size="xs"
                               disabled={isUpdatingOdev}
                               onClick={() => {
                                 setEditingOdevId(null);
                                 setEditOdevError(null);
                               }}
-                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 min-h-[36px]"
                             >
                               İptal
-                            </button>
-                            <button
+                            </GlassActionButton>
+                            <GlassActionButton
                               type="button"
+                              variant="sky"
+                              size="xs"
                               disabled={isUpdatingOdev}
                               onClick={() => void handleSaveAssignmentEdit(odev.odevId)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-60 min-h-[36px]"
                             >
                               <Check className="h-3.5 w-3.5" aria-hidden="true" />
                               {isUpdatingOdev ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
-                            </button>
+                            </GlassActionButton>
                           </div>
                         </div>
                       ) : (
@@ -1639,8 +1655,10 @@ export function ClassGroupsView({
                               </span>
                             )}
                             {role === 'ogretmen' && onUpdateAssignment && (
-                              <button
+                              <GlassActionButton
                                 type="button"
+                                variant="secondary"
+                                size="xs"
                                 onClick={() => {
                                   setEditingOdevId(odev.odevId);
                                   setEditOdevTitle(odev.baslik);
@@ -1649,15 +1667,16 @@ export function ClassGroupsView({
                                   setEditOdevError(null);
                                 }}
                                 aria-label={`${odev.baslik} ödevini düzenle`}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 min-h-[32px]"
                               >
                                 <Pencil className="h-3 w-3" aria-hidden="true" />
                                 Düzenle
-                              </button>
+                              </GlassActionButton>
                             )}
                             {role === 'ogretmen' && onDeleteAssignment && (
-                              <button
+                              <GlassActionButton
                                 type="button"
+                                variant="danger"
+                                size="xs"
                                 disabled={deletingOdevId === odev.odevId}
                                 onClick={() =>
                                   setPendingDeleteAssignment({
@@ -1666,11 +1685,10 @@ export function ClassGroupsView({
                                   })
                                 }
                                 aria-label={`${odev.baslik} ödevini sil`}
-                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50/70 px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300 min-h-[32px]"
                               >
                                 <Trash2 className="h-3 w-3" aria-hidden="true" />
                                 Sil
-                              </button>
+                              </GlassActionButton>
                             )}
                           </div>
                         </div>
@@ -1729,11 +1747,12 @@ export function ClassGroupsView({
                                     className="sr-only"
                                   />
                                 </label>
-                                <button
+                                <GlassActionButton
                                   type="button"
+                                  variant="sky"
+                                  size="md"
                                   disabled={submittingOdevId === odev.odevId}
                                   onClick={() => void handleStudentSubmitAssignment(odev.odevId)}
-                                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[40px]"
                                 >
                                   {submittingOdevId === odev.odevId ? (
                                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1741,7 +1760,7 @@ export function ClassGroupsView({
                                     <Send className="h-3.5 w-3.5" aria-hidden="true" />
                                   )}
                                   {submittingOdevId === odev.odevId ? 'Gönderiliyor...' : 'Yanıtı Gönder'}
-                                </button>
+                                </GlassActionButton>
                               </div>
                             </div>
                           )}
@@ -1756,8 +1775,10 @@ export function ClassGroupsView({
                               Öğrenci Teslimleri ({odev.submissions?.length ?? 0})
                             </p>
                             {onAnalyzeAssignment && (odev.submissions?.length ?? 0) > 0 && (
-                              <button
+                              <GlassActionButton
                                 type="button"
+                                variant="sky"
+                                size="sm"
                                 disabled={analyzingOdevId === odev.odevId}
                                 onClick={() =>
                                   void handleAnalyzeAssignment(
@@ -1767,7 +1788,6 @@ export function ClassGroupsView({
                                     odev.submissions ?? []
                                   )
                                 }
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-sky-900/50 disabled:opacity-60 min-h-[36px]"
                               >
                                 {analyzingOdevId === odev.odevId ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1777,7 +1797,7 @@ export function ClassGroupsView({
                                 {analyzingOdevId === odev.odevId
                                   ? 'Analiz Ediliyor...'
                                   : 'AI Ön Değerlendirme & Zayıf Konu Haritası'}
-                              </button>
+                              </GlassActionButton>
                             )}
                           </div>
 
@@ -1797,8 +1817,10 @@ export function ClassGroupsView({
                                       Sınıf Zayıf Konu Haritası &amp; Taslak Geri Bildirimler
                                     </span>
                                   </div>
-                                  <button
+                                  <GlassActionButton
                                     type="button"
+                                    variant="primary"
+                                    size="xs"
                                     onClick={() => {
                                       review.onerilenGeriBildirimler.forEach((item) => {
                                         applyDraftToForm(
@@ -1808,11 +1830,10 @@ export function ClassGroupsView({
                                         );
                                       });
                                     }}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-sky-700 dark:hover:bg-sky-600 min-h-[32px]"
                                   >
                                     <Check className="h-3 w-3" aria-hidden="true" />
                                     Tüm Taslakları Forma Aktar
-                                  </button>
+                                  </GlassActionButton>
                                 </div>
 
                                 <p className="leading-relaxed text-slate-700 dark:text-slate-200">
@@ -1860,8 +1881,10 @@ export function ClassGroupsView({
                                             {fb.taslakGeriBildirim}
                                           </p>
                                         </div>
-                                        <button
+                                        <GlassActionButton
                                           type="button"
+                                          variant="secondary"
+                                          size="xs"
                                           onClick={() =>
                                             applyDraftToForm(
                                               fb.cevapId,
@@ -1869,7 +1892,6 @@ export function ClassGroupsView({
                                               fb.taslakGeriBildirim
                                             )
                                           }
-                                          className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 shrink-0 min-h-[34px]"
                                         >
                                           {appliedDraftByCevap[fb.cevapId] && (
                                             <Check className="h-3 w-3 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
@@ -1877,7 +1899,7 @@ export function ClassGroupsView({
                                           {appliedDraftByCevap[fb.cevapId]
                                             ? 'Forma Aktarıldı'
                                             : 'Taslağı Forma Aktar'}
-                                        </button>
+                                        </GlassActionButton>
                                       </div>
                                     ))}
                                   </div>
@@ -1963,8 +1985,10 @@ export function ClassGroupsView({
                                       placeholder="Geri bildirim notu..."
                                       className="w-full min-w-0 sm:flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
                                     />
-                                    <button
+                                    <GlassActionButton
                                       type="button"
+                                      variant="primary"
+                                      size="md"
                                       disabled={gradingCevapId === sub.cevapId}
                                       onClick={() =>
                                         void handleTeacherGrade(
@@ -1973,13 +1997,12 @@ export function ClassGroupsView({
                                           sub.ogretmenGeriBildirimi
                                         )
                                       }
-                                      className="inline-flex items-center justify-center gap-1.5 rounded bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400 disabled:opacity-60 min-h-[40px]"
                                     >
                                       {gradingCevapId === sub.cevapId && (
                                         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                                       )}
                                       {gradingCevapId === sub.cevapId ? 'Kaydediliyor...' : 'Kaydet'}
-                                    </button>
+                                    </GlassActionButton>
                                   </div>
                                   {gradeErrorByCevap[sub.cevapId] && (
                                     <p
@@ -2100,7 +2123,7 @@ export function ClassGroupsView({
           onClick={() => setDetailModalOpen(false)}
         >
           <div
-            className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-[#252d3d] dark:bg-[#0d1017]"
+            className="tc-glass-panel max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
@@ -2123,14 +2146,15 @@ export function ClassGroupsView({
                     </p>
                   )}
                 </div>
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="secondary"
+                  iconOnly
                   onClick={() => setDetailModalOpen(false)}
                   aria-label="Öğrenci detay penceresini kapat"
-                  className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
-                </button>
+                </GlassActionButton>
               </div>
 
               {detailLoading ? (
@@ -2307,10 +2331,11 @@ export function ClassGroupsView({
                           placeholder="Konu notu (ör. Paragraf hız testi 30 soru)"
                           className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
                         />
-                        <button
+                        <GlassActionButton
                           type="submit"
+                          variant="sky"
+                          size="md"
                           disabled={quickAssigning}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-60 min-h-[40px] shrink-0"
                         >
                           {quickAssigning ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -2318,7 +2343,7 @@ export function ClassGroupsView({
                             <Send className="h-3.5 w-3.5" aria-hidden="true" />
                           )}
                           {quickAssigning ? 'Atanıyor...' : 'Öğrenciye Ata'}
-                        </button>
+                        </GlassActionButton>
                       </div>
                       {quickMsg && (
                         <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">

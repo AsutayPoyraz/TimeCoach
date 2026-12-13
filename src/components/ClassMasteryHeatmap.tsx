@@ -7,6 +7,7 @@ import { useMemo, useState } from 'react';
 import { Grid3X3, Sparkles } from 'lucide-react';
 import { buildClassMasteryHeatmapData } from '../lib/v2Service';
 import type { MasteryHeatmapTopicCol } from '../types/timecoach';
+import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
 export interface RemedialOpenTarget {
   subject: string;
@@ -62,7 +63,7 @@ export function ClassMasteryHeatmap({
   return (
     <section
       aria-label="Sınıf konu hakimiyeti ısı haritası"
-      className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+      className="tc-glass-panel rounded-2xl p-6 space-y-4"
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -101,12 +102,15 @@ export function ClassMasteryHeatmap({
                 const isSelected = selectedCol?.topicId === col.topicId;
                 return (
                   <th key={col.topicId} className="min-w-[130px] p-2 align-top">
-                    <button
-                      type="button"
+                    <GlassInteractiveButton
+                      isActive={isSelected}
+                      activeLayoutId="heatmap-selected-col"
+                      activePillClassName="border border-sky-600 bg-sky-50 dark:border-sky-400 dark:bg-[#102538]"
+                      contentClassName="relative z-10 w-full text-left"
                       onClick={() => setSelectedTopicId(col.topicId)}
                       className={`w-full rounded-lg border px-2.5 py-2 text-left transition ${
                         isSelected
-                          ? 'border-sky-600 bg-sky-50 text-sky-950 dark:border-sky-400 dark:bg-[#102538] dark:text-white'
+                          ? 'border-sky-600 text-sky-950 dark:border-sky-400 dark:text-white'
                           : 'border-transparent hover:border-slate-300 hover:bg-white dark:hover:border-[#252d3d] dark:hover:bg-[#11161f]'
                       }`}
                     >
@@ -116,7 +120,7 @@ export function ClassMasteryHeatmap({
                       <span className="mt-0.5 block font-semibold text-slate-900 dark:text-slate-100">
                         {col.topicName}
                       </span>
-                    </button>
+                    </GlassInteractiveButton>
                   </th>
                 );
               })}
@@ -134,8 +138,7 @@ export function ClassMasteryHeatmap({
                   const isColSelected = selectedCol?.topicId === col.topicId;
                   return (
                     <td key={col.topicId} className="p-2">
-                      <button
-                        type="button"
+                      <GlassInteractiveButton
                         onClick={() => setSelectedTopicId(col.topicId)}
                         className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-2 font-mono-tabular transition ${getScoreBadgeClasses(
                           cell.score
@@ -145,7 +148,7 @@ export function ClassMasteryHeatmap({
                         <span className="text-[10px] font-medium opacity-85">
                           {cell.mistakeCount} hata
                         </span>
-                      </button>
+                      </GlassInteractiveButton>
                     </td>
                   );
                 })}
@@ -173,8 +176,10 @@ export function ClassMasteryHeatmap({
             </p>
           </div>
 
-          <button
+          <GlassActionButton
             type="button"
+            variant="sky"
+            size="md"
             onClick={() =>
               onOpenRemedialBuilder({
                 subject: selectedCol.subject,
@@ -183,11 +188,10 @@ export function ClassMasteryHeatmap({
                 strugglingStudents: selectedSummary.struggling,
               })
             }
-            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             Telafi Paketi Üret (5 Soru + 25 Dk Blok)
-          </button>
+          </GlassActionButton>
         </div>
       )}
     </section>

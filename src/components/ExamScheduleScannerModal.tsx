@@ -19,6 +19,7 @@ import {
 import type { ExamCalendarEvent, ParsedExamScheduleItem } from '../types/timecoach';
 import { callExamScannerAi, uploadExamScheduleToStorage } from '../lib/v2Service';
 import { addDaysYmd } from '../utils/academicFeatures';
+import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
 type ScannerStage = 'idle' | 'uploading' | 'parsing' | 'review' | 'committed';
 
@@ -215,7 +216,7 @@ export function ExamScheduleScannerModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl shadow-2xl"
       >
         <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
@@ -233,14 +234,15 @@ export function ExamScheduleScannerModal({
               </p>
             </div>
           </div>
-          <button
+          <GlassActionButton
             type="button"
+            variant="secondary"
+            iconOnly
             onClick={resetModal}
             aria-label="Tarayıcıyı kapat"
-            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-[#1a2230]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          </GlassActionButton>
         </div>
 
         <div className="p-5 space-y-5">
@@ -279,17 +281,17 @@ export function ExamScheduleScannerModal({
                   >
                     Veya Sınav Listesini Metin Olarak Yapıştır
                   </label>
-                  <button
-                    type="button"
+                  <GlassInteractiveButton
+                    contentClassName="relative z-10 inline-flex items-center"
                     onClick={() =>
                       setRawText(
                         `2026-12-22 Matematik 1. Dönem 2. Yazılı — Fonksiyonlar, Polinomlar\n2026-12-26 Fizik Ortak Sınav — Newton Hareket Yasaları\n2026-12-29 Kimya Yazılısı — Mol Kavramı, Gazlar`
                       )
                     }
-                    className="text-[11px] font-semibold text-sky-800 hover:underline dark:text-sky-300"
+                    className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-sky-800 hover:underline dark:text-sky-300"
                   >
                     Örnek Liste Doldur
-                  </button>
+                  </GlassInteractiveButton>
                 </div>
                 <textarea
                   id="exam-scanner-text"
@@ -302,18 +304,20 @@ export function ExamScheduleScannerModal({
               </div>
 
               <div className="flex items-center justify-end gap-2">
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="secondary"
+                  size="md"
                   onClick={resetModal}
-                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
                 >
                   Vazgeç
-                </button>
-                <button
+                </GlassActionButton>
+                <GlassActionButton
                   type="button"
+                  variant="sky"
+                  size="md"
                   disabled={stage === 'parsing' || stage === 'uploading'}
                   onClick={() => void runParse()}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-60"
                 >
                   {stage === 'parsing' ? (
                     <>
@@ -326,7 +330,7 @@ export function ExamScheduleScannerModal({
                       Takvimi Tara & Önizle
                     </>
                   )}
-                </button>
+                </GlassActionButton>
               </div>
             </div>
           )}
@@ -339,14 +343,15 @@ export function ExamScheduleScannerModal({
                     {warningText ||
                       'AI servisine ulaşılamadığı için yerel ayrıştırıcı kullanıldı. Lütfen sarı satırları kontrol edin.'}
                   </span>
-                  <button
+                  <GlassActionButton
                     type="button"
+                    variant="secondary"
+                    size="xs"
                     onClick={() => void runParse()}
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 dark:bg-[#07090d] dark:text-amber-200"
                   >
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                     Yeniden Dene
-                  </button>
+                  </GlassActionButton>
                 </div>
               )}
 
@@ -354,14 +359,15 @@ export function ExamScheduleScannerModal({
                 <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Ayrıştırılan Sınavlar ({rows.length}) — Sarı satırlar düşük güven skorludur (&lt;0.80)
                 </p>
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="secondary"
+                  size="xs"
                   onClick={addManualRow}
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   Satır Ekle
-                </button>
+                </GlassActionButton>
               </div>
 
               {/* ParsedExamReviewTable */}
@@ -441,14 +447,14 @@ export function ExamScheduleScannerModal({
                             )}
                           </td>
                           <td className="px-2.5 py-2 text-right">
-                            <button
-                              type="button"
+                            <GlassInteractiveButton
+                              contentClassName="relative z-10 inline-flex items-center justify-center"
                               onClick={() => removeRow(row.id)}
                               aria-label={`${row.examTitle} satırını kaldır`}
                               className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40"
                             >
                               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
+                            </GlassInteractiveButton>
                           </td>
                         </tr>
                       );
@@ -458,22 +464,24 @@ export function ExamScheduleScannerModal({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="secondary"
+                  size="md"
                   onClick={() => setStage('idle')}
-                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
                 >
                   Geri Dön
-                </button>
-                <button
+                </GlassActionButton>
+                <GlassActionButton
                   type="button"
+                  variant="emerald"
+                  size="md"
                   disabled={rows.length === 0 || isCommitting}
                   onClick={() => void handleCommit()}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
                 >
                   {isCommitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                   Programa Dağıt ({rows.length * 3} Hazırlık Bloğu)
-                </button>
+                </GlassActionButton>
               </div>
             </div>
           )}
@@ -487,13 +495,14 @@ export function ExamScheduleScannerModal({
               <p className="text-xs text-slate-700 dark:text-slate-300">
                 {rows.length} sınav takvime işlendi ve toplam {rows.length * 3} çalışma bloğu haftalık programına yerleştirildi.
               </p>
-              <button
+              <GlassActionButton
                 type="button"
+                variant="sky"
+                size="md"
                 onClick={resetModal}
-                className="min-h-[40px] rounded-lg bg-sky-800 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-900"
               >
                 Programıma Dön
-              </button>
+              </GlassActionButton>
             </div>
           )}
         </div>

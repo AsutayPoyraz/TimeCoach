@@ -6,6 +6,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { BatteryCharging, Loader2, Moon, X } from 'lucide-react';
 import type { DailyWellnessCheckin } from '../utils/phase4Features';
+import { GlassActionButton, GlassSegmentedControl } from './GlassMotionControls';
 
 interface DailyCheckinModalProps {
   isOpen: boolean;
@@ -83,7 +84,7 @@ export function DailyCheckinModal({
         noValidate
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel w-full max-w-xl overflow-hidden rounded-2xl shadow-2xl"
       >
         <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
@@ -96,15 +97,16 @@ export function DailyCheckinModal({
               3 Saniyelik Günlük Check-in
             </h2>
           </div>
-          <button
+          <GlassActionButton
             type="button"
+            variant="secondary"
+            iconOnly
             disabled={isSaving}
             onClick={onDismissToday}
             aria-label="Günlük check-in penceresini kapat"
-            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:bg-[#1a2230] dark:hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          </GlassActionButton>
         </div>
 
         <div className="space-y-4 p-5">
@@ -116,26 +118,18 @@ export function DailyCheckinModal({
             <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
               Bugün Enerjin Nasıl?
             </span>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
-              {ENERGY_OPTIONS.map((opt) => {
-                const selected = energyScore === opt.score;
-                return (
-                  <button
-                    key={opt.score}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => setEnergyScore(opt.score)}
-                    className={`min-h-[40px] rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-                      selected
-                        ? 'border-sky-800 bg-sky-800 text-white dark:border-sky-400 dark:bg-[#102538] dark:text-sky-200'
-                        : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#161c28]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+            <GlassSegmentedControl<'1' | '2' | '3' | '4' | '5'>
+              ariaLabel="Bugün Enerjin Nasıl?"
+              roleMode="group"
+              layout="wrap"
+              size="xs"
+              value={String(energyScore) as '1' | '2' | '3' | '4' | '5'}
+              onChange={(val) => setEnergyScore(Number(val) as 1 | 2 | 3 | 4 | 5)}
+              options={ENERGY_OPTIONS.map((opt) => ({
+                id: String(opt.score) as '1' | '2' | '3' | '4' | '5',
+                label: opt.label,
+              }))}
+            />
           </div>
 
           <div className="space-y-1.5">
@@ -169,22 +163,23 @@ export function DailyCheckinModal({
           </div>
 
           <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <button
-              type="button"
+            <GlassActionButton
+              variant="secondary"
+              size="md"
               disabled={isSaving}
               onClick={onDismissToday}
-              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#1a2230]"
             >
               Bugünlük Atla
-            </button>
-            <button
+            </GlassActionButton>
+            <GlassActionButton
               type="submit"
+              variant="primary"
+              size="md"
               disabled={isSaving}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-60"
             >
               {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
               Kaydet ve Uyarla
-            </button>
+            </GlassActionButton>
           </div>
         </div>
       </form>

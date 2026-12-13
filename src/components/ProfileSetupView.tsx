@@ -28,6 +28,7 @@ import { maskEmailAddress } from '../utils/security';
 import { formatTime24h } from '../utils/timeFormat';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { RewardProgressWallet } from './RewardProgressWallet';
+import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
 interface ProfileSetupViewProps {
   profile: UserProfile;
@@ -272,20 +273,21 @@ export function ProfileSetupView({
             Profil, AI Bağlantısı ve Günlük Hedefler
           </h1>
         </div>
-        <button
+        <GlassActionButton
           type="button"
+          variant="secondary"
+          size="md"
           onClick={onLogout}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 whitespace-nowrap shrink-0 min-h-[40px]"
         >
           <LogOut className="h-4 w-4" aria-hidden="true" />
           Çıkış Yap
-        </button>
+        </GlassActionButton>
       </div>
 
       {/* Bölüm 1: Çoklu AI Sağlayıcı Bağlantısı (B1-B5) */}
       <section
         aria-label="AI Sağlayıcı Bağlantısı"
-        className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel overflow-hidden rounded-2xl"
       >
         <div className="h-[2px] w-full bg-sky-500" />
         <div className="p-6 space-y-5">
@@ -299,22 +301,24 @@ export function ProfileSetupView({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
+              <GlassActionButton
                 type="button"
+                variant="secondary"
+                size="md"
                 onClick={() => setShowApiGuide((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:border-slate-600 min-h-[40px]"
               >
                 <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                 API Nasıl Alınır?
-              </button>
-              <button
+              </GlassActionButton>
+              <GlassActionButton
                 type="button"
+                variant="sky"
+                size="md"
                 onClick={onOpenWizard}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 min-h-[40px]"
               >
                 <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Kurulum Sihirbazını Aç
-              </button>
+              </GlassActionButton>
             </div>
           </div>
 
@@ -379,19 +383,19 @@ export function ProfileSetupView({
                     Model Seçimi
                   </label>
                   {selectedProvider === 'nvidia' && (
-                    <button
-                      type="button"
+                    <GlassInteractiveButton
+                      contentClassName="relative z-10 inline-flex items-center gap-1"
                       disabled={loadingNvidia}
                       onClick={async () => {
                         setLoadingNvidia(true);
                         await onLoadNvidiaModels(apiKeyInput.trim() || null);
                         setLoadingNvidia(false);
                       }}
-                      className="inline-flex min-h-[40px] items-center gap-1 text-[11px] font-medium text-sky-800 hover:underline dark:text-sky-300"
+                      className="inline-flex min-h-[40px] items-center gap-1 rounded px-1.5 text-[11px] font-medium text-sky-800 hover:underline dark:text-sky-300"
                     >
                       <RefreshCw className="h-3 w-3" aria-hidden="true" />
                       {loadingNvidia ? 'Yükleniyor...' : 'Modelleri Yenile'}
-                    </button>
+                    </GlassInteractiveButton>
                   )}
                 </div>
                 <select
@@ -442,20 +446,22 @@ export function ProfileSetupView({
             )}
 
             <div className="flex flex-wrap items-center gap-3">
-              <button
+              <GlassActionButton
                 type="button"
+                variant="secondary"
+                size="md"
                 disabled={isTestingConnection || isBusy || isSavingKey}
                 onClick={handleTestKey}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:border-slate-600 disabled:opacity-60 min-h-[40px]"
               >
                 {isTestingConnection && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 {isTestingConnection ? 'Test Ediliyor...' : 'Bağlantıyı Test Et (1 Token)'}
-              </button>
+              </GlassActionButton>
 
-              <button
+              <GlassActionButton
                 type="submit"
+                variant="primary"
+                size="md"
                 disabled={isBusy || isTestingConnection || isSavingKey}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400 disabled:opacity-60 min-h-[40px]"
               >
                 {isSavingKey ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -463,17 +469,18 @@ export function ProfileSetupView({
                   <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 {isSavingKey ? 'Kaydediliyor...' : 'Bağla ve Etkinleştir'}
-              </button>
+              </GlassActionButton>
 
               {selectedProvider === 'gemini' && serverGeminiConfigured && onConnectServerGemini && (
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="sky"
+                  size="md"
                   disabled={isBusy || isTestingConnection || isSavingKey}
                   onClick={() => void onConnectServerGemini(selectedModel)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-700 bg-sky-50 px-4 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#14304a] disabled:opacity-60 min-h-[40px]"
                 >
                   Sistem Gemini Bağlantısını Kullan
-                </button>
+                </GlassActionButton>
               )}
             </div>
 
@@ -550,21 +557,23 @@ export function ProfileSetupView({
                       </select>
 
                       {!conn.aktifMi && (
-                        <button
+                        <GlassActionButton
                           type="button"
+                          variant="secondary"
+                          size="md"
                           onClick={() => onActivateAiConnection(conn.baglantiId)}
-                          className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600"
                         >
                           Aktif Yap
-                        </button>
+                        </GlassActionButton>
                       )}
-                      <button
+                      <GlassActionButton
                         type="button"
+                        variant="danger"
+                        size="md"
                         onClick={() => onRemoveAiConnection(conn.baglantiId)}
-                        className="min-h-[40px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40"
                       >
                         Kaldır
-                      </button>
+                      </GlassActionButton>
                     </div>
                   </div>
                 );
@@ -581,7 +590,7 @@ export function ProfileSetupView({
       {profile.rol === 'ogrenci' && (
         <section
           aria-label="Veli Bağlantı Kodu"
-          className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+          className="tc-glass-panel rounded-2xl p-6 space-y-4"
         >
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -592,15 +601,16 @@ export function ProfileSetupView({
                 Velin bağlandığında haftalık özetini görebilir ve istersen odak oturumu kapatma onaylarını yanıtlayabilir.
               </p>
             </div>
-            <button
+            <GlassActionButton
               type="button"
+              variant="secondary"
+              size="md"
               disabled={isGeneratingCode}
               onClick={() => void handleGenerateParentCodeSafe()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-800 bg-sky-50 px-4 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 active:bg-sky-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-800 focus-visible:ring-offset-2 dark:border-sky-400/60 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#14304a] dark:focus-visible:ring-sky-400 whitespace-nowrap shrink-0 min-h-[40px] disabled:opacity-60"
             >
               {isGeneratingCode && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
               6 Haneli Veli Kodu Üret (15 dk)
-            </button>
+            </GlassActionButton>
           </div>
 
           {parentInvite && (
@@ -641,13 +651,13 @@ export function ProfileSetupView({
                         ({maskEmailAddress(p.veliEmail)})
                       </span>
                     </div>
-                    <button
-                      type="button"
+                    <GlassActionButton
+                      variant="danger"
+                      size="xs"
                       onClick={() => onRevokeParentLink(p.baglantiId)}
-                      className="min-h-[40px] px-1 font-medium text-red-700 hover:underline dark:text-red-400"
                     >
                       Bağlantıyı Kaldır
-                    </button>
+                    </GlassActionButton>
                   </div>
                 ))}
               </div>
@@ -667,7 +677,7 @@ export function ProfileSetupView({
           </div>
         )}
 
-        <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 dark:border-[#1f2633] dark:bg-[#0d1017]">
+        <section className="tc-glass-panel rounded-2xl p-6 space-y-5">
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
             Öğrenci Bilgileri, Sınıf Seviyesi ve Günlük Hedef
           </h2>
@@ -775,14 +785,15 @@ export function ProfileSetupView({
         </section>
 
         <div className="flex justify-end">
-          <button
+          <GlassActionButton
             type="submit"
+            variant="sky"
+            size="lg"
             disabled={isBusy || isSavingProfile}
-            className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[44px]"
           >
             {(isBusy || isSavingProfile) && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
             {isBusy || isSavingProfile ? 'Kaydediliyor...' : 'Bilgileri Kaydet'}
-          </button>
+          </GlassActionButton>
         </div>
       </form>
 

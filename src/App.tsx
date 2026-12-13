@@ -4,7 +4,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Compass, SlidersHorizontal } from 'lucide-react';
+import { MotionConfig } from 'motion/react';
 import { AuthScreen } from './components/AuthScreen';
+import {
+  GlassActionButton,
+  GlassInteractiveButton,
+  GlassPanelTransition,
+  GlassSegmentedControl,
+} from './components/GlassMotionControls';
 import { SidebarShell } from './components/SidebarShell';
 import { WeeklyPlannerView } from './components/WeeklyPlannerView';
 import { StudentExamsPage, StudentReviewPage } from './components/StudentAcademicPages';
@@ -53,7 +60,7 @@ export default function App() {
 }
 
 function AppContent() {
-  const { isDark } = useThemeA11y();
+  const { isDark, reduceMotion } = useThemeA11y();
   const {
     authMode,
     profile,
@@ -372,13 +379,13 @@ function AppContent() {
           }`}
         >
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 py-3.5">
-            <button
-              type="button"
+            <GlassInteractiveButton
               onClick={() => {
                 setCurrentScreen(profile ? getDefaultScreenForRole(profile.rol) : 'planner');
                 navigateToPath(returnPath);
               }}
-              className="flex items-center gap-2.5 whitespace-nowrap shrink-0 min-h-[40px]"
+              contentClassName="relative z-10 flex items-center gap-2.5"
+              className="rounded-xl px-1.5 py-1 whitespace-nowrap shrink-0 min-h-[40px]"
             >
               <span
                 className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
@@ -393,7 +400,7 @@ function AppContent() {
               <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
                 TimeCoach AI
               </span>
-            </button>
+            </GlassInteractiveButton>
             <ThemeA11yControls />
           </div>
         </header>
@@ -401,7 +408,7 @@ function AppContent() {
         <main className="mx-auto flex w-full max-w-2xl flex-1 items-center justify-center px-4 py-16">
           <section
             aria-labelledby="not-found-title"
-            className="w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-[#1f2633] dark:bg-[#11161f]"
+            className="tc-glass-panel w-full overflow-hidden rounded-2xl"
           >
             <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
             <div className="p-8 sm:p-10 text-center space-y-5">
@@ -423,18 +430,18 @@ function AppContent() {
                 </p>
               </div>
               <div className="pt-2 flex justify-center">
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="primary"
+                  size="lg"
                   onClick={() => {
                     clearAllNotifications();
                     setCurrentScreen(profile ? getDefaultScreenForRole(profile.rol) : 'planner');
                     navigateToPath(returnPath);
                   }}
-                  className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[44px]"
                 >
                   <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                   Ana Sayfaya Dön
-                </button>
+                </GlassActionButton>
               </div>
             </div>
           </section>
@@ -522,19 +529,21 @@ function AppContent() {
     defaultAvailability.dikkatDagiticiSiteler;
 
   return (
-    <div
-      className={`min-h-screen flex flex-col md:flex-row transition-colors ${
-        isDark
-          ? 'tc-blueprint-grid-dark text-slate-100'
-          : 'tc-blueprint-grid-light text-slate-900'
-      }`}
-    >
+    <MotionConfig reducedMotion={reduceMotion ? 'always' : 'user'}>
+      <div
+        className={`min-h-screen flex flex-col md:flex-row transition-colors ${
+          isDark
+            ? 'tc-blueprint-grid-dark text-slate-100'
+            : 'tc-blueprint-grid-light text-slate-900'
+        }`}
+      >
       <SidebarShell
         role={profile.rol}
         userName={profile.adSoyad}
         authMode={authMode}
         currentScreen={currentScreen}
         onNavigate={(screen) => navigateToScreen(screen)}
+        onSmartPlanSuggest={() => navigateToScreen('coach')}
         onLogout={handleLogout}
         focusRunning={isFocusRunning}
         dueMistakesCount={dueMistakesCount}
@@ -552,13 +561,13 @@ function AppContent() {
               className="flex items-center justify-between gap-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900 dark:border-red-900/70 dark:bg-red-950/40 dark:text-red-200"
             >
               <span>{errorMessage}</span>
-              <button
-                type="button"
+              <GlassInteractiveButton
                 onClick={clearError}
-                className="font-semibold underline underline-offset-2 shrink-0 min-h-[36px] px-1"
+                contentClassName="relative z-10 inline-flex items-center"
+                className="rounded-lg font-semibold underline underline-offset-2 shrink-0 min-h-[36px] px-2 hover:bg-red-100/70 dark:hover:bg-red-900/40"
               >
                 Kapat
-              </button>
+              </GlassInteractiveButton>
             </div>
           )}
 
@@ -568,73 +577,77 @@ function AppContent() {
               className="flex items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:text-emerald-200"
             >
               <span>{statusNotice}</span>
-              <button
-                type="button"
+              <GlassInteractiveButton
                 onClick={clearNotice}
-                className="font-semibold underline underline-offset-2 shrink-0 min-h-[36px] px-1"
+                contentClassName="relative z-10 inline-flex items-center"
+                className="rounded-lg font-semibold underline underline-offset-2 shrink-0 min-h-[36px] px-2 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40"
               >
                 Kapat
-              </button>
+              </GlassInteractiveButton>
             </div>
           )}
 
-          {profile.rol === 'veli' && canAccessCapability(profile.rol, 'parent:students_read') ? (
-            <ParentDashboardView
-              profile={profile}
-              authMode={authMode}
-              activeSection={parentSection}
-              linkedStudents={linkedStudents}
-              pendingFocusApprovals={pendingFocusApprovals}
-              approvalHistory={approvalHistory}
-              parentTeacherMessages={parentTeacherMessages}
-              requireParentFocusApproval={requireParentFocusApproval}
-              onToggleRequireParentFocusApproval={setRequireParentFocusApproval}
-              isBusy={isBusy}
-              onRedeemCode={redeemParentCode}
-              onUnlinkStudent={unlinkStudentFromParent}
-              onResolveFocusApproval={resolveParentFocusApproval}
-              onApproveRecoveryPlan={approveParentRecoveryPlan}
-              onDeliverContractReward={deliverContractReward}
-              onResetDemo={resetDemoData}
-              onExportData={exportMyData}
-              onDeleteAccount={deleteMyAccount}
-              onSaveGoalContract={saveGoalContract}
-              onSendParentTeacherMessage={sendParentTeacherMessage}
-            />
-          ) : profile.rol === 'ogretmen' &&
-            canAccessCapability(profile.rol, 'teacher:pilot_stats') ? (
-            <TeacherDashboardView
-              profile={profile}
-              authMode={authMode}
-              activeSection={teacherSection}
-              isBusy={isBusy}
-              stats={teacherStats}
-              microInterventions={teacherMicroInterventions}
-              classGroups={classGroups}
-              parentTeacherMessages={parentTeacherMessages}
-              onSelectPilotGroupFilter={fetchTeacherPilotStatsForGroup}
-              onFetchStudentDetail={fetchTeacherStudentDetail}
-              onAssignStudyBlocks={assignTeacherStudyBlocks}
-              onSendParentTeacherMessage={sendParentTeacherMessage}
-              onCreateGroup={createGroup}
-              onUpdateGroup={updateGroup}
-              onDeleteGroup={deleteGroup}
-              onRemoveStudentFromGroup={removeStudentFromGroup}
-              onJoinGroup={joinGroupByCode}
-              onCreateAssignment={createAssignment}
-              onUpdateAssignment={updateAssignment}
-              onDeleteAssignment={deleteAssignment}
-              onSubmitAssignment={submitAssignment}
-              onGradeSubmission={gradeSubmission}
-              onCreateAnnouncement={createClassAnnouncement}
-              onDeleteAnnouncement={deleteClassAnnouncement}
-              onExportData={exportMyData}
-              onDeleteAccount={deleteMyAccount}
-              hasActiveAiProvider={Boolean(activeAiConnection)}
-              onAnalyzeAssignment={analyzeAssignmentWithAi}
-            />
-          ) : (
-            <>
+            {profile.rol === 'veli' && canAccessCapability(profile.rol, 'parent:students_read') ? (
+              <GlassPanelTransition key={`parent-${parentSection}`}>
+                <ParentDashboardView
+                  profile={profile}
+                  authMode={authMode}
+                  activeSection={parentSection}
+                  linkedStudents={linkedStudents}
+                  pendingFocusApprovals={pendingFocusApprovals}
+                  approvalHistory={approvalHistory}
+                  parentTeacherMessages={parentTeacherMessages}
+                  requireParentFocusApproval={requireParentFocusApproval}
+                  onToggleRequireParentFocusApproval={setRequireParentFocusApproval}
+                  isBusy={isBusy}
+                  onRedeemCode={redeemParentCode}
+                  onUnlinkStudent={unlinkStudentFromParent}
+                  onResolveFocusApproval={resolveParentFocusApproval}
+                  onApproveRecoveryPlan={approveParentRecoveryPlan}
+                  onDeliverContractReward={deliverContractReward}
+                  onResetDemo={resetDemoData}
+                  onExportData={exportMyData}
+                  onDeleteAccount={deleteMyAccount}
+                  onSaveGoalContract={saveGoalContract}
+                  onSendParentTeacherMessage={sendParentTeacherMessage}
+                />
+              </GlassPanelTransition>
+            ) : profile.rol === 'ogretmen' &&
+              canAccessCapability(profile.rol, 'teacher:pilot_stats') ? (
+              <GlassPanelTransition key={`teacher-${teacherSection}`}>
+                <TeacherDashboardView
+                  profile={profile}
+                  authMode={authMode}
+                  activeSection={teacherSection}
+                  isBusy={isBusy}
+                  stats={teacherStats}
+                  microInterventions={teacherMicroInterventions}
+                  classGroups={classGroups}
+                  parentTeacherMessages={parentTeacherMessages}
+                  onSelectPilotGroupFilter={fetchTeacherPilotStatsForGroup}
+                  onFetchStudentDetail={fetchTeacherStudentDetail}
+                  onAssignStudyBlocks={assignTeacherStudyBlocks}
+                  onSendParentTeacherMessage={sendParentTeacherMessage}
+                  onCreateGroup={createGroup}
+                  onUpdateGroup={updateGroup}
+                  onDeleteGroup={deleteGroup}
+                  onRemoveStudentFromGroup={removeStudentFromGroup}
+                  onJoinGroup={joinGroupByCode}
+                  onCreateAssignment={createAssignment}
+                  onUpdateAssignment={updateAssignment}
+                  onDeleteAssignment={deleteAssignment}
+                  onSubmitAssignment={submitAssignment}
+                  onGradeSubmission={gradeSubmission}
+                  onCreateAnnouncement={createClassAnnouncement}
+                  onDeleteAnnouncement={deleteClassAnnouncement}
+                  onExportData={exportMyData}
+                  onDeleteAccount={deleteMyAccount}
+                  hasActiveAiProvider={Boolean(activeAiConnection)}
+                  onAnalyzeAssignment={analyzeAssignmentWithAi}
+                />
+              </GlassPanelTransition>
+            ) : (
+              <GlassPanelTransition key={`student-${currentScreen}`}>
               {currentScreen === 'planner' &&
                 canAccessCapability(profile.rol, 'planner:read') && (
                   <WeeklyPlannerView
@@ -789,69 +802,51 @@ function AppContent() {
                         Sosyal Odak Odaları ve Sınıflarım
                       </h1>
                     </div>
-                    <div
-                      role="tablist"
-                      aria-label="Topluluk alt bölümleri"
-                      className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-100 p-1 self-start dark:border-[#1f2633] dark:bg-[#0d1017]"
-                    >
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={communitySection === 'rooms'}
-                        onClick={() => handleSetCommunitySection('rooms')}
-                        className={`rounded-lg px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                          communitySection === 'rooms'
-                            ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                            : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-                        }`}
-                      >
-                        Sosyal Odak Odaları
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={communitySection === 'classes'}
-                        onClick={() => handleSetCommunitySection('classes')}
-                        className={`rounded-lg px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                          communitySection === 'classes'
-                            ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                            : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-                        }`}
-                      >
-                        Sınıf / Dershane Grupları
-                      </button>
-                    </div>
+                    <GlassSegmentedControl<'rooms' | 'classes'>
+                      ariaLabel="Topluluk alt bölümleri"
+                      roleMode="tablist"
+                      layout="wrap"
+                      value={communitySection}
+                      onChange={handleSetCommunitySection}
+                      className="self-start"
+                      options={[
+                        { id: 'rooms', label: 'Sosyal Odak Odaları' },
+                        { id: 'classes', label: 'Sınıf / Dershane Grupları' },
+                      ]}
+                    />
                   </div>
 
-                  {communitySection === 'rooms' ? (
-                    <FocusRoomsView
-                      profile={profile}
-                      xpTotal={xpTotal}
-                      rooms={focusRooms}
-                      goalContract={goalContract}
-                      totalFocusedMinutes={analysis.totalFocusedMinutes}
-                      onCreateRoom={createRoom}
-                      onJoinRoom={joinRoomByCode}
-                      onModerateRoom={moderateRoom}
-                      onSendRoomMessage={sendRoomMessage}
-                      onReportMember={reportRoomMember}
-                      onControlRoomTimer={controlRoomTimer}
-                    />
-                  ) : (
-                    <ClassGroupsView
-                      role="ogrenci"
-                      groups={classGroups}
-                      onCreateGroup={createGroup}
-                      onJoinGroup={joinGroupByCode}
-                      onCreateAssignment={createAssignment}
-                      onSubmitAssignment={submitAssignment}
-                      onGradeSubmission={gradeSubmission}
-                      onCreateAnnouncement={createClassAnnouncement}
-                      onDeleteAnnouncement={deleteClassAnnouncement}
-                      hasActiveAiProvider={Boolean(activeAiConnection)}
-                      onAnalyzeAssignment={analyzeAssignmentWithAi}
-                    />
-                  )}
+                    <GlassPanelTransition key={`community-${communitySection}`}>
+                      {communitySection === 'rooms' ? (
+                        <FocusRoomsView
+                          profile={profile}
+                          xpTotal={xpTotal}
+                          rooms={focusRooms}
+                          goalContract={goalContract}
+                          totalFocusedMinutes={analysis.totalFocusedMinutes}
+                          onCreateRoom={createRoom}
+                          onJoinRoom={joinRoomByCode}
+                          onModerateRoom={moderateRoom}
+                          onSendRoomMessage={sendRoomMessage}
+                          onReportMember={reportRoomMember}
+                          onControlRoomTimer={controlRoomTimer}
+                        />
+                      ) : (
+                        <ClassGroupsView
+                          role="ogrenci"
+                          groups={classGroups}
+                          onCreateGroup={createGroup}
+                          onJoinGroup={joinGroupByCode}
+                          onCreateAssignment={createAssignment}
+                          onSubmitAssignment={submitAssignment}
+                          onGradeSubmission={gradeSubmission}
+                          onCreateAnnouncement={createClassAnnouncement}
+                          onDeleteAnnouncement={deleteClassAnnouncement}
+                          hasActiveAiProvider={Boolean(activeAiConnection)}
+                          onAnalyzeAssignment={analyzeAssignmentWithAi}
+                        />
+                      )}
+                    </GlassPanelTransition>
                 </div>
               )}
 
@@ -892,10 +887,11 @@ function AppContent() {
                 onLoadNvidiaModels={loadNvidiaModels}
                 onSaveConnection={saveAiConnection}
               />
-            </>
-          )}
+              </GlassPanelTransition>
+            )}
         </main>
       </div>
     </div>
+    </MotionConfig>
   );
 }

@@ -1,10 +1,11 @@
 // src/components/RescheduleDiffPreviewModal.tsx
 // Özellik 2: Eski vs Yeni blok önizleme tablosu + sürükle-bırak gün/saat dilimi ayarı + "Kurtarmayı Uygula".
 
-import { useState, type DragEvent } from 'react';
+import { useEffect, useState, type DragEvent } from 'react';
 import { ArrowRight, CalendarClock, GripVertical, Loader2, RefreshCw, X } from 'lucide-react';
 import type { RescuedBlockSuggestion } from '../types/timecoach';
 import { formatDateTime24h } from '../utils/timeFormat';
+import { GlassActionButton } from './GlassMotionControls';
 
 interface RescheduleDiffPreviewModalProps {
   isOpen: boolean;
@@ -47,14 +48,13 @@ export function RescheduleDiffPreviewModal({
   const [edited, setEdited] = useState<RescuedBlockSuggestion[]>(suggestions);
   const [draggedId, setDraggedId] = useState<number | null>(null);
 
+  useEffect(() => {
+    setEdited(suggestions);
+  }, [suggestions]);
+
   if (!isOpen) return null;
 
-  // Prop değişiminde senkron tut
-  const activeItems =
-    edited.length === suggestions.length &&
-    edited.every((e, idx) => e.originalBlockId === suggestions[idx]?.originalBlockId)
-      ? edited
-      : suggestions;
+  const activeItems = edited;
 
   const moveBlockToIso = (originalBlockId: number, nextIso: string) => {
     setEdited(
@@ -81,7 +81,7 @@ export function RescheduleDiffPreviewModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl shadow-2xl"
       >
         <div className="h-[2px] w-full bg-amber-500" aria-hidden="true" />
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
@@ -97,29 +97,25 @@ export function RescheduleDiffPreviewModal({
               <p className="text-xs text-slate-600 dark:text-slate-400">{summary}</p>
             </div>
           </div>
-          <button
-            type="button"
+          <GlassActionButton
+            variant="secondary"
+            iconOnly
             disabled={isApplying}
             onClick={onClose}
             aria-label="Önizlemeyi kapat"
-            className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 dark:border-[#252d3d] dark:text-slate-300"
           >
             <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          </GlassActionButton>
         </div>
 
         <div className="p-5 space-y-5">
           {aiSource === 'fallback' && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
               <span>AI bağlantısı yerine kural tabanlı bilişsel yük dengeleyici kullanıldı.</span>
-              <button
-                type="button"
-                onClick={onRetryAi}
-                className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:bg-[#07090d] dark:text-amber-200"
-              >
+              <GlassActionButton variant="secondary" size="xs" onClick={onRetryAi}>
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 AI ile Yeniden Dene
-              </button>
+              </GlassActionButton>
             </div>
           )}
 
@@ -199,23 +195,23 @@ export function RescheduleDiffPreviewModal({
           </div>
 
           <div className="flex justify-end gap-2.5 border-t border-slate-200 pt-4 dark:border-[#1f2633]">
-            <button
-              type="button"
+            <GlassActionButton
+              variant="secondary"
+              size="md"
               disabled={isApplying}
               onClick={onClose}
-              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
             >
               İptal
-            </button>
-            <button
-              type="button"
+            </GlassActionButton>
+            <GlassActionButton
+              variant="emerald"
+              size="md"
               disabled={isApplying || activeItems.length === 0}
               onClick={() => void onApply(activeItems)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
             >
               {isApplying && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
               Kurtarmayı Uygula ({activeItems.length} Blok)
-            </button>
+            </GlassActionButton>
           </div>
         </div>
       </div>

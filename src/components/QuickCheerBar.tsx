@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Coffee, HeartHandshake, Sparkles, Trophy } from 'lucide-react';
 import type { ParentCheerBadge } from '../types/timecoach';
 import { listParentCheers, sendParentCheer } from '../lib/v2Service';
+import { GlassActionButton } from './GlassMotionControls';
 
 interface QuickCheerBarProps {
   parentId: string | number;
@@ -60,7 +61,7 @@ export function QuickCheerBar({
   return (
     <section
       aria-label="Hızlı Veli Desteği ve Tebrik Rozetleri"
-      className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+      className="tc-glass-panel rounded-2xl p-6 space-y-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -82,15 +83,17 @@ export function QuickCheerBar({
         {CHEER_PRESETS.map((preset) => {
           const Icon = preset.icon;
           return (
-            <button
+            <GlassActionButton
               key={preset.badgeType}
               type="button"
+              variant="secondary"
+              size="md"
               onClick={() => handleSend(preset)}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-amber-300 bg-amber-50/80 px-4 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200 dark:hover:bg-amber-950/50"
+              className="border-amber-300/80 text-amber-950 dark:border-amber-500/40 dark:text-amber-200"
             >
               <Icon className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
               {preset.label}
-            </button>
+            </GlassActionButton>
           );
         })}
       </div>

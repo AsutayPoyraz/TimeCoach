@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { MiniQuizResult, MistakeReason } from '../types/timecoach';
 import { MISTAKE_REASON_LABELS } from '../utils/academicFeatures';
+import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
 interface MiniQuizPanelProps {
   isOpen: boolean;
@@ -115,12 +116,12 @@ export function MiniQuizPanel({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl shadow-2xl"
       >
         <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
 
         {/* Üst Başlık */}
-        <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4 dark:border-[#1f2633] dark:bg-[#11161f]">
+        <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-200 bg-white/95 backdrop-blur-sm px-5 py-4 dark:border-[#1f2633] dark:bg-[#11161f]/95">
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-800 dark:text-sky-300">
               Aktif Geri Çağırma · {dersAdi}
@@ -133,14 +134,14 @@ export function MiniQuizPanel({
               {konu}
             </h2>
           </div>
-          <button
-            type="button"
+          <GlassActionButton
+            variant="secondary"
+            iconOnly
             onClick={onClose}
             aria-label="Pekiştirme penceresini kapat"
-            className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300 dark:hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          </GlassActionButton>
         </div>
 
         <div className="space-y-6 p-5 sm:p-6">
@@ -153,10 +154,10 @@ export function MiniQuizPanel({
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                 {isFlipped ? 'Kartın Arka Yüzü · Çözüm Notu' : 'Kartın Ön Yüzü · Hatırlama İpucu'}
               </span>
-              <button
-                type="button"
+              <GlassActionButton
+                variant="sky"
+                size="sm"
                 onClick={() => setIsFlipped((v) => !v)}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-700 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-300"
               >
                 {isFlipped ? (
                   <>
@@ -169,7 +170,7 @@ export function MiniQuizPanel({
                     Cevabı / Çözüm Notunu Göster
                   </>
                 )}
-              </button>
+              </GlassActionButton>
             </div>
 
             {!isFlipped ? (
@@ -215,17 +216,18 @@ export function MiniQuizPanel({
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="secondary"
+                  size="sm"
                   disabled={isLoading}
                   onClick={() => void loadQuiz(false)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-60 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   Kart Notundan Quiz
-                </button>
-                <button
-                  type="button"
+                </GlassActionButton>
+                <GlassActionButton
+                  variant="sky"
+                  size="sm"
                   disabled={isLoading || !hasActiveAiProvider}
                   onClick={() => void loadQuiz(true)}
                   title={
@@ -233,7 +235,6 @@ export function MiniQuizPanel({
                       ? 'Seçili AI modelinle konuya özel yeni sorular üret'
                       : 'AI soruları için Profilim sekmesinden bir sağlayıcı bağlayın'
                   }
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-50"
                 >
                   {isLoading ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -241,7 +242,7 @@ export function MiniQuizPanel({
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   AI ile Üret
-                </button>
+                </GlassActionButton>
               </div>
             </div>
 
@@ -289,9 +290,8 @@ export function MiniQuizPanel({
                             }
                           }
                           return (
-                            <button
+                            <GlassInteractiveButton
                               key={optIdx}
-                              type="button"
                               onClick={() =>
                                 setSelectedAnswers((prev) => ({
                                   ...prev,
@@ -313,7 +313,7 @@ export function MiniQuizPanel({
                                   aria-hidden="true"
                                 />
                               )}
-                            </button>
+                            </GlassInteractiveButton>
                           );
                         })}
                       </div>
@@ -344,28 +344,24 @@ export function MiniQuizPanel({
 
               <div className="flex flex-wrap items-center gap-2">
                 {canAdvanceStage && onAdvanceStage && (
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="emerald"
+                    size="md"
                     disabled={stageAdvanced}
                     onClick={() => {
                       onAdvanceStage();
                       setStageAdvanced(true);
                     }}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 disabled:opacity-60"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                     {stageAdvanced
                       ? 'Tekrar Aşaması İlerletildi'
                       : 'Tekrar Aşamasını İlerlet (3→7→21)'}
-                  </button>
+                  </GlassActionButton>
                 )}
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
-                >
+                <GlassActionButton variant="secondary" size="md" onClick={onClose}>
                   Kapat
-                </button>
+                </GlassActionButton>
               </div>
             </div>
           </section>

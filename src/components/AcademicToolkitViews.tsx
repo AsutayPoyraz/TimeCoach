@@ -4,7 +4,7 @@
 // 2. Yanlış Soru Kutusu & 3-7-21 Gün Aralıklı Tekrar
 // 3. YKS / LGS / Lise Müfredatı Konu İlerleme Haritası
 
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   BookOpen,
   CalendarPlus,
@@ -19,6 +19,12 @@ import {
   Trash2,
   TrendingUp,
 } from 'lucide-react';
+import {
+  GlassActionButton,
+  GlassInteractiveButton,
+  GlassPanelTransition,
+  GlassSegmentedControl,
+} from './GlassMotionControls';
 import type {
   CurriculumTopicStatus,
   ExamCalendarEvent,
@@ -95,6 +101,7 @@ export function TrialExamsSection({
   const [targetInput, setTargetInput] = useState<string>(() =>
     hedefNet !== null && hedefNet !== undefined ? String(hedefNet) : ''
   );
+  const [targetError, setTargetError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmittingExam, setIsSubmittingExam] = useState(false);
   const [isBoosting, setIsBoosting] = useState(false);
@@ -102,6 +109,11 @@ export function TrialExamsSection({
   const [simDeltas, setSimDeltas] = useState<Record<string, number>>({});
   const examLockRef = useRef(false);
   const boostLockRef = useRef(false);
+
+  useEffect(() => {
+    setTargetInput(hedefNet !== null && hedefNet !== undefined ? String(hedefNet) : '');
+    setTargetError(null);
+  }, [hedefNet]);
 
   const summary = useMemo(() => summarizeTrialExams(exams), [exams]);
   const trend = useMemo(
@@ -170,13 +182,17 @@ export function TrialExamsSection({
   const handleSaveTarget = (e: FormEvent) => {
     e.preventDefault();
     if (!onUpdateTargetNet) return;
+    setTargetError(null);
     const raw = targetInput.trim();
     if (!raw) {
       onUpdateTargetNet(null);
       return;
     }
     const parsed = Number(raw.replace(',', '.'));
-    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 160) return;
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 160) {
+      setTargetError('Hedef net değeri 0 ile 160 arasında olmalıdır.');
+      return;
+    }
     onUpdateTargetNet(parsed);
   };
 
@@ -263,14 +279,14 @@ export function TrialExamsSection({
             TYT/AYT için 4 yanlış 1 net, LGS için 3 yanlış 1 net kuralıyla otomatik net hesaplanır.
           </p>
         </div>
-        <button
-          type="button"
+        <GlassActionButton
+          variant="primary"
+          size="md"
           onClick={() => setShowForm((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 min-h-[40px]"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           {showForm ? 'Formu Kapat' : 'Deneme Sonucu Ekle'}
-        </button>
+        </GlassActionButton>
       </div>
 
       {/* Özet Metrik Kartları */}
@@ -309,58 +325,38 @@ export function TrialExamsSection({
               {summary.weakestSubject ?? 'Henüz yok'}
             </p>
             {summary.weakestSubject && (
-              <button
-                type="button"
+              <GlassActionButton
+                variant="sky"
+                size="md"
                 disabled={isBoosting}
                 onClick={() => void handleBoostSafe(summary.weakestSubject!)}
-                className="min-h-[40px] rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#0a1929] dark:text-sky-300 dark:hover:bg-[#14304a] disabled:opacity-60"
               >
                 +50 dk Tekrar Ekle
-              </button>
+              </GlassActionButton>
             )}
           </div>
         </div>
       </div>
 
       {/* Alt Görünüm Sekmeleri: Net Grafiği / Net Simülatörü */}
-      <div
-        role="tablist"
-        aria-label="Deneme analizi alt görünümleri"
-        className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-[#1f2633] dark:bg-[#0d1017]"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subView === 'chart'}
-          onClick={() => setSubView('chart')}
-          className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            subView === 'chart'
-              ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-              : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-          }`}
-        >
-          Net Grafiği
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subView === 'simulator'}
-          onClick={() => setSubView('simulator')}
-          className={`min-h-[38px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            subView === 'simulator'
-              ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-              : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-          }`}
-        >
-          Net Simülatörü
-        </button>
-      </div>
+      <GlassSegmentedControl<'chart' | 'simulator'>
+        ariaLabel="Deneme analizi alt görünümleri"
+        roleMode="tablist"
+        layout="wrap"
+        value={subView}
+        onChange={setSubView}
+        options={[
+          { id: 'chart', label: 'Net Grafiği' },
+          { id: 'simulator', label: 'Net Simülatörü' },
+        ]}
+      />
 
-      {/* Hedef Net & Net Gelişim Trend Grafiği */}
-      {subView === 'chart' && (
+      {/* Hedef Net & Net Gelişim Trend Grafiği / Simülatör */}
+      {subView === 'chart' ? (
+      <GlassPanelTransition key="exam-chart">
       <section
         aria-label="Hedef net ve gelişim trend grafiği"
-        className="rounded-xl border border-slate-200 bg-white p-5 space-y-5 dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel rounded-2xl p-5 space-y-5"
       >
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
@@ -378,28 +374,35 @@ export function TrialExamsSection({
           </div>
 
           {onUpdateTargetNet && (
-            <form noValidate onSubmit={handleSaveTarget} className="flex flex-wrap items-center gap-2">
-              <label htmlFor="target-net-input" className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                Hedef Net:
-              </label>
-              <input
-                id="target-net-input"
-                type="number"
-                min={0}
-                max={160}
-                step="0.25"
-                value={targetInput}
-                onChange={(e) => setTargetInput(e.target.value)}
-                placeholder="Örn: 85"
-                className="w-24 min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs font-semibold text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
-              />
-              <button
-                type="submit"
-                className="min-h-[40px] rounded-lg bg-sky-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-900"
-              >
-                Hedefi Kaydet
-              </button>
-            </form>
+            <div className="space-y-1">
+              <form noValidate onSubmit={handleSaveTarget} className="flex flex-wrap items-center gap-2">
+                <label htmlFor="target-net-input" className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Hedef Net:
+                </label>
+                <input
+                  id="target-net-input"
+                  type="number"
+                  min={0}
+                  max={160}
+                  step="0.25"
+                  value={targetInput}
+                  onChange={(e) => {
+                    setTargetInput(e.target.value);
+                    if (targetError) setTargetError(null);
+                  }}
+                  placeholder="Örn: 85"
+                  className="w-24 min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs font-semibold text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                />
+                <GlassActionButton type="submit" variant="primary" size="md">
+                  Hedefi Kaydet
+                </GlassActionButton>
+              </form>
+              {targetError && (
+                <p role="alert" className="text-[11px] font-medium text-red-700 dark:text-red-300">
+                  {targetError}
+                </p>
+              )}
+            </div>
           )}
         </div>
 
@@ -573,13 +576,12 @@ export function TrialExamsSection({
           </div>
         )}
       </section>
-      )}
-
-      {/* 5.3 Akıllı Sınav Koçluğu "Net Simülatörü" (Senaryo Analizi) */}
-      {subView === 'simulator' && (
+      </GlassPanelTransition>
+      ) : (
+      <GlassPanelTransition key="exam-simulator">
       <section
         aria-label="Akıllı Sınav Koçluğu Net Simülatörü"
-        className="rounded-xl border border-slate-200 bg-white p-5 space-y-5 dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel rounded-2xl p-5 space-y-5"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -591,14 +593,14 @@ export function TrialExamsSection({
               Ders bazlı net artış veya düşüşlerini kaydırarak tahmini puan ve sıralama değişimini anlık gör.
             </p>
           </div>
-          <button
-            type="button"
+          <GlassActionButton
+            variant="secondary"
+            size="sm"
             onClick={() => setSimDeltas({})}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#161c28]"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             Simülasyonu Sıfırla
-          </button>
+          </GlassActionButton>
         </div>
 
         {/* Simülasyon KPI Özeti */}
@@ -718,6 +720,7 @@ export function TrialExamsSection({
           Not: Bu hesaplama geçmiş ÖSYM/MEB katsayılarına dayalı tahmini bir Senaryo simülasyonudur; resmî yerleştirme sıralamaları yılın standart sapmasına göre farklılık gösterebilir.
         </p>
       </section>
+      </GlassPanelTransition>
       )}
 
       {/* Yeni Deneme Formu */}
@@ -725,7 +728,7 @@ export function TrialExamsSection({
         <form
           noValidate
           onSubmit={handleSubmit}
-          className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#11161f]"
+          className="tc-glass-panel overflow-hidden rounded-2xl"
         >
           <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
           <div className="p-5 space-y-4">
@@ -735,14 +738,14 @@ export function TrialExamsSection({
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {EXAM_ROW_TEMPLATES.map((tpl) => (
-                  <button
+                  <GlassInteractiveButton
                     key={tpl.key}
-                    type="button"
                     onClick={() => applyExamTemplate(tpl.key)}
-                    className="min-h-[36px] rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-sky-50 hover:border-sky-400 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#132539] dark:hover:border-sky-500/60"
+                    contentClassName="relative z-10 inline-flex items-center"
+                    className="min-h-[36px] rounded-full border border-slate-300 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-800 hover:bg-sky-50 hover:border-sky-400 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#132539] dark:hover:border-sky-500/60"
                   >
                     {tpl.shortLabel}
-                  </button>
+                  </GlassInteractiveButton>
                 ))}
               </div>
             </div>
@@ -804,18 +807,18 @@ export function TrialExamsSection({
                 <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Ders Bazlı Doğru / Yanlış / Boş
                 </span>
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="sky"
+                  size="xs"
                   onClick={() =>
                     setRows((prev) => [
                       ...prev,
                       { dersAdi: '', dogru: 0, yanlis: 0, bos: 0 },
                     ])
                   }
-                  className="min-h-[40px] px-2 text-xs font-semibold text-sky-800 hover:underline dark:text-sky-300"
                 >
                   + Ders Satırı Ekle
-                </button>
+                </GlassActionButton>
               </div>
 
               {rows.map((row, idx) => {
@@ -904,16 +907,16 @@ export function TrialExamsSection({
                         {net} Net
                       </span>
                       {rows.length > 1 && (
-                        <button
-                          type="button"
+                        <GlassActionButton
+                          variant="secondary"
+                          iconOnly
                           onClick={() =>
                             setRows((prev) => prev.filter((_, i) => i !== idx))
                           }
                           aria-label={`${row.dersAdi || 'Ders'} satırını kaldır`}
-                          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-300 p-2 text-slate-600 hover:bg-red-50 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-red-950/40 dark:hover:text-red-300"
                         >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </button>
+                          <Trash2 className="h-4 w-4 text-red-600 dark:text-red-400" aria-hidden="true" />
+                        </GlassActionButton>
                       )}
                     </div>
                   </div>
@@ -931,14 +934,15 @@ export function TrialExamsSection({
               <span className="font-mono-tabular text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Hesaplanan Toplam Net: {liveTotalNet}
               </span>
-              <button
+              <GlassActionButton
                 type="submit"
+                variant="primary"
+                size="md"
                 disabled={isSubmittingExam}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 min-h-[40px] disabled:opacity-60"
               >
                 {isSubmittingExam && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 {isSubmittingExam ? 'Kaydediliyor...' : 'Denemeyi Kaydet'}
-              </button>
+              </GlassActionButton>
             </div>
           </div>
         </form>
@@ -957,7 +961,7 @@ export function TrialExamsSection({
           {sortedExams.map((exam) => (
             <article
               key={exam.id}
-              className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#11161f]"
+              className="tc-glass-panel rounded-2xl p-5 space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -972,14 +976,14 @@ export function TrialExamsSection({
                   <span className="font-mono-tabular text-lg font-bold text-emerald-700 dark:text-emerald-400">
                     {exam.toplamNet} Net
                   </span>
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="secondary"
+                    iconOnly
                     onClick={() => onDeleteExam(exam.id)}
                     aria-label={`${exam.sinavAdi} sınavını sil`}
-                    className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-500 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-400"
                   >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
+                    <Trash2 className="h-4 w-4 text-red-600 dark:text-red-400" aria-hidden="true" />
+                  </GlassActionButton>
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -1269,14 +1273,14 @@ export function MistakeBoxSection({
             Yapamadığın soruları hata türüyle sakla; 3., 7. ve 21. günlerde tek tıkla programına 25 dk tekrar bloğu ekle.
           </p>
         </div>
-        <button
-          type="button"
+        <GlassActionButton
+          variant="primary"
+          size="md"
           onClick={() => setShowForm((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 min-h-[40px]"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           {showForm ? 'Formu Kapat' : 'Yanlış Soru Ekle'}
-        </button>
+        </GlassActionButton>
       </div>
 
       <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 dark:border-[#1f2633] dark:bg-[#1f2633] md:grid-cols-3">
@@ -1319,7 +1323,7 @@ export function MistakeBoxSection({
         <form
           noValidate
           onSubmit={handleSubmit}
-          className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#11161f]"
+          className="tc-glass-panel overflow-hidden rounded-2xl"
         >
           <div className="h-[2px] w-full bg-amber-500" aria-hidden="true" />
           <div className="p-5 space-y-4">
@@ -1447,8 +1451,7 @@ export function MistakeBoxSection({
                 />
                 <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
                   <span className="truncate">{pickedFileName || 'Soru görseli hazır'}</span>
-                  <button
-                    type="button"
+                  <GlassInteractiveButton
                     onClick={() => {
                       setGorselUrl(null);
                       setPickedImageFile(null);
@@ -1457,10 +1460,11 @@ export function MistakeBoxSection({
                       setPickedFileName('');
                       setExtractFeedback(null);
                     }}
-                    className="font-semibold text-red-700 hover:underline dark:text-red-300"
+                    contentClassName="relative z-10 inline-flex items-center"
+                    className="rounded-lg px-2 py-1 font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/35"
                   >
                     Fotoğrafı Kaldır
-                  </button>
+                  </GlassInteractiveButton>
                 </div>
               </div>
             )}
@@ -1476,7 +1480,7 @@ export function MistakeBoxSection({
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#161c28]">
+                <label className="tc-glass-btn tc-glass-btn-secondary tc-glass-sheen inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold">
                   <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
                   {gorselUrl ? 'Fotoğraf Değiştir' : 'Soru Fotoğrafı Yükle / Çek'}
                   <input
@@ -1488,11 +1492,11 @@ export function MistakeBoxSection({
                 </label>
 
                 {onExtractFromMedia && (
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="sky"
+                    size="md"
                     disabled={isExtractingAi}
                     onClick={() => void handleExtractWithAi()}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#16344f] disabled:opacity-60"
                   >
                     {isExtractingAi ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1500,18 +1504,19 @@ export function MistakeBoxSection({
                       <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
                     {isExtractingAi ? 'Analiz Ediliyor...' : 'AI ile Konu & İpucu Çıkar'}
-                  </button>
+                  </GlassActionButton>
                 )}
               </div>
 
-              <button
+              <GlassActionButton
                 type="submit"
+                variant="primary"
+                size="md"
                 disabled={isSubmittingCard}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 min-h-[40px] disabled:opacity-60"
               >
                 {isSubmittingCard && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 {isSubmittingCard ? 'Kaydediliyor...' : 'Yanlış Kutusuna Kaydet'}
-              </button>
+              </GlassActionButton>
             </div>
             {formError && (
               <div
@@ -1520,14 +1525,14 @@ export function MistakeBoxSection({
               >
                 <span>{formError}</span>
                 {failedImageFile && (
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="danger"
+                    size="xs"
                     onClick={() => processImageFile(failedImageFile)}
-                    className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-900 hover:bg-red-100 dark:border-red-700 dark:bg-red-950 dark:text-red-100 dark:hover:bg-red-900"
                   >
                     <RotateCcw className="h-3 w-3" aria-hidden="true" />
                     Tekrar Dene
-                  </button>
+                  </GlassActionButton>
                 )}
               </div>
             )}
@@ -1556,10 +1561,10 @@ export function MistakeBoxSection({
             return (
               <article
                 key={card.id}
-                className={`rounded-xl border p-5 space-y-3 ${
+                className={`tc-glass-panel rounded-2xl p-5 space-y-3 ${
                   due
-                    ? 'border-amber-300 bg-amber-50/35 dark:border-amber-500/45 dark:bg-[#151821]'
-                    : 'border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#11161f]'
+                    ? 'border-amber-300 dark:border-amber-500/45'
+                    : ''
                 }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1592,14 +1597,14 @@ export function MistakeBoxSection({
                       {card.konu}
                     </h3>
                   </div>
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="secondary"
+                    iconOnly
                     onClick={() => onDeleteCard(card.id)}
                     aria-label={`${card.konu} kartını sil`}
-                    className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-500 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-400"
                   >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
+                    <Trash2 className="h-4 w-4 text-red-600 dark:text-red-400" aria-hidden="true" />
+                  </GlassActionButton>
                 </div>
 
                 {card.gorselUrl && (
@@ -1611,26 +1616,26 @@ export function MistakeBoxSection({
                 )}
 
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant={showHint ? 'primary' : 'secondary'}
+                    size="sm"
                     aria-expanded={showHint}
                     onClick={() =>
                       setRevealedHintIds((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
                     }
-                    className="min-h-[36px] rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#161c28]"
                   >
                     {showHint ? 'İpucunu Gizle' : 'İpucunu Göster'}
-                  </button>
-                  <button
-                    type="button"
+                  </GlassActionButton>
+                  <GlassActionButton
+                    variant={showSolution ? 'primary' : 'sky'}
+                    size="sm"
                     aria-expanded={showSolution}
                     onClick={() =>
                       setRevealedSolutionIds((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
                     }
-                    className="min-h-[36px] rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#16344f]"
                   >
                     {showSolution ? 'Çözümü Gizle' : 'Tam Çözümü Göster'}
-                  </button>
+                  </GlassActionButton>
                 </div>
 
                 {showHint && (
@@ -1655,21 +1660,21 @@ export function MistakeBoxSection({
                   </span>
 
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
+                    <GlassActionButton
+                      variant="sky"
+                      size="sm"
                       onClick={() => setActiveQuizCard(card)}
-                      className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-300 dark:hover:bg-[#16344f]"
                     >
                       <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                       İkiz Soru &amp; Quiz
-                    </button>
+                    </GlassActionButton>
                     {card.stage < 3 && (
                       <>
-                        <button
-                          type="button"
+                        <GlassActionButton
+                          variant="secondary"
+                          size="sm"
                           disabled={schedulingCardId === card.id}
                           onClick={() => void handleScheduleSafe(card.id)}
-                          className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28] disabled:opacity-60"
                         >
                           {schedulingCardId === card.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1677,16 +1682,16 @@ export function MistakeBoxSection({
                             <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
                           )}
                           Programa Ekle (25 dk)
-                        </button>
+                        </GlassActionButton>
                         {!onReviewSM2 && (
-                          <button
-                            type="button"
+                          <GlassActionButton
+                            variant="emerald"
+                            size="sm"
                             onClick={() => onAdvanceStage(card.id)}
-                            className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                             Tekrarı Tamamla
-                          </button>
+                          </GlassActionButton>
                         )}
                       </>
                     )}
@@ -1782,40 +1787,20 @@ export function CurriculumProgressSection({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="group"
-            aria-label="Müfredat kapsamı"
-            className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-[#1f2633] dark:bg-[#0d1017]"
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setShowAllTracks(false);
-                setSubjectFilter('Tümü');
-              }}
-              className={`min-h-[36px] rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                !showAllTracks
-                  ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              Alanıma Uygun ({track.topics.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setShowAllTracks(true);
-                setSubjectFilter('Tümü');
-              }}
-              className={`min-h-[36px] rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                showAllTracks
-                  ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              Tüm Müfredat ({CURRICULUM_CATALOG.length})
-            </button>
-          </div>
+          <GlassSegmentedControl<'track' | 'all'>
+            ariaLabel="Müfredat kapsamı"
+            roleMode="group"
+            size="sm"
+            value={showAllTracks ? 'all' : 'track'}
+            onChange={(mode) => {
+              setShowAllTracks(mode === 'all');
+              setSubjectFilter('Tümü');
+            }}
+            options={[
+              { id: 'track', label: `Alanıma Uygun (${track.topics.length})` },
+              { id: 'all', label: `Tüm Müfredat (${CURRICULUM_CATALOG.length})` },
+            ]}
+          />
 
           <label htmlFor="curriculum-filter" className="text-xs font-medium text-slate-600 dark:text-slate-300">
             Ders:
@@ -1836,7 +1821,7 @@ export function CurriculumProgressSection({
       </div>
 
       {/* İlerleme Özeti */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#11161f]">
+      <div className="tc-glass-panel rounded-2xl p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
             <Layers className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
@@ -1861,7 +1846,7 @@ export function CurriculumProgressSection({
           return (
             <div
               key={topic.id}
-              className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-[#1f2633] dark:bg-[#11161f]"
+              className="tc-glass-panel flex flex-col justify-between gap-3 rounded-2xl p-4"
             >
               <div>
                 <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
@@ -1889,14 +1874,14 @@ export function CurriculumProgressSection({
                   <option value="tamamlandi">Tamamlandı</option>
                 </select>
 
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="secondary"
+                  size="sm"
                   onClick={() => void onAddTopicBlock(topic.dersAdi, topic.konu)}
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28]"
                 >
                   <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                   Programa Ekle
-                </button>
+                </GlassActionButton>
               </div>
             </div>
           );

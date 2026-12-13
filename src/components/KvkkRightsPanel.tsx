@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Download, FileCheck2, ShieldCheck, Trash2 } from 'lucide-react';
 import type { UserProfile } from '../types/timecoach';
 import { KVKK_DISCLOSURE_ITEMS } from '../utils/security';
+import { GlassActionButton } from './GlassMotionControls';
 
 interface KvkkRightsPanelProps {
   profile: UserProfile;
@@ -48,7 +49,7 @@ export function KvkkRightsPanel({
   return (
     <section
       aria-label="KVKK ve Veri Hakları"
-      className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+      className="tc-glass-panel rounded-2xl p-6 space-y-4"
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
@@ -67,15 +68,15 @@ export function KvkkRightsPanel({
           </p>
         </div>
 
-        <button
-          type="button"
+        <GlassActionButton
+          variant="secondary"
+          size="md"
           onClick={() => setShowDisclosureDetails((v) => !v)}
           aria-expanded={showDisclosureDetails}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 whitespace-nowrap shrink-0 min-h-[40px]"
         >
           <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
           {showDisclosureDetails ? 'Aydınlatma Özetini Gizle' : 'Aydınlatma Metnini Gör'}
-        </button>
+        </GlassActionButton>
       </div>
 
       <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300">
@@ -108,26 +109,26 @@ export function KvkkRightsPanel({
       )}
 
       <div className="flex flex-wrap items-center gap-3 pt-1">
-        <button
-          type="button"
+        <GlassActionButton
+          variant="primary"
+          size="md"
           disabled={isBusy || isProcessing}
           onClick={handleExport}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400 disabled:opacity-60 min-h-[40px]"
         >
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
           Verilerimi İndir (JSON)
-        </button>
+        </GlassActionButton>
 
         {!confirmingDelete && (
-          <button
-            type="button"
+          <GlassActionButton
+            variant="danger"
+            size="md"
             disabled={isBusy || isProcessing}
             onClick={() => setConfirmingDelete(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-xs font-semibold text-red-900 hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200 dark:hover:bg-red-950/70 disabled:opacity-60 min-h-[40px]"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             Hesabımı ve Verilerimi Sil
-          </button>
+          </GlassActionButton>
         )}
       </div>
 
@@ -146,22 +147,22 @@ export function KvkkRightsPanel({
               : 'Hesabınızı, çalışma bloklarınızı, odak geçmişinizi ve bağlı anahtarlarınızı kalıcı olarak silmek istediğinize emin misiniz? Bu işlem geri alınamaz.'}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <GlassActionButton
+              variant="danger"
+              size="md"
               disabled={isBusy || isProcessing}
               onClick={handleConfirmDelete}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-red-800 px-4 py-2 text-xs font-semibold text-white hover:bg-red-900 active:bg-red-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[40px]"
             >
               {isProcessing ? 'Siliniyor...' : 'Evet, Kalıcı Olarak Sil'}
-            </button>
-            <button
-              type="button"
+            </GlassActionButton>
+            <GlassActionButton
+              variant="secondary"
+              size="md"
               disabled={isProcessing}
               onClick={() => setConfirmingDelete(false)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 min-h-[40px]"
             >
               Vazgeç
-            </button>
+            </GlassActionButton>
           </div>
         </div>
       )}

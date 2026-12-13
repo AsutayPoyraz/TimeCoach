@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import { CalendarPlus, Check, Loader2, Sparkles, TrendingUp, X } from 'lucide-react';
 import type { AutopilotPlanPreview, AutopilotPlanSlot } from '../types/timecoach';
 import { formatTime24h } from '../utils/timeFormat';
+import { GlassActionButton } from './GlassMotionControls';
 
 interface AutopilotModalProps {
   isOpen: boolean;
@@ -51,7 +52,7 @@ export function AutopilotModal({
       }}
     >
       <div
-        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-[#252d3d] dark:bg-[#0d1017]"
+        className="tc-glass-panel max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
@@ -72,15 +73,16 @@ export function AutopilotModal({
                 Kaçırılan blokların, bekleyen Yanlış Kutusu tekrarların ve deneme net açıkların analiz edilerek çakışmasız boş saatlere yerleştirildi.
               </p>
             </div>
-            <button
+            <GlassActionButton
               type="button"
+              variant="secondary"
+              iconOnly
               disabled={isApplying}
               onClick={onClose}
               aria-label="Otopilot önizlemesini kapat"
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:bg-[#1a2230] disabled:opacity-50"
             >
               <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+            </GlassActionButton>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -151,19 +153,21 @@ export function AutopilotModal({
           )}
 
           <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-100 pt-4 dark:border-[#1f2633]">
-            <button
+            <GlassActionButton
               type="button"
+              variant="secondary"
+              size="md"
               disabled={isApplying}
               onClick={onClose}
-              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:bg-[#1a2230] disabled:opacity-50"
             >
               Vazgeç
-            </button>
-            <button
+            </GlassActionButton>
+            <GlassActionButton
               type="button"
+              variant="primary"
+              size="md"
               disabled={isApplying || preview.slots.length === 0}
               onClick={() => void onApply(preview.slots)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 disabled:opacity-60"
             >
               {isApplying ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -173,7 +177,7 @@ export function AutopilotModal({
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               {isApplying ? 'Plan Uygulanıyor...' : 'Planı Uygula'}
-            </button>
+            </GlassActionButton>
           </div>
         </div>
       </div>

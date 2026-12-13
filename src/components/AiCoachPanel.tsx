@@ -50,6 +50,11 @@ import { formatDateTime24h } from '../utils/timeFormat';
 import { build30DayHeatmap } from '../utils/academicFeatures';
 import { recommendIdealBlockForSubject } from '../utils/smartFeatures';
 import { useGeminiLiveCoach } from '../hooks/useGeminiLiveCoach';
+import {
+  GlassActionButton,
+  GlassInteractiveButton,
+  GlassSegmentedControl,
+} from './GlassMotionControls';
 import { QuestionSolverCard } from './QuestionSolverCard';
 
 interface BrowserSpeechRecognitionEvent {
@@ -529,10 +534,10 @@ export function AiCoachPanel({
     <div className="space-y-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
-            Son 7 Günlük Performans, Gemini Live Sesli Koç ve Hazır Rehberlik
+          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+            {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav} · AI Koç
           </p>
-          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+          <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             AI Koç
           </h1>
         </div>
@@ -541,7 +546,7 @@ export function AiCoachPanel({
       {/* Özellik 3: Dikkat Röntgeni İdeal Blok Süresi Önerisi */}
       <section
         aria-label="Dikkat Röntgeni ideal blok önerisi"
-        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/75 px-4 py-3 text-xs dark:border-sky-500/35 dark:bg-[#102538]"
+        className="tc-glass-summary-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3 text-xs"
       >
         <div className="flex items-start gap-2.5 text-sky-950 dark:text-sky-100">
           <Activity className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300" aria-hidden="true" />
@@ -551,8 +556,9 @@ export function AiCoachPanel({
           </span>
         </div>
         {blocks.some((b) => b.durum === 'bekliyor') && (
-          <button
-            type="button"
+          <GlassActionButton
+            variant="primary"
+            size="sm"
             onClick={() => {
               const nextBlk = blocks.find((b) => b.durum === 'bekliyor');
               if (nextBlk) {
@@ -563,17 +569,16 @@ export function AiCoachPanel({
                 });
               }
             }}
-            className="min-h-[36px] shrink-0 rounded-lg bg-sky-800 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-900"
           >
             Önerilen Süreyle Odaklan ({xrayRecommendation.sureDk} dk)
-          </button>
+          </GlassActionButton>
         )}
       </section>
 
       {/* 5.1 Sesli Komutla Hızlı Program Güncellemesi */}
       <section
         aria-label="Sesli Komutla Hızlı Program Güncellemesi"
-        className="rounded-2xl border border-slate-200 bg-white overflow-hidden dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel rounded-2xl overflow-hidden"
       >
         <div className="h-[2px] w-full bg-emerald-500" aria-hidden="true" />
         <div className="p-5 sm:p-6 space-y-4">
@@ -593,15 +598,11 @@ export function AiCoachPanel({
               </p>
             </div>
 
-            <button
-              type="button"
+            <GlassActionButton
+              variant={isSpeechListening ? 'danger' : 'secondary'}
+              size="md"
               onClick={handleToggleSpeechCapture}
               aria-pressed={isSpeechListening}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors shrink-0 ${
-                isSpeechListening
-                  ? 'bg-red-700 text-white hover:bg-red-800'
-                  : 'border border-slate-300 bg-slate-50 text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100'
-              }`}
             >
               {isSpeechListening ? (
                 <>
@@ -614,7 +615,7 @@ export function AiCoachPanel({
                   Mikrofonla Söyle
                 </>
               )}
-            </button>
+            </GlassActionButton>
           </div>
 
           {!speechSupported && (
@@ -645,20 +646,17 @@ export function AiCoachPanel({
               placeholder="Örn: Yarın akşam fizik yerine iki saat geometri çalışmak istiyorum"
               className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500"
             />
-            <button
-              type="submit"
-              className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 shrink-0"
-            >
+            <GlassActionButton type="submit" variant="emerald" size="md">
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               Önizleme Oluştur
-            </button>
+            </GlassActionButton>
           </form>
 
           <div className="flex flex-wrap gap-1.5">
             {VOICE_SCHEDULE_EXAMPLES.map((ex) => (
-              <button
+              <GlassInteractiveButton
                 key={ex}
-                type="button"
+                contentClassName="relative z-10 inline-flex items-center text-left"
                 onClick={() => {
                   setVoiceCommandText(ex);
                   generateVoiceSchedulePreview(ex);
@@ -666,7 +664,7 @@ export function AiCoachPanel({
                 className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-left text-[11px] font-medium text-slate-700 hover:border-emerald-400 hover:bg-emerald-50/60 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300"
               >
                 {ex}
-              </button>
+              </GlassInteractiveButton>
             ))}
           </div>
 
@@ -700,14 +698,14 @@ export function AiCoachPanel({
                     {voicePreview.summary}
                   </p>
                 </div>
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="secondary"
+                  iconOnly
                   onClick={() => setVoicePreview(null)}
                   aria-label="Önizlemeyi iptal et"
-                  className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                </GlassActionButton>
               </div>
 
               <ul className="space-y-1.5 text-xs">
@@ -727,21 +725,21 @@ export function AiCoachPanel({
               </ul>
 
               <div className="flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="secondary"
+                  size="md"
                   onClick={() => setVoicePreview(null)}
-                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
                 >
                   İptal Et
-                </button>
-                <button
-                  type="button"
+                </GlassActionButton>
+                <GlassActionButton
+                  variant="emerald"
+                  size="md"
                   onClick={handleConfirmVoiceSchedule}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
                   Değişikliği Onayla ve Uygula
-                </button>
+                </GlassActionButton>
               </div>
             </div>
           )}
@@ -751,7 +749,7 @@ export function AiCoachPanel({
       {/* Gemini Live: Gerçek Zamanlı Sesli Koç & Program Oluşturucu */}
       <section
         aria-label="Gemini Live Sesli AI Koç"
-        className="rounded-2xl border border-slate-200 bg-white overflow-hidden dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel rounded-2xl overflow-hidden"
       >
         <div className="h-[2px] w-full bg-sky-500" />
         <div className="flex flex-col gap-4 border-b border-slate-200 px-4 sm:px-6 py-5 dark:border-[#1f2633]">
@@ -811,14 +809,10 @@ export function AiCoachPanel({
 
             {liveCoach.isConnected ? (
               <>
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant={liveCoach.isMuted ? 'secondary' : 'sky'}
+                  size="md"
                   onClick={liveCoach.toggleMute}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                    liveCoach.isMuted
-                      ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100 active:bg-amber-200 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200'
-                      : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-100 dark:hover:border-slate-500'
-                  }`}
                 >
                   {liveCoach.isMuted ? (
                     <>
@@ -831,26 +825,26 @@ export function AiCoachPanel({
                       Mikrofonu Kapat
                     </>
                   )}
-                </button>
+                </GlassActionButton>
 
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="danger"
+                  size="md"
                   onClick={liveCoach.stopLiveSession}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-red-800 px-4 py-2 text-xs font-semibold text-white hover:bg-red-900 active:bg-red-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 min-h-[40px]"
                 >
                   <PhoneOff className="h-4 w-4" aria-hidden="true" />
                   Görüşmeyi Bitir
-                </button>
+                </GlassActionButton>
               </>
             ) : (
-              <button
-                type="button"
+              <GlassActionButton
+                variant="primary"
+                size="md"
                 onClick={() => void liveCoach.startLiveSession()}
-                className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
               >
                 <Mic className="h-4 w-4" aria-hidden="true" />
                 Sesli Görüşmeyi Başlat
-              </button>
+              </GlassActionButton>
             )}
           </div>
         </div>
@@ -909,14 +903,14 @@ export function AiCoachPanel({
             </div>
 
             {liveCoach.transcripts.length > 0 && (
-              <button
-                type="button"
+              <GlassInteractiveButton
+                contentClassName="relative z-10 inline-flex items-center gap-1"
                 onClick={liveCoach.clearTranscripts}
-                className="inline-flex min-h-[40px] items-center gap-1 px-2 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Temizle
-              </button>
+              </GlassInteractiveButton>
             )}
           </div>
         </div>
@@ -929,31 +923,31 @@ export function AiCoachPanel({
           >
             <span>{liveCoach.liveError}</span>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
+              <GlassActionButton
+                variant="danger"
+                size="sm"
                 onClick={() => void liveCoach.startLiveSession()}
-                className="min-h-[36px] rounded-lg bg-red-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-900"
               >
                 Yeniden Bağlan
-              </button>
-              <button
-                type="button"
+              </GlassActionButton>
+              <GlassActionButton
+                variant="secondary"
+                size="sm"
                 onClick={() => {
                   liveCoach.clearLiveError();
                   const input = document.getElementById('gemini-live-text-input');
                   input?.focus();
                 }}
-                className="min-h-[36px] rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-900 hover:bg-red-100 dark:border-red-700 dark:bg-[#11161f] dark:text-red-200"
               >
                 Yazılı Koça Geç
-              </button>
-              <button
-                type="button"
+              </GlassActionButton>
+              <GlassInteractiveButton
+                contentClassName="relative z-10 inline-flex items-center"
                 onClick={liveCoach.clearLiveError}
-                className="min-h-[36px] px-2 font-semibold underline underline-offset-2"
+                className="min-h-[36px] rounded px-2 font-semibold underline underline-offset-2"
               >
                 Kapat
-              </button>
+              </GlassInteractiveButton>
             </div>
           </div>
         )}
@@ -964,13 +958,13 @@ export function AiCoachPanel({
             className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-300 bg-amber-50 px-6 py-3 text-xs font-medium text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200"
           >
             <span>{liveGuardrailNotice}</span>
-            <button
-              type="button"
+            <GlassInteractiveButton
+              contentClassName="relative z-10 inline-flex items-center"
               onClick={() => setLiveGuardrailNotice(null)}
-              className="min-h-[40px] px-2 font-semibold underline underline-offset-2 shrink-0"
+              className="min-h-[40px] rounded px-2 font-semibold underline underline-offset-2 shrink-0"
             >
               Kapat
-            </button>
+            </GlassInteractiveButton>
           </div>
         )}
 
@@ -979,14 +973,10 @@ export function AiCoachPanel({
             <span>
               Lütfen Profilim &gt; AI Sağlayıcı bölümünden API anahtarınızı girin. Canlı sesli oturum için Google Gemini anahtarı gerekir; metin kutusu anahtarsız da çalışır.
             </span>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 active:bg-slate-950 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
-            >
+            <GlassActionButton variant="secondary" size="md" onClick={onOpenSettings}>
               <Settings className="h-3.5 w-3.5" aria-hidden="true" />
               Gemini Anahtarı Bağla
-            </button>
+            </GlassActionButton>
           </div>
         )}
 
@@ -999,14 +989,14 @@ export function AiCoachPanel({
               </p>
               <div className="flex flex-wrap gap-2">
                 {LIVE_VOICE_STARTER_PROMPTS.map((prompt) => (
-                  <button
+                  <GlassInteractiveButton
                     key={prompt}
-                    type="button"
+                    contentClassName="relative z-10 inline-flex items-center text-left"
                     onClick={() => executeLiveTextPrompt(prompt)}
                     className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-sky-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
                   >
                     {prompt}
-                  </button>
+                  </GlassInteractiveButton>
                 ))}
               </div>
             </div>
@@ -1062,21 +1052,22 @@ export function AiCoachPanel({
             placeholder="Mikrofon izni gerekmeden komut yaz (örn: Perşembeye 45 dk Fizik ekle)..."
             className="w-full min-h-[40px] sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
           />
-          <button
+          <GlassActionButton
             type="submit"
+            variant="primary"
+            size="md"
             disabled={!liveTextInput.trim()}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px] shrink-0"
           >
             <Send className="h-3.5 w-3.5" aria-hidden="true" />
             {liveCoach.isConnected ? 'Canlı Gönder' : 'Başlat & Gönder'}
-          </button>
+          </GlassActionButton>
         </form>
       </section>
 
       {/* C3: Birleşik AI Koç Yazılı Sohbet Ekranı */}
       <section
         aria-label="AI Koç Sohbeti"
-        className="rounded-2xl border border-slate-200 bg-white overflow-hidden dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel rounded-2xl overflow-hidden"
       >
         <div className="h-[2px] w-full bg-sky-500" />
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4 dark:border-[#1f2633]">
@@ -1094,14 +1085,10 @@ export function AiCoachPanel({
           </div>
 
           {!hasActiveAiProvider && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 active:bg-slate-950 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 shrink-0"
-            >
+            <GlassActionButton variant="secondary" size="md" onClick={onOpenSettings}>
               <Settings className="h-3.5 w-3.5" aria-hidden="true" />
               Sağlayıcı Bağla
-            </button>
+            </GlassActionButton>
           )}
         </div>
 
@@ -1115,10 +1102,10 @@ export function AiCoachPanel({
               </p>
               <div className="flex flex-wrap gap-2">
                 {CHAT_STARTER_CHIPS.map((prompt) => (
-                  <button
+                  <GlassInteractiveButton
                     key={prompt}
-                    type="button"
                     disabled={isBusy || isSubmittingChat}
+                    contentClassName="relative z-10 inline-flex items-center text-left"
                     onClick={() => {
                       if (!hasActiveAiProvider) {
                         runOfflineChatPrompt(prompt);
@@ -1129,7 +1116,7 @@ export function AiCoachPanel({
                     className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-left text-xs font-medium text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-sky-400 disabled:opacity-50"
                   >
                     {prompt}
-                  </button>
+                  </GlassInteractiveButton>
                 ))}
               </div>
             </div>
@@ -1155,14 +1142,14 @@ export function AiCoachPanel({
               {!hasActiveAiProvider && (
                 <div className="flex flex-wrap gap-1.5 pt-2">
                   {CHAT_STARTER_CHIPS.map((prompt) => (
-                    <button
+                    <GlassInteractiveButton
                       key={prompt}
-                      type="button"
+                      contentClassName="relative z-10 inline-flex items-center text-left"
                       onClick={() => runOfflineChatPrompt(prompt)}
                       className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-sky-400"
                     >
                       {prompt}
-                    </button>
+                    </GlassInteractiveButton>
                   ))}
                 </div>
               )}
@@ -1192,10 +1179,11 @@ export function AiCoachPanel({
               }
               className="w-full min-h-[40px] sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-sky-600 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-400 dark:focus:border-sky-500 dark:disabled:bg-[#0a0d12] dark:disabled:text-slate-400"
             />
-            <button
+            <GlassActionButton
               type="submit"
+              variant="primary"
+              size="md"
               disabled={isBusy || isSubmittingChat || !hasActiveAiProvider || !chatInput.trim()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px] shrink-0"
             >
               {isBusy || isSubmittingChat ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1203,7 +1191,7 @@ export function AiCoachPanel({
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               {isBusy || isSubmittingChat ? 'Gönderiliyor...' : 'Gönder'}
-            </button>
+            </GlassActionButton>
           </div>
           {!hasActiveAiProvider && (
             <p className="mt-2 text-[11px] text-slate-600 dark:text-slate-400">
@@ -1226,7 +1214,7 @@ export function AiCoachPanel({
       {/* C2: API Gerektirmeyen 100 Hazır Soru / Cevap */}
       <section
         aria-label="API Gerektirmeyen 100 Hazır Soru ve Cevap"
-        className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-5 dark:border-[#1f2633] dark:bg-[#0d1017]"
+        className="tc-glass-panel rounded-2xl p-4 sm:p-6 space-y-5"
       >
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -1237,36 +1225,31 @@ export function AiCoachPanel({
               Hiçbir AI anahtarı bağlamadan da en sık sorulan {presetMessages.length} lise/sınav sorusuna ayrıntılı ve adım adım rehberlik alabilirsin.
             </p>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {PRESET_CATEGORIES.map((cat) => {
-              const active = activeCategory === cat.id;
+          <GlassSegmentedControl
+            ariaLabel="Hazır koçluk sorusu kategorileri"
+            roleMode="group"
+            layout="wrap"
+            size="sm"
+            value={activeCategory}
+            onChange={(nextCategory) => {
+              setActiveCategory(nextCategory);
+              const first =
+                nextCategory === 'tumu'
+                  ? presetMessages[0]
+                  : presetMessages.find((p) => p.kategori === nextCategory);
+              if (first) setSelectedPresetId(first.mesajId);
+            }}
+            options={PRESET_CATEGORIES.map((cat) => {
               const count =
                 cat.id === 'tumu'
                   ? presetMessages.length
                   : presetMessages.filter((p) => p.kategori === cat.id).length;
-              return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveCategory(cat.id);
-                      const first =
-                        cat.id === 'tumu'
-                          ? presetMessages[0]
-                          : presetMessages.find((p) => p.kategori === cat.id);
-                      if (first) setSelectedPresetId(first.mesajId);
-                    }}
-                    className={`min-h-[40px] rounded-full px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                      active
-                        ? 'bg-sky-800 text-white hover:bg-sky-900 dark:bg-[#102538] dark:text-sky-300 dark:ring-1 dark:ring-sky-400/60'
-                        : 'border border-slate-200 bg-white text-slate-800 hover:bg-slate-100 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-[#2e384d]'
-                    }`}
-                  >
-                    {cat.label} ({count})
-                  </button>
-              );
+              return {
+                id: cat.id,
+                label: `${cat.label} (${count})`,
+              };
             })}
-          </div>
+          />
         </div>
 
         <div className="relative">
@@ -1297,13 +1280,17 @@ export function AiCoachPanel({
               filteredPresets.map((item) => {
                 const isSelected = activePreset?.mesajId === item.mesajId;
                 return (
-                  <button
+                  <GlassInteractiveButton
                     key={item.mesajId}
-                    type="button"
+                    isActive={isSelected}
+                    activeLayoutId="ai-preset-active-pill"
+                    activePillClassName="bg-sky-50 dark:bg-[#102538]"
+                    contentClassName="relative z-10 w-full text-left"
+                    hoverY={0}
                     onClick={() => setSelectedPresetId(item.mesajId)}
                     className={`min-h-[40px] w-full px-4 py-3 text-left text-xs transition-colors ${
                       isSelected
-                        ? 'bg-sky-50 font-semibold text-sky-950 dark:bg-[#102538] dark:text-sky-300'
+                        ? 'font-semibold text-sky-950 dark:text-sky-300'
                         : 'bg-white text-slate-700 hover:bg-slate-50 dark:bg-[#07090d] dark:text-slate-300 dark:hover:bg-[#11161f]'
                     }`}
                   >
@@ -1311,7 +1298,7 @@ export function AiCoachPanel({
                       #{item.mesajId}
                     </span>
                     {item.baslik}
-                  </button>
+                  </GlassInteractiveButton>
                 );
               })
             )}
@@ -1347,7 +1334,7 @@ export function AiCoachPanel({
 
       {/* 7 günlük çalışma grafiği + Kural Motoru Teşhisi */}
       <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
-        <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-[#1f2633] dark:bg-[#0d1017] md:col-span-7">
+        <section className="tc-glass-panel rounded-2xl p-5 sm:p-6 md:col-span-7">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Son 7 Gün Odak Süresi
@@ -1384,7 +1371,7 @@ export function AiCoachPanel({
           </div>
         </section>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-[#1f2633] dark:bg-[#0d1017] md:col-span-5 flex flex-col justify-between">
+        <section className="tc-glass-panel rounded-2xl p-5 sm:p-6 md:col-span-5 flex flex-col justify-between">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Kural Motoru Durum Tespiti
@@ -1418,13 +1405,15 @@ export function AiCoachPanel({
           </div>
 
           {isDemoMode && (
-            <button
-              type="button"
+            <GlassActionButton
+              variant="secondary"
+              size="md"
+              fullWidth
+              className="mt-5"
               onClick={onResetDemo}
-              className="mt-5 min-h-[40px] w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               Demo Verisini Sıfırla (Dün Pasif Gün Senaryosu)
-            </button>
+            </GlassActionButton>
           )}
         </section>
       </div>
@@ -1432,7 +1421,7 @@ export function AiCoachPanel({
       {/* 30 Günlük Çalışma Ritmi Isı Haritası */}
       <section
         aria-label="30 Günlük Çalışma Ritmi Isı Haritası"
-        className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+        className="tc-glass-panel rounded-2xl p-5 sm:p-6 space-y-4"
       >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -1541,11 +1530,11 @@ export function AiCoachPanel({
 
                   {log.kullaniciTepkisi === null ? (
                     <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
+                      <GlassActionButton
+                        variant="primary"
+                        size="md"
                         disabled={isRespondingLogId === log.logId}
                         onClick={() => void handleAccept(log.logId)}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60"
                       >
                         {isRespondingLogId === log.logId ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1553,16 +1542,16 @@ export function AiCoachPanel({
                           <Check className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
                         {log.onerilenSureDk ?? 25} dk Bloğu Başlat
-                      </button>
-                      <button
-                        type="button"
+                      </GlassActionButton>
+                      <GlassActionButton
+                        variant="secondary"
+                        size="md"
                         disabled={isRespondingLogId === log.logId}
                         onClick={() => void handleDefer(log.logId)}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60"
                       >
                         <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                         Ertele
-                      </button>
+                      </GlassActionButton>
                     </div>
                   ) : (
                     <span className="text-xs font-medium text-emerald-800 dark:text-emerald-300">

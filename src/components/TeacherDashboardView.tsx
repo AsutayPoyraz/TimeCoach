@@ -25,6 +25,7 @@ import { ClassGroupsView } from './ClassGroupsView';
 import { ClassMasteryHeatmap, type RemedialOpenTarget } from './ClassMasteryHeatmap';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { RemedialPackageBuilderModal } from './RemedialPackageBuilderModal';
+import { GlassActionButton } from './GlassMotionControls';
 
 export type TeacherDashboardSection = 'classes' | 'assignments' | 'analytics' | 'profile';
 
@@ -367,22 +368,24 @@ export function TeacherDashboardView({
               </select>
             </div>
 
-            <button
+            <GlassActionButton
               type="button"
+              variant="secondary"
+              size="md"
               onClick={handleDownloadClassReport}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-400 bg-slate-100 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-slate-200 hover:border-slate-500 active:bg-slate-300 dark:border-slate-600 dark:bg-[#141c2b] dark:text-white dark:hover:bg-[#1b263b] dark:hover:border-slate-400 dark:active:bg-[#24324d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Sınıf Raporu İndir
-            </button>
-            <button
+            </GlassActionButton>
+            <GlassActionButton
               type="button"
+              variant="primary"
+              size="md"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-800 dark:hover:bg-sky-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[40px]"
             >
               <Printer className="h-3.5 w-3.5" aria-hidden="true" />
               Yazdır
-            </button>
+            </GlassActionButton>
           </div>
         )}
       </div>
@@ -538,8 +541,10 @@ export function TeacherDashboardView({
                     )}
                   </div>
                   <div className="flex flex-wrap justify-end gap-2 pt-1">
-                    <button
+                    <GlassActionButton
                       type="button"
+                      variant="secondary"
+                      size="md"
                       onClick={() => {
                         const struggling = item.studentIds.map((id, idx) => ({
                           userId: id,
@@ -553,20 +558,20 @@ export function TeacherDashboardView({
                           strugglingStudents: struggling,
                         });
                       }}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200 dark:hover:bg-amber-950/60"
                     >
                       <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                       Telafi Paketi Üret
-                    </button>
-                    <button
+                    </GlassActionButton>
+                    <GlassActionButton
                       type="button"
+                      variant="secondary"
+                      size="md"
                       disabled={
                         assigningTestInterventionId === item.id ||
                         assigningTestInterventionId !== null ||
                         assigningInterventionId !== null
                       }
                       onClick={() => void handleAssignMicroTest(item)}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-700 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/45 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#15314b] disabled:opacity-60"
                     >
                       {assigningTestInterventionId === item.id ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -576,17 +581,18 @@ export function TeacherDashboardView({
                       {assigningTestInterventionId === item.id
                         ? 'Test Atanıyor...'
                         : 'Telafi Testi / Ödevi Ata'}
-                    </button>
+                    </GlassActionButton>
                     {onAssignStudyBlocks && (
-                      <button
+                      <GlassActionButton
                         type="button"
+                        variant="sky"
+                        size="md"
                         disabled={
                           isAssigning ||
                           assigningInterventionId !== null ||
                           assigningTestInterventionId !== null
                         }
                         onClick={() => void handleAssignMicroIntervention(item)}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 disabled:opacity-60"
                       >
                         {isAssigning ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -596,7 +602,7 @@ export function TeacherDashboardView({
                         {isAssigning
                           ? 'Atanıyor...'
                           : `Telafi Bloğu Ata (${item.recommendedDurationDk} dk)`}
-                      </button>
+                      </GlassActionButton>
                     )}
                   </div>
                 </article>
@@ -718,10 +724,11 @@ export function TeacherDashboardView({
                     placeholder="Örn: Deneme sonrası Matematik bloklarını artırdık, evde takip edebiliriz."
                     className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
                   />
-                  <button
+                  <GlassActionButton
                     type="submit"
+                    variant="sky"
+                    size="md"
                     disabled={isSendingMsg}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
                   >
                     {isSendingMsg ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -729,7 +736,7 @@ export function TeacherDashboardView({
                       <Send className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
                     {isSendingMsg ? 'Gönderiliyor...' : 'Veliye Gönder'}
-                  </button>
+                  </GlassActionButton>
                 </div>
               </div>
             </div>

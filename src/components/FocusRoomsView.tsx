@@ -35,6 +35,7 @@ import { computeSyncedRoomRemainingSeconds } from '../utils/academicFeatures';
 import { computeRoomSocialSyncState } from '../utils/phase4Features';
 import { formatTime24h } from '../utils/timeFormat';
 import { ContractRewardBar } from './ContractRewardBar';
+import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
 interface RoomPresencePeer {
   userId: number;
@@ -351,7 +352,7 @@ export function FocusRoomsView({
         <form
           onSubmit={handleCreate}
           noValidate
-          className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
+          className="tc-glass-panel rounded-2xl p-5 space-y-3"
         >
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
             Yeni Sosyal Odak Odası Kur
@@ -372,12 +373,13 @@ export function FocusRoomsView({
                 if (localError) setLocalError(null);
               }}
               placeholder="Örn: YKS Akşam Sayısal Odası"
-              className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
+              className="w-full sm:flex-1 rounded-full border border-slate-300 bg-white/85 px-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d]/85 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
             />
-            <button
+            <GlassActionButton
               type="submit"
+              variant="sky"
+              size="md"
               disabled={isCreatingRoom}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
             >
               {isCreatingRoom ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -385,14 +387,14 @@ export function FocusRoomsView({
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               {isCreatingRoom ? 'Kuruluyor...' : 'Oda Kur'}
-            </button>
+            </GlassActionButton>
           </div>
         </form>
 
         <form
           onSubmit={handleJoin}
           noValidate
-          className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]"
+          className="tc-glass-panel rounded-2xl p-5 space-y-3"
         >
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
             Davet Kodu ile Odaya Katıl
@@ -413,12 +415,13 @@ export function FocusRoomsView({
                 if (localError) setLocalError(null);
               }}
               placeholder="Örn: ODA-A7K9M2"
-              className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs uppercase text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
+              className="w-full sm:flex-1 rounded-full border border-slate-300 bg-white/85 px-3.5 py-2 font-mono-tabular text-xs uppercase text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d]/85 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
             />
-            <button
+            <GlassActionButton
               type="submit"
+              variant="primary"
+              size="md"
               disabled={isJoiningRoom}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 active:bg-slate-950 dark:border dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
             >
               {isJoiningRoom ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -426,7 +429,7 @@ export function FocusRoomsView({
                 <Users className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               {isJoiningRoom ? 'Katılınıyor...' : 'Katıl'}
-            </button>
+            </GlassActionButton>
           </div>
         </form>
       </div>
@@ -449,19 +452,22 @@ export function FocusRoomsView({
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Sol: Odalar listesi & Üye Moderasyonu */}
           <div className="space-y-4 lg:col-span-5">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2 dark:border-[#1f2633] dark:bg-[#0d1017]">
+            <div className="tc-glass-panel rounded-2xl p-4 space-y-2">
               <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Odalarım ({rooms.length})</p>
               <div className="space-y-2">
                 {rooms.map((room) => {
                   const selected = activeRoom?.odaId === room.odaId;
                   return (
-                    <button
+                    <GlassInteractiveButton
                       key={room.odaId}
-                      type="button"
+                      isActive={selected}
+                      activeLayoutId="focus-room-selector"
+                      activePillClassName="border border-sky-600 bg-sky-50/70 dark:border-sky-500/70 dark:bg-[#102538]"
+                      contentClassName="relative z-10 w-full text-left"
                       onClick={() => setSelectedRoomId(room.odaId)}
-                      className={`w-full rounded-lg border px-3.5 py-2.5 text-left transition-colors min-h-[44px] ${
+                      className={`w-full rounded-xl border px-3.5 py-2.5 text-left transition-colors min-h-[44px] ${
                         selected
-                          ? 'border-sky-600 bg-sky-50/70 dark:border-sky-500/70 dark:bg-[#102538]'
+                          ? 'border-sky-600 dark:border-sky-500/70'
                           : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-[#1f2633] dark:bg-[#07090d] dark:hover:border-[#2e384d]'
                       }`}
                     >
@@ -477,14 +483,14 @@ export function FocusRoomsView({
                         Kod: {room.davetKodu} ·{' '}
                         {room.myRole === 'kurucu' ? 'Kurucu' : room.myStatus === 'bekliyor' ? 'Onay Bekliyor' : 'Üye'}
                       </p>
-                    </button>
+                    </GlassInteractiveButton>
                   );
                 })}
               </div>
             </div>
 
             {activeRoom && (
-              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]">
+              <div className="tc-glass-panel rounded-2xl p-4 space-y-4">
                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-[#1f2633]">
                   <div>
                     <p className="text-xs font-semibold text-slate-900 dark:text-white">Davet Kodu ve Güvenlik</p>
@@ -492,14 +498,15 @@ export function FocusRoomsView({
                       {activeRoom.davetKodu}
                     </p>
                   </div>
-                  <button
+                  <GlassActionButton
                     type="button"
+                    variant="secondary"
+                    size="sm"
                     onClick={() => copyInviteCode(activeRoom.davetKodu)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 min-h-[40px]"
                   >
                     <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                     {copiedCode === activeRoom.davetKodu ? 'Kopyalandı' : 'Kopyala'}
-                  </button>
+                  </GlassActionButton>
                 </div>
 
                 {/* Kurucu onay kuyruğu */}
@@ -515,30 +522,32 @@ export function FocusRoomsView({
                       >
                         <span className="font-medium text-slate-800 dark:text-slate-200">{m.adSoyad}</span>
                         <div className="flex gap-1.5">
-                          <button
+                          <GlassActionButton
                             type="button"
+                            variant="emerald"
+                            size="xs"
                             disabled={moderatingKey !== null}
                             onClick={() =>
                               void handleModerate(activeRoom.odaId, m.userId, 'approve')
                             }
                             aria-label={`${m.adSoyad} isteğini onayla`}
-                            className="inline-flex items-center gap-1 rounded bg-emerald-800 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 disabled:opacity-60 min-h-[40px]"
                           >
                             <Check className="h-3 w-3" aria-hidden="true" />
                             Onayla
-                          </button>
-                          <button
+                          </GlassActionButton>
+                          <GlassActionButton
                             type="button"
+                            variant="secondary"
+                            size="xs"
                             disabled={moderatingKey !== null}
                             onClick={() =>
                               void handleModerate(activeRoom.odaId, m.userId, 'reject')
                             }
                             aria-label={`${m.adSoyad} isteğini reddet`}
-                            className="inline-flex items-center gap-1 rounded border border-slate-300 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:border-[#252d3d] dark:text-slate-300 disabled:opacity-60 min-h-[40px]"
                           >
                             <X className="h-3 w-3" aria-hidden="true" />
                             Reddet
-                          </button>
+                          </GlassActionButton>
                         </div>
                       </div>
                     ))}
@@ -621,8 +630,10 @@ export function FocusRoomsView({
                           <div className="flex flex-wrap items-center gap-1.5">
                             {isHost && (
                               <>
-                                <button
+                                <GlassActionButton
                                   type="button"
+                                  variant="secondary"
+                                  size="xs"
                                   disabled={moderatingKey !== null}
                                   title={member.susturulduMu ? 'Susturmayı Kaldır' : 'Sustur'}
                                   onClick={() =>
@@ -632,33 +643,34 @@ export function FocusRoomsView({
                                       member.susturulduMu ? 'unmute' : 'mute'
                                     )
                                   }
-                                  className="inline-flex items-center rounded border border-slate-200 px-2.5 py-1.5 text-[11px] text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-[#11161f] disabled:opacity-60 min-h-[40px]"
                                 >
-                                  <VolumeX className="h-3 w-3 inline mr-1" aria-hidden="true" />
+                                  <VolumeX className="h-3 w-3" aria-hidden="true" />
                                   {member.susturulduMu ? 'Aç' : 'Sustur'}
-                                </button>
-                                <button
+                                </GlassActionButton>
+                                <GlassActionButton
                                   type="button"
+                                  variant="danger"
+                                  size="xs"
                                   disabled={moderatingKey !== null}
                                   title="Odadan Çıkar"
                                   onClick={() =>
                                     void handleModerate(activeRoom.odaId, member.userId, 'kick')
                                   }
-                                  className="inline-flex items-center rounded border border-red-200 px-2.5 py-1.5 text-[11px] text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950/40 disabled:opacity-60 min-h-[40px]"
                                 >
-                                  <UserMinus className="h-3 w-3 inline mr-1" aria-hidden="true" />
+                                  <UserMinus className="h-3 w-3" aria-hidden="true" />
                                   Çıkar
-                                </button>
+                                </GlassActionButton>
                               </>
                             )}
-                            <button
+                            <GlassActionButton
                               type="button"
+                              variant="secondary"
+                              size="xs"
                               onClick={() => setReportingMemberId(member.userId)}
-                              className="inline-flex items-center rounded border border-slate-200 px-2.5 py-1.5 text-[11px] text-slate-600 hover:bg-slate-50 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-[#11161f] min-h-[40px]"
                             >
-                              <Flag className="h-3 w-3 inline mr-1" aria-hidden="true" />
+                              <Flag className="h-3 w-3" aria-hidden="true" />
                               Şikayet Et
-                            </button>
+                            </GlassActionButton>
                           </div>
                         )}
                       </div>
@@ -680,22 +692,24 @@ export function FocusRoomsView({
                       className="w-full rounded border border-red-200 bg-white px-2.5 py-2 text-xs text-slate-900 dark:border-red-900/70 dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
                     />
                     <div className="flex justify-end gap-2">
-                      <button
+                      <GlassActionButton
                         type="button"
+                        variant="secondary"
+                        size="sm"
                         onClick={() => setReportingMemberId(null)}
-                        className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 min-h-[40px]"
                       >
                         Vazgeç
-                      </button>
-                      <button
+                      </GlassActionButton>
+                      <GlassActionButton
                         type="button"
+                        variant="danger"
+                        size="sm"
                         disabled={isReporting}
                         onClick={() => void handleReportSubmit()}
-                        className="inline-flex items-center gap-1.5 rounded bg-red-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-900 active:bg-red-950 disabled:opacity-60 min-h-[40px]"
                       >
                         {isReporting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                         {isReporting ? 'Bildiriliyor...' : 'Bildir'}
-                      </button>
+                      </GlassActionButton>
                     </div>
                   </div>
                 )}
@@ -712,7 +726,7 @@ export function FocusRoomsView({
 
           {/* Sağ: Canlı Oda Sohbeti + AI Katılımcı */}
           {activeRoom && (
-            <div className="flex flex-col rounded-2xl border border-slate-200 bg-white overflow-hidden dark:border-[#1f2633] dark:bg-[#11161f] lg:col-span-7">
+            <div className="tc-glass-panel flex flex-col rounded-2xl overflow-hidden lg:col-span-7">
               <div className="h-[2px] w-full bg-sky-500" />
               <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
                 <div className="flex items-center gap-2">
@@ -800,8 +814,10 @@ export function FocusRoomsView({
 
                             {onControlRoomTimer && (
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <button
+                                <GlassActionButton
                                   type="button"
+                                  variant="sky"
+                                  size="sm"
                                   disabled={controllingTimer}
                                   onClick={() =>
                                     void handleRoomTimerAction(
@@ -809,7 +825,6 @@ export function FocusRoomsView({
                                       isRunning ? 'pause' : 'start'
                                     )
                                   }
-                                  className="inline-flex items-center gap-1 rounded-lg bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60 min-h-[40px]"
                                 >
                                   {isRunning ? (
                                     <>
@@ -822,27 +837,29 @@ export function FocusRoomsView({
                                       Başlat
                                     </>
                                   )}
-                                </button>
-                                <button
+                                </GlassActionButton>
+                                <GlassActionButton
                                   type="button"
+                                  variant="secondary"
+                                  size="sm"
                                   disabled={controllingTimer}
                                   onClick={() => void handleRoomTimerAction(activeRoom.odaId, 'reset')}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-500 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60 min-h-[40px]"
                                 >
                                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                                   Sıfırla
-                                </button>
-                                <button
+                                </GlassActionButton>
+                                <GlassActionButton
                                   type="button"
+                                  variant="secondary"
+                                  size="sm"
                                   disabled={controllingTimer}
                                   onClick={() =>
                                     void handleRoomTimerAction(activeRoom.odaId, 'switch_phase')
                                   }
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-500 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-60 min-h-[40px]"
                                 >
                                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                                   {roomTimer.phase === 'odak' ? 'Molaya Geç' : 'Odağa Geç'}
-                                </button>
+                                </GlassActionButton>
                               </div>
                             )}
                           </div>
@@ -917,16 +934,17 @@ export function FocusRoomsView({
                               </span>
                             </div>
                             {onControlRoomTimer && (
-                              <button
+                              <GlassActionButton
                                 type="button"
+                                variant="emerald"
+                                size="sm"
                                 disabled={controllingTimer}
                                 onClick={() =>
                                   void handleRoomTimerAction(activeRoom.odaId, 'switch_phase')
                                 }
-                                className="min-h-[36px] rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-600"
                               >
                                 Ortak Molaya Geç
-                              </button>
+                              </GlassActionButton>
                             )}
                           </div>
                         )}
@@ -998,10 +1016,11 @@ export function FocusRoomsView({
                             placeholder="Örn: @ai İntegralde değişken değiştirme kuralını kısaca özetler misin?"
                             className="w-full sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
                           />
-                          <button
+                          <GlassActionButton
                             type="submit"
+                            variant="sky"
+                            size="md"
                             disabled={isSendingChat || !chatText.trim()}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-50 min-h-[40px]"
                           >
                             {isSendingChat ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1009,7 +1028,7 @@ export function FocusRoomsView({
                               <Send className="h-3.5 w-3.5" aria-hidden="true" />
                             )}
                             {isSendingChat ? 'Gönderiliyor...' : 'Gönder'}
-                          </button>
+                          </GlassActionButton>
                         </div>
                       </>
                     )}

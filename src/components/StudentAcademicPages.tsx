@@ -19,6 +19,7 @@ import {
   MistakeBoxSection,
   TrialExamsSection,
 } from './AcademicToolkitViews';
+import { GlassPanelTransition, GlassSegmentedControl } from './GlassMotionControls';
 
 interface StudentExamsPageProps {
   profile: UserProfile;
@@ -45,10 +46,10 @@ export function StudentExamsPage({
   return (
     <div className="space-y-6">
       <div>
-        <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
-          {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav}
+        <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+          {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav} · Deneme &amp; Net
         </p>
-        <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+        <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
           Deneme &amp; Net Takibi
         </h1>
       </div>
@@ -129,74 +130,59 @@ export function StudentReviewPage({
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
-            {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav}
+          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+            {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav} · Yanlış Kutusu &amp; Müfredat
           </p>
-          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+          <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             Yanlış Kutusu &amp; Müfredat
           </h1>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Tekrar ve müfredat görünümü"
-          className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 self-start dark:border-[#1f2633] dark:bg-[#0d1017]"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'mistakes'}
-            onClick={() => setSubTab('mistakes')}
-            className={`rounded-lg px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors whitespace-nowrap shrink-0 ${
-              subTab === 'mistakes'
-                ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-            }`}
-          >
-            {dueMistakesCount > 0
-              ? `Yanlış Kutusu (${dueMistakesCount} Tekrar)`
-              : `Yanlış Kutusu (${academicState.mistakeCards.length})`}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'curriculum'}
-            onClick={() => setSubTab('curriculum')}
-            className={`rounded-lg px-3.5 py-2 text-xs font-semibold min-h-[40px] transition-colors whitespace-nowrap shrink-0 ${
-              subTab === 'curriculum'
-                ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-            }`}
-          >
-            Müfredat Haritası
-          </button>
-        </div>
+        <GlassSegmentedControl<'mistakes' | 'curriculum'>
+          ariaLabel="Tekrar ve müfredat görünümü"
+          roleMode="tablist"
+          value={subTab}
+          onChange={setSubTab}
+          className="self-start"
+          options={[
+            {
+              id: 'mistakes',
+              label:
+                dueMistakesCount > 0
+                  ? `Yanlış Kutusu (${dueMistakesCount} Tekrar)`
+                  : `Yanlış Kutusu (${academicState.mistakeCards.length})`,
+            },
+            { id: 'curriculum', label: 'Müfredat Haritası' },
+          ]}
+        />
       </div>
 
-      {subTab === 'mistakes' ? (
-        <MistakeBoxSection
-          cards={academicState.mistakeCards}
-          examEvents={academicState.examEvents}
-          userUid={profile.uid}
-          hasActiveAiProvider={hasActiveAiProvider}
-          onAddCard={onAddMistakeCard}
-          onExtractFromMedia={onExtractMistakeCard}
-          onAdvanceStage={onAdvanceMistakeCard}
-          onReviewSM2={onReviewMistakeSM2}
-          onUpdateCardFields={onUpdateMistakeCardFields}
-          onDeleteCard={onDeleteMistakeCard}
-          onScheduleReview={onScheduleMistakeReview}
-          onGenerateMiniQuiz={onGenerateMiniQuiz}
-        />
-      ) : (
-        <CurriculumProgressSection
-          statusMap={academicState.curriculumStatus}
-          sinifDuzeyi={profile.sinifDuzeyi}
-          hedefSinav={profile.hedefSinav}
-          onUpdateStatus={onUpdateCurriculumStatus}
-          onAddTopicBlock={onAddTopicBlock}
-        />
-      )}
+        <GlassPanelTransition key={`review-${subTab}`}>
+          {subTab === 'mistakes' ? (
+            <MistakeBoxSection
+              cards={academicState.mistakeCards}
+              examEvents={academicState.examEvents}
+              userUid={profile.uid}
+              hasActiveAiProvider={hasActiveAiProvider}
+              onAddCard={onAddMistakeCard}
+              onExtractFromMedia={onExtractMistakeCard}
+              onAdvanceStage={onAdvanceMistakeCard}
+              onReviewSM2={onReviewMistakeSM2}
+              onUpdateCardFields={onUpdateMistakeCardFields}
+              onDeleteCard={onDeleteMistakeCard}
+              onScheduleReview={onScheduleMistakeReview}
+              onGenerateMiniQuiz={onGenerateMiniQuiz}
+            />
+          ) : (
+            <CurriculumProgressSection
+              statusMap={academicState.curriculumStatus}
+              sinifDuzeyi={profile.sinifDuzeyi}
+              hedefSinav={profile.hedefSinav}
+              onUpdateStatus={onUpdateCurriculumStatus}
+              onAddTopicBlock={onAddTopicBlock}
+            />
+          )}
+        </GlassPanelTransition>
     </div>
   );
 }

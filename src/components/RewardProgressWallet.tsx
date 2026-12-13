@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { Award, CheckCircle2, Gift, Sparkles } from 'lucide-react';
 import type { FamilyRewardItem } from '../types/timecoach';
 import { listFamilyRewards, updateFamilyRewardStatus } from '../lib/v2Service';
+import { GlassActionButton } from './GlassMotionControls';
 
 interface RewardProgressWalletProps {
   xpTotal: number;
@@ -25,7 +26,7 @@ export function RewardProgressWallet({
   return (
     <section
       aria-label="XP ve Ödül Cüzdanım"
-      className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+      className="tc-glass-panel rounded-2xl p-5 space-y-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
@@ -81,15 +82,16 @@ export function RewardProgressWallet({
                   %{pct} tamamlandı
                 </span>
                 {reward.status === 'active' ? (
-                  <button
+                  <GlassActionButton
                     type="button"
+                    variant="emerald"
+                    size="xs"
                     disabled={!canClaim}
                     onClick={() => handleClaim(reward.id)}
-                    className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <Award className="h-3 w-3" aria-hidden="true" />
                     {canClaim ? 'Ödülü Talep Et' : `${reward.requiredXp - xpTotal} XP Kaldı`}
-                  </button>
+                  </GlassActionButton>
                 ) : reward.status === 'claimed' ? (
                   <span className="font-semibold text-amber-700 dark:text-amber-300">
                     Veli Onayı Bekliyor

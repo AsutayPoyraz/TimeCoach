@@ -22,6 +22,12 @@ import type {
 } from '../types/timecoach';
 import { callTwinQuestionAi } from '../lib/v2Service';
 import { MISTAKE_REASON_LABELS } from '../utils/academicFeatures';
+import {
+  GlassActionButton,
+  GlassInteractiveButton,
+  GlassPanelTransition,
+  GlassSegmentedControl,
+} from './GlassMotionControls';
 import { RecallQualityButtons } from './SpacedRepetitionQueue';
 
 interface TwinQuestionQuizModalProps {
@@ -167,11 +173,11 @@ export function TwinQuestionQuizModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl shadow-2xl"
       >
         <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
 
-        <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4 dark:border-[#1f2633] dark:bg-[#11161f]">
+        <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-200 bg-white/95 backdrop-blur-sm px-5 py-4 dark:border-[#1f2633] dark:bg-[#11161f]/95">
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-800 dark:text-sky-300">
               İkiz Soru &amp; Adım Adım Çözüm · {card.dersAdi} · {MISTAKE_REASON_LABELS[card.hataNedeni]}
@@ -183,101 +189,69 @@ export function TwinQuestionQuizModal({
               {card.konu}
             </h2>
           </div>
-          <button
-            type="button"
+          <GlassActionButton
+            variant="secondary"
+            iconOnly
             onClick={onClose}
             aria-label="İkiz soru penceresini kapat"
-            className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300"
           >
             <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          </GlassActionButton>
         </div>
 
         <div className="space-y-5 p-5 sm:p-6">
-          <div
-            role="tablist"
-            aria-label="Soru çalışma sekmeleri"
-            className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-[#1f2633] dark:bg-[#0d1017]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'twin'}
-              onClick={() => setActiveTab('twin')}
-              className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                activeTab === 'twin'
-                  ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                  : 'text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              İkiz Soru (Soru Değişimi)
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'steps'}
-              onClick={() => setActiveTab('steps')}
-              className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                activeTab === 'steps'
-                  ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                  : 'text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              OCR &amp; Adım Adım Çözüm
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'flashcard'}
-              onClick={() => setActiveTab('flashcard')}
-              className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                activeTab === 'flashcard'
-                  ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                  : 'text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              Flashcard &amp; 3&apos;lü Quiz
-            </button>
-          </div>
+          <GlassSegmentedControl<'twin' | 'steps' | 'flashcard'>
+            ariaLabel="Soru çalışma sekmeleri"
+            roleMode="tablist"
+            layout="wrap"
+            value={activeTab}
+            onChange={setActiveTab}
+            options={[
+              { id: 'twin', label: 'İkiz Soru (Soru Değişimi)' },
+              { id: 'steps', label: 'OCR & Adım Adım Çözüm' },
+              { id: 'flashcard', label: "Flashcard & 3'lü Quiz" },
+            ]}
+          />
 
           {twinSource === 'fallback' && !isLoadingTwin && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
               <span>Kural tabanlı ikiz soru yedeği yüklendi.</span>
-              <button
-                type="button"
+              <GlassInteractiveButton
+                contentClassName="relative z-10 inline-flex items-center gap-1"
                 onClick={() => void generateTwinPayload(card)}
-                className="inline-flex items-center gap-1 font-semibold underline"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold underline"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 AI İle Yeniden Üret
-              </button>
+              </GlassInteractiveButton>
             </div>
           )}
 
           {twinError && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200">
               <span>{twinError}</span>
-              <button
-                type="button"
+              <GlassInteractiveButton
+                contentClassName="relative z-10 inline-flex items-center"
                 onClick={() => void generateTwinPayload(card)}
-                className="font-semibold underline"
+                className="rounded px-1.5 py-0.5 font-semibold underline"
               >
                 Tekrar Dene
-              </button>
+              </GlassInteractiveButton>
             </div>
           )}
 
+          <GlassPanelTransition key={activeTab}>
           {activeTab === 'twin' && (
             <section className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Aynı kazanımı ölçen yeni değerlerle üretilmiş ikiz soru:
                 </p>
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="sky"
+                  size="sm"
                   disabled={isLoadingTwin}
                   onClick={() => void generateTwinPayload(card)}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200"
                 >
                   {isLoadingTwin ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -285,7 +259,7 @@ export function TwinQuestionQuizModal({
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   Yeni İkiz Soru Üret
-                </button>
+                </GlassActionButton>
               </div>
 
               {isLoadingTwin || !twinQuestion ? (
@@ -315,9 +289,8 @@ export function TwinQuestionQuizModal({
                         }
                       }
                       return (
-                        <button
+                        <GlassInteractiveButton
                           key={idx}
-                          type="button"
                           onClick={() => setPickedTwinOpt(idx)}
                           className={`flex min-h-[42px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs font-medium transition-colors ${cls}`}
                         >
@@ -328,7 +301,7 @@ export function TwinQuestionQuizModal({
                           {answered && isPicked && !isRight && (
                             <XCircle className="h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
                           )}
-                        </button>
+                        </GlassInteractiveButton>
                       );
                     })}
                   </div>
@@ -395,10 +368,10 @@ export function TwinQuestionQuizModal({
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                     {isFlipped ? 'Arka Yüz · Çözüm Notu' : 'Ön Yüz · İpucu'}
                   </span>
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="sky"
+                    size="sm"
                     onClick={() => setIsFlipped((v) => !v)}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-sky-700 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-900 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-300"
                   >
                     {isFlipped ? (
                       <>
@@ -411,7 +384,7 @@ export function TwinQuestionQuizModal({
                         Cevabı Göster
                       </>
                     )}
-                  </button>
+                  </GlassActionButton>
                 </div>
                 <p className="mt-3 text-xs leading-relaxed text-slate-800 dark:text-slate-200">
                   {isFlipped
@@ -453,16 +426,15 @@ export function TwinQuestionQuizModal({
                                   'border-red-400 bg-red-50 text-red-950 dark:border-red-500/60 dark:bg-red-950/40 dark:text-red-200';
                               }
                               return (
-                                <button
+                                <GlassInteractiveButton
                                   key={idx}
-                                  type="button"
                                   onClick={() =>
                                     setMiniAnswers((prev) => ({ ...prev, [q.id]: idx }))
                                   }
                                   className={`flex min-h-[38px] w-full items-center justify-between rounded-lg border px-3 py-1.5 text-left text-xs ${cls}`}
                                 >
                                   <span>{opt}</span>
-                                </button>
+                                </GlassInteractiveButton>
                               );
                             })}
                           </div>
@@ -479,6 +451,7 @@ export function TwinQuestionQuizModal({
               )}
             </section>
           )}
+          </GlassPanelTransition>
 
           {/* Alt Kısım: SM-2 Zorluk Puanla ve Kapat */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-[#1f2633]">
@@ -500,13 +473,9 @@ export function TwinQuestionQuizModal({
               <span />
             )}
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
-            >
+            <GlassActionButton variant="secondary" size="md" onClick={onClose}>
               Kapat
-            </button>
+            </GlassActionButton>
           </div>
         </div>
       </div>

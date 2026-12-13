@@ -23,6 +23,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import type {
   AcademicToolkitState,
   AutopilotPlanSlot,
@@ -57,6 +58,13 @@ import { AutopilotModal } from './AutopilotModal';
 import { ContractRewardBar } from './ContractRewardBar';
 import { DailyCheckinModal } from './DailyCheckinModal';
 import { FocusXrayCard } from './FocusXrayCard';
+import {
+  GLASS_SPRING,
+  GlassActionButton,
+  GlassInteractiveButton,
+  GlassSegmentedControl,
+  useReducedMotionPref,
+} from './GlassMotionControls';
 import { TimePicker24h } from './TimePicker24h';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { ExamScheduleScannerModal } from './ExamScheduleScannerModal';
@@ -193,6 +201,7 @@ export function WeeklyPlannerView({
   onBulkAddBlocks,
   onApplyRescueWeek,
 }: WeeklyPlannerViewProps) {
+  const reduceMotion = useReducedMotionPref();
   const initialAvail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
   const addBlockFormRef = useRef<HTMLFormElement>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -829,77 +838,86 @@ export function WeeklyPlannerView({
 
   return (
     <div className="space-y-6">
-      {/* Başlık ve aksiyon özeti */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      {/* Başlık ve cam kapsül aksiyon çubuğu (Referans video ile 1:1 hizalama) */}
+      <header className="space-y-4">
         <div className="min-w-0">
-          <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
-            {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav}
+          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+            {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav} · Programım
           </p>
-          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl lg:whitespace-nowrap">
+          <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             Haftalık Çalışma Programı
           </h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap print:hidden">
+
+        <div className="flex flex-wrap items-center gap-2.5 print:hidden">
           <div ref={exportMenuRef} className="relative">
-            <button
-              type="button"
+            <GlassActionButton
+              variant="secondary"
+              size="md"
               aria-expanded={showExportMenu}
               aria-haspopup="menu"
               onClick={() => setShowExportMenu((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:bg-[#1a2230] min-h-[40px]"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
               Dışa Aktar
-              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showExportMenu ? 'rotate-180' : ''}`} aria-hidden="true" />
-            </button>
-            {showExportMenu && (
-              <div
-                role="menu"
-                aria-label="Program dışa aktarma seçenekleri"
-                className="absolute left-0 sm:left-auto sm:right-0 z-30 mt-2 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-[#252d3d] dark:bg-[#11161f]"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setShowExportMenu(false);
-                    handleDownloadPrintableSchedule();
-                  }}
-                  className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-[#1a2230]"
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                  showExportMenu ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </GlassActionButton>
+            <AnimatePresence>
+              {showExportMenu && (
+                <motion.div
+                  role="menu"
+                  aria-label="Program dışa aktarma seçenekleri"
+                  initial={reduceMotion ? false : { opacity: 0, y: -6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={reduceMotion ? undefined : { opacity: 0, y: -4, scale: 0.97 }}
+                  transition={GLASS_SPRING}
+                  className="tc-glass-panel absolute left-0 z-30 mt-2 w-52 rounded-2xl p-1.5 shadow-2xl"
                 >
-                  <Download className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
-                  Programı İndir (HTML)
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setShowExportMenu(false);
-                    window.print();
-                  }}
-                  className="flex min-h-[40px] w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-[#1a2230]"
-                >
-                  <Printer className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
-                  Yazdır
-                </button>
-              </div>
-            )}
+                  <GlassInteractiveButton
+                    role="menuitem"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleDownloadPrintableSchedule();
+                    }}
+                    contentClassName="relative z-10 flex w-full items-center gap-2"
+                    className="flex min-h-[40px] w-full items-center rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-sky-50 dark:text-slate-100 dark:hover:bg-sky-950/50"
+                  >
+                    <Download className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                    Programı İndir (HTML)
+                  </GlassInteractiveButton>
+                  <GlassInteractiveButton
+                    role="menuitem"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      window.print();
+                    }}
+                    contentClassName="relative z-10 flex w-full items-center gap-2"
+                    className="flex min-h-[40px] w-full items-center rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-sky-50 dark:text-slate-100 dark:hover:bg-sky-950/50"
+                  >
+                    <Printer className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                    Yazdır
+                  </GlassInteractiveButton>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* Tek Bildirim Zili Açılır Menüsü (Hatırlatıcıları Aç + Hatırlatmayı Önizle) */}
           {(onToggleReminders || nudgePreview) && (
             <div ref={reminderMenuRef} className="relative">
-              <button
-                type="button"
+              <GlassActionButton
+                variant={remindersEnabled ? 'emerald' : 'secondary'}
+                iconOnly={reminderAlertsCount === 0}
+                size="md"
                 aria-expanded={showReminderMenu}
                 aria-haspopup="dialog"
                 aria-label="Bildirimler ve Hatırlatıcılar"
                 onClick={() => setShowReminderMenu((v) => !v)}
-                className={`relative inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
-                  remindersEnabled
-                    ? 'border-emerald-700 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200 dark:hover:bg-emerald-950/60'
-                    : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:bg-[#1a2230]'
-                }`}
               >
                 {remindersEnabled ? (
                   <Bell className="h-4 w-4" aria-hidden="true" />
@@ -911,217 +929,235 @@ export function WeeklyPlannerView({
                     {reminderAlertsCount}
                   </span>
                 )}
-              </button>
+              </GlassActionButton>
 
-              {showReminderMenu && (
-                <div
-                  role="dialog"
-                  aria-label="Akıllı Bildirimler ve Hatırlatıcılar"
-                  className="fixed left-3 right-3 top-28 sm:absolute sm:left-auto sm:right-0 sm:top-12 sm:w-80 z-40 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl space-y-3 dark:border-[#252d3d] dark:bg-[#11161f]"
-                >
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-2.5 dark:border-[#1f2633]">
-                    <p className="text-xs font-bold text-slate-900 dark:text-white">
-                      Akıllı Hatırlatıcılar
-                    </p>
-                    <span className="font-mono-tabular text-[11px] font-semibold text-sky-800 dark:text-sky-300">
-                      {reminderAlertsCount > 0 ? `${reminderAlertsCount} Bekleyen` : 'Güncel'}
-                    </span>
-                  </div>
+              <AnimatePresence>
+                {showReminderMenu && (
+                  <motion.div
+                    role="dialog"
+                    aria-label="Akıllı Bildirimler ve Hatırlatıcılar"
+                    initial={reduceMotion ? false : { opacity: 0, y: -6, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={reduceMotion ? undefined : { opacity: 0, y: -4, scale: 0.97 }}
+                    transition={GLASS_SPRING}
+                    className="tc-glass-panel fixed left-3 right-3 top-28 sm:absolute sm:left-0 sm:right-auto sm:top-12 sm:w-80 z-40 rounded-2xl p-4 shadow-2xl space-y-3"
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-200/80 pb-2.5 dark:border-sky-500/15">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white">
+                        Akıllı Hatırlatıcılar
+                      </p>
+                      <span className="font-mono-tabular text-[11px] font-semibold text-sky-800 dark:text-sky-300">
+                        {reminderAlertsCount > 0 ? `${reminderAlertsCount} Bekleyen` : 'Güncel'}
+                      </span>
+                    </div>
 
-                  {nudgePreview && (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-2 dark:border-[#1f2633] dark:bg-[#07090d]">
-                      <p className="font-semibold text-sky-800 dark:text-sky-300">
-                        15 Dk Öncesi Akıllı Hatırlatma
-                      </p>
-                      <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-                        {nudgePreview.body}
-                      </p>
-                      {onSendSampleNudge && (
-                        <button
-                          type="button"
+                    {nudgePreview && (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-3 text-xs space-y-2 dark:border-sky-500/15 dark:bg-[#040a14]">
+                        <p className="font-semibold text-sky-800 dark:text-sky-300">
+                          15 Dk Öncesi Akıllı Hatırlatma
+                        </p>
+                        <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                          {nudgePreview.body}
+                        </p>
+                        {onSendSampleNudge && (
+                          <GlassActionButton
+                            variant="secondary"
+                            size="sm"
+                            fullWidth
+                            onClick={() => {
+                              void onSendSampleNudge().then((res) => {
+                                setReminderNotice(res.message);
+                              });
+                            }}
+                          >
+                            Hatırlatmayı Önizle
+                          </GlassActionButton>
+                        )}
+                      </div>
+                    )}
+
+                    {onToggleReminders && (
+                      <div className="space-y-2">
+                        <GlassActionButton
+                          variant={remindersEnabled ? 'emerald' : 'primary'}
+                          size="md"
+                          fullWidth
                           onClick={() => {
-                            void onSendSampleNudge().then((res) => {
-                              setReminderNotice(res.message);
+                            setReminderNotice(null);
+                            if (!remindersEnabled && remindersSupported && reminderPermission === 'default') {
+                              setShowReminderExplain((v) => !v);
+                              return;
+                            }
+                            void onToggleReminders().then((res) => {
+                              if (!res.ok && res.reason) {
+                                setReminderNotice(res.reason);
+                              }
                             });
                           }}
-                          className="min-h-[36px] w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:bg-[#1a2230]"
                         >
-                          Hatırlatmayı Önizle
-                        </button>
-                      )}
-                    </div>
-                  )}
+                          {remindersEnabled ? (
+                            <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          {remindersEnabled ? 'Hatırlatıcılar Açık (Kapat)' : 'Hatırlatıcıları Aç'}
+                        </GlassActionButton>
 
-                  {onToggleReminders && (
-                    <div className="space-y-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReminderNotice(null);
-                          if (!remindersEnabled && remindersSupported && reminderPermission === 'default') {
-                            setShowReminderExplain((v) => !v);
-                            return;
-                          }
-                          void onToggleReminders().then((res) => {
-                            if (!res.ok && res.reason) {
-                              setReminderNotice(res.reason);
-                            }
-                          });
-                        }}
-                        className={`flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-                          remindersEnabled
-                            ? 'border-emerald-700 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200 dark:hover:bg-emerald-950/60'
-                            : 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900'
-                        }`}
-                      >
-                        {remindersEnabled ? (
-                          <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-                        ) : (
-                          <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                        {remindersEnabled ? 'Hatırlatıcılar Açık (Kapat)' : 'Hatırlatıcıları Aç'}
-                      </button>
-
-                      {showReminderExplain && !remindersEnabled && (
-                        <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3 text-xs space-y-2 dark:border-sky-500/35 dark:bg-sky-950/25">
-                          <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-                            Tarayıcı izni verdiğinde çalışma bloğundan 15 dakika önce nazik hatırlatma alırsın.
-                          </p>
-                          <div className="flex justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setShowReminderExplain(false)}
-                              className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200"
-                            >
-                              Vazgeç
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowReminderExplain(false);
-                                void onToggleReminders().then((res) => {
-                                  if (!res.ok && res.reason) {
-                                    setReminderNotice(res.reason);
-                                  }
-                                });
-                              }}
-                              className="min-h-[34px] rounded-lg bg-sky-800 px-3 py-1 text-xs font-semibold text-white hover:bg-sky-900"
-                            >
-                              İzin Ver ve Aç
-                            </button>
+                        {showReminderExplain && !remindersEnabled && (
+                          <div className="rounded-xl border border-sky-200 bg-sky-50/80 p-3 text-xs space-y-2 dark:border-sky-500/35 dark:bg-sky-950/25">
+                            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                              Tarayıcı izni verdiğinde çalışma bloğundan 15 dakika önce nazik hatırlatma alırsın.
+                            </p>
+                            <div className="flex justify-end gap-2">
+                              <GlassActionButton
+                                variant="secondary"
+                                size="xs"
+                                onClick={() => setShowReminderExplain(false)}
+                              >
+                                Vazgeç
+                              </GlassActionButton>
+                              <GlassActionButton
+                                variant="primary"
+                                size="xs"
+                                onClick={() => {
+                                  setShowReminderExplain(false);
+                                  void onToggleReminders().then((res) => {
+                                    if (!res.ok && res.reason) {
+                                      setReminderNotice(res.reason);
+                                    }
+                                  });
+                                }}
+                              >
+                                İzin Ver ve Aç
+                              </GlassActionButton>
+                            </div>
                           </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                        )}
+                      </div>
+                    )}
 
-                  {reminderNotice && (
-                    <p className="text-[11px] text-amber-800 dark:text-amber-300" role="status">
-                      {reminderNotice}
-                    </p>
-                  )}
-                </div>
-              )}
+                    {reminderNotice && (
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300" role="status">
+                        {reminderNotice}
+                      </p>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           )}
 
-          <button
-            type="button"
+          <GlassActionButton
+            variant="secondary"
+            size="md"
             aria-expanded={showAddForm}
             onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 dark:hover:bg-[#1a2230] transition-colors whitespace-nowrap shrink-0 min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             Tek Blok Ekle
-          </button>
-          <button
-            type="button"
+          </GlassActionButton>
+
+          <GlassActionButton
+            variant="sky"
+            size="md"
             onClick={() => setShowExamScannerModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#14304a] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
           >
             <ScanLine className="h-4 w-4" aria-hidden="true" />
             Takvim Tara (PDF/Foto)
-          </button>
-          <button
-            type="button"
+          </GlassActionButton>
+
+          <GlassActionButton
+            variant="primary"
+            size="md"
             aria-expanded={showPlanConfigDrawer}
             onClick={() => setShowPlanConfigDrawer(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
           >
             <Calendar className="h-4 w-4" aria-hidden="true" />
             Haftalık Program Oluştur
-          </button>
+          </GlassActionButton>
         </div>
-      </div>
+      </header>
 
-      {/* İnce, Tek Satırlık Tıklanabilir Durum Şeridi */}
-      <div
+      {/* Cam Özet Durum Kartı (Durum şeridi + aktif bölüm kapsülü) */}
+      <section
         role="region"
         aria-label="Özet durum şeridi"
-        className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-700 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-300 print:hidden"
+        className="tc-glass-summary-card rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 space-y-3 print:hidden"
       >
-        <button
-          type="button"
-          onClick={() => setActiveStatusDetail('blocks')}
-          className="font-mono-tabular font-semibold text-slate-900 hover:text-sky-700 dark:text-white dark:hover:text-sky-300 underline-offset-4 hover:underline min-h-[32px]"
-        >
-          {completedBlocksCount}/{blocks.length} Blok Tamamlandı
-        </button>
-        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-        <button
-          type="button"
-          onClick={() => setActiveStatusDetail('focus')}
-          className="font-mono-tabular font-semibold text-slate-900 hover:text-sky-700 dark:text-white dark:hover:text-sky-300 underline-offset-4 hover:underline min-h-[32px]"
-        >
-          {analysis.totalFocusedMinutes}/{profile.gunlukHedefDk} dk Odak
-        </button>
-        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-        <button
-          type="button"
-          onClick={() => setActiveStatusDetail('curriculum')}
-          className="font-mono-tabular font-semibold text-slate-900 hover:text-sky-700 dark:text-white dark:hover:text-sky-300 underline-offset-4 hover:underline min-h-[32px]"
-        >
-          %{curriculumProgress.completionPct} Müfredat
-        </button>
-        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-        <button
-          type="button"
-          onClick={() => setActiveStatusDetail('distraction')}
-          className="font-mono-tabular font-semibold text-slate-900 hover:text-sky-700 dark:text-white dark:hover:text-sky-300 underline-offset-4 hover:underline min-h-[32px]"
-        >
-          {analysis.totalDistractionWarnings} Dikkat Uyarısı
-        </button>
-        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-        <button
-          type="button"
-          onClick={() => setActiveStatusDetail('exams')}
-          className="font-mono-tabular font-semibold text-slate-900 hover:text-sky-700 dark:text-white dark:hover:text-sky-300 underline-offset-4 hover:underline min-h-[32px]"
-        >
-          {examCountdown.items.length} Sınav Takvimi
-        </button>
-        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-        <button
-          type="button"
-          onClick={() => setShowDailyCheckinModal(true)}
-          className="font-semibold text-sky-800 hover:text-sky-950 dark:text-sky-300 dark:hover:text-sky-200 underline-offset-4 hover:underline min-h-[32px]"
-        >
-          {todayCheckin ? `Check-in: ${todayCheckin.energyScore}/5` : 'Günlük Check-in'}
-        </button>
-      </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+          <GlassInteractiveButton
+            onClick={() => setActiveStatusDetail('blocks')}
+            contentClassName="relative z-10 inline-flex items-center"
+            className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+          >
+            {completedBlocksCount}/{blocks.length} Blok Tamamlandı
+          </GlassInteractiveButton>
+          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+          <GlassInteractiveButton
+            onClick={() => setActiveStatusDetail('focus')}
+            contentClassName="relative z-10 inline-flex items-center"
+            className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+          >
+            {analysis.totalFocusedMinutes}/{profile.gunlukHedefDk} dk Odak
+          </GlassInteractiveButton>
+          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+          <GlassInteractiveButton
+            onClick={() => setActiveStatusDetail('curriculum')}
+            contentClassName="relative z-10 inline-flex items-center"
+            className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+          >
+            %{curriculumProgress.completionPct} Müfredat
+          </GlassInteractiveButton>
+          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+          <GlassInteractiveButton
+            onClick={() => setActiveStatusDetail('distraction')}
+            contentClassName="relative z-10 inline-flex items-center"
+            className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+          >
+            {analysis.totalDistractionWarnings} Dikkat Uyarısı
+          </GlassInteractiveButton>
+          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+          <GlassInteractiveButton
+            onClick={() => setActiveStatusDetail('exams')}
+            contentClassName="relative z-10 inline-flex items-center"
+            className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+          >
+            {examCountdown.items.length} Sınav Takvimi
+          </GlassInteractiveButton>
+          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+          <GlassInteractiveButton
+            onClick={() => setShowDailyCheckinModal(true)}
+            contentClassName="relative z-10 inline-flex items-center"
+            className="rounded-lg px-2 py-1 font-semibold text-sky-700 hover:bg-sky-50 hover:text-sky-900 dark:text-sky-400 dark:hover:bg-sky-950/40 dark:hover:text-sky-200 min-h-[28px]"
+          >
+            {todayCheckin ? `Check-In: ${todayCheckin.energyScore}/5` : 'Günlük Check-in'}
+          </GlassInteractiveButton>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2 rounded-full border border-sky-200/90 bg-sky-50/90 px-3 py-1 text-[11px] font-semibold text-sky-900 dark:border-sky-500/30 dark:bg-[#091c34] dark:text-sky-100">
+            <span
+              className="h-2 w-2 rounded-full bg-sky-500 shadow-[0_0_8px_rgba(56,189,248,0.85)]"
+              aria-hidden="true"
+            />
+            Programım
+          </span>
+        </div>
+      </section>
 
       {checkinAdaptationNote && (
         <div
           role="status"
-          className="flex items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/75 px-4 py-2.5 text-xs text-sky-950 dark:border-sky-500/30 dark:bg-[#102538] dark:text-sky-100 print:hidden"
+          className="flex items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/80 px-4 py-3 text-xs text-sky-950 dark:border-sky-500/30 dark:bg-[#0d2239]/85 dark:text-sky-100 print:hidden"
         >
           <span>{checkinAdaptationNote}</span>
-          <button
-            type="button"
+          <GlassInteractiveButton
             onClick={() => setCheckinAdaptationNote(null)}
-            className="font-semibold underline underline-offset-2 shrink-0"
+            contentClassName="relative z-10 inline-flex items-center"
+            className="rounded-lg px-2 py-1 font-semibold underline underline-offset-2 shrink-0 hover:bg-sky-100/70 dark:hover:bg-sky-900/40"
           >
             Kapat
-          </button>
+          </GlassInteractiveButton>
         </div>
       )}
 
@@ -1141,11 +1177,11 @@ export function WeeklyPlannerView({
       {showCoachBanner && latestCoachLog && (
         <section
           aria-label="AI Koç önerisi"
-          className="rounded-xl border border-sky-200 bg-sky-50/70 p-6 dark:border-sky-500/30 dark:bg-sky-950/20"
+          className="tc-glass-panel rounded-2xl p-6"
         >
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="max-w-2xl">
-              <p className="text-xs font-semibold text-sky-900 dark:text-sky-300">
+              <p className="text-xs font-semibold text-sky-800 dark:text-sky-300">
                 AI Koç · Nazik Hatırlatma
               </p>
               <p className="mt-1.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
@@ -1153,247 +1189,255 @@ export function WeeklyPlannerView({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3 shrink-0">
-              <button
-                type="button"
+              <GlassActionButton
+                variant="primary"
+                size="md"
                 disabled={isRespondingCoach}
                 onClick={() => void handleAcceptCoachAndStart()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px] disabled:opacity-60"
               >
                 {isRespondingCoach && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 {latestCoachLog.onerilenSureDk ?? 25} dk Hafif Tekrara Başla
-              </button>
-              <button
-                type="button"
+              </GlassActionButton>
+              <GlassActionButton
+                variant="secondary"
+                size="md"
                 disabled={isRespondingCoach}
                 onClick={() => void handleDeferCoachSafe()}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px] disabled:opacity-60"
               >
                 Daha Sonra
-              </button>
-              <button
-                type="button"
+              </GlassActionButton>
+              <GlassActionButton
+                variant="sky"
+                size="md"
                 onClick={onOpenCoachTab}
-                className="inline-flex min-h-[40px] items-center px-1 text-xs font-semibold text-sky-900 dark:text-sky-300 underline-offset-4 hover:underline whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
               >
                 Analizi Gör
-              </button>
+              </GlassActionButton>
             </div>
           </div>
         </section>
       )}
 
-      {/* Bugün / Tüm Hafta geçiş anahtarı */}
+      {/* Bugün / Tüm Hafta cam kapsül geçiş anahtarı (@image ile 1:1) + AI Otopilot */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div
-          role="group"
-          aria-label="Blok görünüm filtresi"
-          className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 p-1 dark:border-[#1f2633] dark:bg-[#0d1017]"
-        >
-          {(
-            [
-              { id: 'today', label: 'Bugün' },
-              { id: 'week', label: 'Tüm Hafta' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              aria-pressed={filter === tab.id}
-              onClick={() => setFilter(tab.id)}
-              className={`min-h-[38px] rounded-full px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                filter === tab.id
-                  ? 'bg-white text-sky-900 shadow-xs dark:bg-[#102538] dark:text-sky-300'
-                  : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <GlassSegmentedControl<FilterMode>
+          roleMode="group"
+          ariaLabel="Blok görünüm filtresi"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { id: 'today', label: 'Bugün' },
+            { id: 'week', label: 'Tüm Hafta' },
+          ]}
+        />
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-3">
           {onApplyAutopilotPlan && (
-            <button
-              type="button"
+            <GlassActionButton
+              variant="emerald"
+              size="sm"
               onClick={() => setShowAutopilotModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 active:bg-emerald-200 dark:border-emerald-500/45 dark:bg-emerald-950/35 dark:text-emerald-200 dark:hover:bg-emerald-950/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 whitespace-nowrap shrink-0 min-h-[38px]"
             >
               <Sparkles className="h-4 w-4" aria-hidden="true" />
               Haftayı Yeniden Dengele (AI Otopilot)
-            </button>
+            </GlassActionButton>
           )}
-          <p className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+          <p className="font-mono-tabular text-xs font-medium text-slate-600 dark:text-slate-400">
             {filteredBlocks.length} çalışma bloğu
           </p>
         </div>
       </div>
 
-      {/* Çalışma blokları listesi */}
-      {groupedByDay.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-[#1f2633] dark:bg-[#0d1017]">
-          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-            {filter === 'today' ? 'Bugün için planlı çalışma bloğu yok' : 'Bu görünümde henüz çalışma bloğu yok'}
-          </h2>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-            Tek tıkla yeni blok ekleyebilir, tüm haftayı görüntüleyebilir veya yerel kural motoruyla otomatik program üretebilirsin.
-          </p>
-          <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-            {filter === 'today' && blocks.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setFilter('week')}
-                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:bg-[#1a2230]"
+      {/* Çalışma blokları listesi / Cam Boş Durum Kartı */}
+        {groupedByDay.length === 0 ? (
+          <motion.div
+            key={`empty-${filter}`}
+            initial={reduceMotion ? false : { opacity: 0, y: 8, scale: 0.992 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={GLASS_SPRING}
+            className="tc-glass-panel rounded-2xl px-6 py-12 sm:px-10 sm:py-14 text-center"
+          >
+            <h2 className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white">
+              Programım ·{' '}
+              {filter === 'today'
+                ? 'Bugün için planlı çalışma bloğu yok'
+                : 'Bu görünümde henüz çalışma bloğu yok'}
+            </h2>
+            <p className="mx-auto mt-2.5 max-w-xl text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              Tek tıkla yeni blok ekleyebilir, tüm haftayı görüntüleyebilir veya yapay zeka destekli otomatik program asistanını kullanabilirsin.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <GlassActionButton
+                variant="primary"
+                size="md"
+                onClick={() => setShowAddForm(true)}
               >
-                Tüm Haftayı Göster ({blocks.length})
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowAddForm(true)}
-              className="min-h-[40px] rounded-lg bg-sky-800 px-5 py-2.5 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
-            >
-              + Tek Blok Ekle
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-6">
-          {groupedByDay.map(([dayKey, group]) => (
-            <section
-              key={dayKey}
-              className="rounded-xl border border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#0d1017]"
-            >
-              <div className="border-b border-slate-100 px-5 py-3.5 dark:border-[#1f2633]">
-                <h2 className="font-display text-sm font-semibold capitalize text-slate-900 dark:text-white">
-                  {group.label}
-                </h2>
-              </div>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Tek Blok Ekle
+              </GlassActionButton>
+              {filter === 'today' && blocks.length > 0 && (
+                <GlassActionButton
+                  variant="secondary"
+                  size="md"
+                  onClick={() => setFilter('week')}
+                >
+                  Tüm Haftayı Göster ({blocks.length})
+                </GlassActionButton>
+              )}
+              <GlassActionButton
+                variant="secondary"
+                size="md"
+                onClick={onOpenCoachTab}
+              >
+                <Sparkles className="h-4 w-4 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+                AI Koç ile Planla
+              </GlassActionButton>
+            </div>
+          </motion.div>
+        ) : (
+          <motion.div
+            key={`list-${filter}`}
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={GLASS_SPRING}
+            className="space-y-5"
+          >
+            {groupedByDay.map(([dayKey, group]) => (
+              <section
+                key={dayKey}
+                className="tc-glass-panel rounded-2xl overflow-hidden"
+              >
+                <div className="border-b border-slate-200/80 px-5 py-3.5 dark:border-sky-500/15">
+                  <h2 className="font-display text-sm font-bold capitalize text-slate-900 dark:text-white">
+                    {group.label}
+                  </h2>
+                </div>
 
-              <div className="divide-y divide-slate-100 dark:divide-[#1f2633]">
-                {group.items.map((block) => {
-                  const isDone = block.durum === 'tamamlandi';
-                  const isMenuOpen = openBlockMenuId === block.blockId;
+                <div className="divide-y divide-slate-200/70 dark:divide-sky-500/10">
+                  {group.items.map((block) => {
+                    const isDone = block.durum === 'tamamlandi';
+                    const isMenuOpen = openBlockMenuId === block.blockId;
 
-                  return (
-                    <div
-                      key={block.blockId}
-                      className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                            {block.dersAdi}
-                          </h3>
-                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
-                            ·
-                          </span>
-                          <span className="font-mono-tabular text-xs font-semibold text-slate-600 dark:text-slate-300">
-                            {formatTime24h(block.baslangicZamani)} · {block.sureDk} dk
-                          </span>
-                          {isDone && (
+                    return (
+                      <div
+                        key={block.blockId}
+                        className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between transition-colors hover:bg-slate-50/70 dark:hover:bg-sky-950/20"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                              {block.dersAdi}
+                            </h3>
+                            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                              ·
+                            </span>
+                            <span className="font-mono-tabular text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              {formatTime24h(block.baslangicZamani)} · {block.sureDk} dk
+                            </span>
+                            {isDone && (
+                              <>
+                                <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                                  ·
+                                </span>
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Tamamlandı
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                            {block.konuNotu || 'Konu çalışması ve soru çözümü'}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                          {!isDone && (
                             <>
-                              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
-                                ·
-                              </span>
-                              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                Tamamlandı
-                              </span>
+                              <GlassActionButton
+                                variant="emerald"
+                                size="sm"
+                                onClick={() => setMicroStartBlock(block)}
+                              >
+                                <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                                2 Dk ile Başla
+                              </GlassActionButton>
+                              <GlassActionButton
+                                variant="primary"
+                                size="sm"
+                                onClick={() => onStartFocus(block)}
+                              >
+                                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                                Odaklan
+                              </GlassActionButton>
                             </>
                           )}
-                        </div>
-
-                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                          {block.konuNotu || 'Konu çalışması ve soru çözümü'}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
-                        {!isDone && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setMicroStartBlock(block)}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-700 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-500/45 dark:bg-emerald-950/35 dark:text-emerald-200 dark:hover:bg-emerald-950/60 whitespace-nowrap shrink-0 min-h-[40px]"
+                          <div data-block-action-menu className="relative">
+                            <GlassActionButton
+                              variant="secondary"
+                              iconOnly
+                              aria-expanded={isMenuOpen}
+                              aria-haspopup="menu"
+                              aria-label={`${block.dersAdi} blok işlemleri`}
+                              onClick={() =>
+                                setOpenBlockMenuId((prev) =>
+                                  prev === block.blockId ? null : block.blockId
+                                )
+                              }
                             >
-                              <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-                              2 Dk ile Başla
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onStartFocus(block)}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
-                            >
-                              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                              Odaklan
-                            </button>
-                          </>
-                        )}
-                        <div data-block-action-menu className="relative">
-                          <button
-                            type="button"
-                            aria-expanded={isMenuOpen}
-                            aria-haspopup="menu"
-                            aria-label={`${block.dersAdi} blok işlemleri`}
-                            onClick={() =>
-                              setOpenBlockMenuId((prev) =>
-                                prev === block.blockId ? null : block.blockId
-                              )
-                            }
-                            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:border-[#252d3d] dark:text-slate-300 dark:hover:bg-[#1a2230] dark:hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
-                          >
-                            {deletingBlockId === block.blockId ? (
-                              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                            ) : (
-                              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-                            )}
-                          </button>
+                              {deletingBlockId === block.blockId ? (
+                                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                              )}
+                            </GlassActionButton>
 
-                          {isMenuOpen && (
-                            <div
-                              role="menu"
-                              aria-label={`${block.dersAdi} seçenekleri`}
-                              className="absolute right-0 top-11 z-30 w-40 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-[#252d3d] dark:bg-[#11161f]"
-                            >
-                              {onUpdateBlock && (
-                                <button
-                                  type="button"
+                            {isMenuOpen && (
+                              <div
+                                role="menu"
+                                aria-label={`${block.dersAdi} seçenekleri`}
+                                className="tc-glass-panel absolute right-0 top-11 z-30 w-40 rounded-2xl p-1.5 shadow-2xl"
+                              >
+                                {onUpdateBlock && (
+                                  <GlassInteractiveButton
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setOpenBlockMenuId(null);
+                                      openEditModal(block);
+                                    }}
+                                    contentClassName="relative z-10 flex w-full items-center gap-2"
+                                    className="flex min-h-[38px] w-full items-center rounded-xl px-3 py-1.5 text-left text-xs font-semibold text-slate-800 hover:bg-sky-50 dark:text-slate-100 dark:hover:bg-sky-950/50"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                                    Düzenle
+                                  </GlassInteractiveButton>
+                                )}
+                                <GlassInteractiveButton
                                   role="menuitem"
+                                  disabled={deletingBlockId === block.blockId}
                                   onClick={() => {
                                     setOpenBlockMenuId(null);
-                                    openEditModal(block);
+                                    setPendingDeleteBlock(block);
                                   }}
-                                  className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-[#1a2230]"
+                                  contentClassName="relative z-10 flex w-full items-center gap-2"
+                                  className="flex min-h-[38px] w-full items-center rounded-xl px-3 py-1.5 text-left text-xs font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40"
                                 >
-                                  <Pencil className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
-                                  Düzenle
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                role="menuitem"
-                                disabled={deletingBlockId === block.blockId}
-                                onClick={() => {
-                                  setOpenBlockMenuId(null);
-                                  setPendingDeleteBlock(block);
-                                }}
-                                className="flex min-h-[38px] w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-semibold text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40 disabled:opacity-50"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                Sil
-                              </button>
-                            </div>
-                          )}
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Sil
+                                </GlassInteractiveButton>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-        </div>
-      )}
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </motion.div>
+        )}
 
       {/* Sağdan Açılan Haftalık Program Oluştur Çekmecesi (Drawer) */}
       {showPlanConfigDrawer && (
@@ -1411,7 +1455,7 @@ export function WeeklyPlannerView({
             noValidate
             onSubmit={handlePlanConfigSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-full max-w-2xl flex-col overflow-y-auto border-l border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+            className="tc-glass-panel flex h-full w-full max-w-2xl flex-col overflow-y-auto shadow-2xl"
           >
             <div className="h-[2px] w-full shrink-0 bg-sky-500" aria-hidden="true" />
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
@@ -1421,15 +1465,15 @@ export function WeeklyPlannerView({
               >
                 Haftalık Program Oluştur
               </h2>
-              <button
-                type="button"
+              <GlassActionButton
+                variant="secondary"
+                iconOnly
                 disabled={isSubmittingConfig}
                 onClick={() => setShowPlanConfigDrawer(false)}
                 aria-label="Haftalık program oluşturma çekmecesini kapat"
-                className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:bg-[#1a2230] dark:hover:text-white"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              </GlassActionButton>
             </div>
 
             <div className="flex-1 space-y-6 p-5">
@@ -1451,19 +1495,15 @@ export function WeeklyPlannerView({
                     {DAY_NAMES.map((name, idx) => {
                       const selected = musaitGunler.includes(idx);
                       return (
-                        <button
+                        <GlassActionButton
                           key={name}
-                          type="button"
+                          variant={selected ? 'primary' : 'secondary'}
+                          size="sm"
                           aria-pressed={selected}
                           onClick={() => toggleDay(idx)}
-                          className={`rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                            selected
-                              ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950 dark:border-sky-400 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#14304a]'
-                              : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:border-slate-500'
-                          }`}
                         >
                           {name}
-                        </button>
+                        </GlassActionButton>
                       );
                     })}
                   </div>
@@ -1504,14 +1544,14 @@ export function WeeklyPlannerView({
                   <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
                     Dersler ve Haftalık Saat Hedefleri
                   </h3>
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="secondary"
+                    size="sm"
                     onClick={addSubject}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                   >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     Ders Ekle
-                  </button>
+                  </GlassActionButton>
                 </div>
 
                 <div className="space-y-3">
@@ -1593,15 +1633,15 @@ export function WeeklyPlannerView({
                         </select>
                       </div>
                       <div className="sm:col-span-1 flex justify-end">
-                        <button
-                          type="button"
+                        <GlassActionButton
+                          variant="secondary"
+                          iconOnly
                           aria-label={`${subj.dersAdi} dersini kaldır`}
                           onClick={() => removeSubject(idx)}
                           disabled={dersler.length <= 1}
-                          className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-red-800 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300 dark:hover:text-red-300 disabled:opacity-40"
                         >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </button>
+                          <Trash2 className="h-4 w-4 text-red-600 dark:text-red-400" aria-hidden="true" />
+                        </GlassActionButton>
                       </div>
                     </div>
                   ))}
@@ -1657,24 +1697,25 @@ export function WeeklyPlannerView({
             </div>
 
             <div className="flex justify-end gap-2.5 border-t border-slate-200 px-5 py-4 dark:border-[#1f2633]">
-              <button
-                type="button"
+              <GlassActionButton
+                variant="secondary"
+                size="md"
                 disabled={isSubmittingConfig}
                 onClick={() => setShowPlanConfigDrawer(false)}
-                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
               >
                 İptal
-              </button>
-              <button
+              </GlassActionButton>
+              <GlassActionButton
                 type="submit"
+                variant="primary"
+                size="md"
                 disabled={isBusy || isSubmittingConfig}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-sky-800 px-5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 disabled:opacity-60 min-h-[40px]"
               >
                 {(isBusy || isSubmittingConfig) && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 {isBusy || isSubmittingConfig
                   ? 'Program Oluşturuluyor...'
                   : 'Kaydet ve Haftalık Programı Oluştur'}
-              </button>
+              </GlassActionButton>
             </div>
           </form>
         </div>
@@ -1695,22 +1736,22 @@ export function WeeklyPlannerView({
             noValidate
             onSubmit={handleEditSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+            className="tc-glass-panel w-full max-w-md overflow-hidden rounded-2xl shadow-2xl"
           >
             <div className="h-[2px] w-full bg-sky-500" />
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
               <h2 id="edit-block-modal-title" className="font-display text-base font-semibold text-slate-900 dark:text-white">
                 Çalışma Bloğunu Düzenle
               </h2>
-              <button
-                type="button"
+              <GlassActionButton
+                variant="secondary"
+                iconOnly
                 disabled={isSavingEdit}
                 onClick={() => setEditingBlock(null)}
                 aria-label="Düzenleme penceresini kapat"
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:text-white"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              </GlassActionButton>
             </div>
 
             <div className="space-y-4 p-5">
@@ -1775,22 +1816,23 @@ export function WeeklyPlannerView({
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="secondary"
+                  size="md"
                   disabled={isSavingEdit}
                   onClick={() => setEditingBlock(null)}
-                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                 >
                   İptal
-                </button>
-                <button
+                </GlassActionButton>
+                <GlassActionButton
                   type="submit"
+                  variant="primary"
+                  size="md"
                   disabled={isSavingEdit}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-60"
                 >
                   {isSavingEdit && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                   {isSavingEdit ? 'Kaydediliyor...' : 'Değişiklikleri Kaydet'}
-                </button>
+                </GlassActionButton>
               </div>
             </div>
           </form>
@@ -1842,7 +1884,7 @@ export function WeeklyPlannerView({
             noValidate
             onSubmit={handleAddSubmit}
             onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-full max-w-md flex-col overflow-y-auto border-l border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+            className="tc-glass-panel flex h-full w-full max-w-md flex-col overflow-y-auto shadow-2xl"
           >
             <div className="h-[2px] w-full shrink-0 bg-sky-500" aria-hidden="true" />
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
@@ -1852,15 +1894,15 @@ export function WeeklyPlannerView({
               >
                 Bugün İçin Yeni Çalışma Bloğu Ekle
               </h2>
-              <button
-                type="button"
+              <GlassActionButton
+                variant="secondary"
+                iconOnly
                 disabled={isSubmittingBlock}
                 onClick={() => setShowAddForm(false)}
                 aria-label="Blok ekleme çekmecesini kapat"
-                className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:bg-[#1a2230] dark:hover:text-white"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              </GlassActionButton>
             </div>
 
             <div className="flex-1 space-y-4 p-5">
@@ -1869,16 +1911,17 @@ export function WeeklyPlannerView({
                   <strong className="font-semibold">Dikkat Röntgeni Önerisi:</strong>{' '}
                   {idealBlockRecommendation.bannerText}
                 </span>
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="primary"
+                  size="xs"
                   onClick={() => {
                     setSureDk(idealBlockRecommendation.sureDk);
                     setRecommendedMolaDk(idealBlockRecommendation.molaDk);
                   }}
-                  className="min-h-[36px] self-start rounded-lg bg-sky-800 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-900"
+                  className="self-start"
                 >
                   Öneriyi Uygula ({idealBlockRecommendation.sureDk} dk)
-                </button>
+                </GlassActionButton>
               </div>
 
               {formError && (
@@ -1989,22 +2032,23 @@ export function WeeklyPlannerView({
             </div>
 
             <div className="flex justify-end gap-2.5 border-t border-slate-200 px-5 py-4 dark:border-[#1f2633]">
-              <button
-                type="button"
+              <GlassActionButton
+                variant="secondary"
+                size="md"
                 disabled={isSubmittingBlock}
                 onClick={() => setShowAddForm(false)}
-                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#1a2230] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
               >
                 İptal
-              </button>
-              <button
+              </GlassActionButton>
+              <GlassActionButton
                 type="submit"
+                variant="primary"
+                size="md"
                 disabled={isSubmittingBlock}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60"
               >
                 {isSubmittingBlock && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 {isSubmittingBlock ? 'Kaydediliyor...' : 'Bloğu Kaydet'}
-              </button>
+              </GlassActionButton>
             </div>
           </form>
         </div>
@@ -2021,7 +2065,7 @@ export function WeeklyPlannerView({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]"
+            className="tc-glass-panel w-full max-w-lg overflow-hidden rounded-2xl shadow-2xl"
           >
             <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
@@ -2035,14 +2079,14 @@ export function WeeklyPlannerView({
                 {activeStatusDetail === 'distraction' && 'Dikkat Uyarıları & Ritim Röntgeni'}
                 {activeStatusDetail === 'exams' && 'Sınav Takvimi & Geri Sayım'}
               </h2>
-              <button
-                type="button"
+              <GlassActionButton
+                variant="secondary"
+                iconOnly
                 onClick={() => setActiveStatusDetail(null)}
                 aria-label="Detay penceresini kapat"
-                className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:bg-[#1a2230] dark:hover:text-white"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              </GlassActionButton>
             </div>
 
             <div className="p-5 space-y-4">
@@ -2069,26 +2113,26 @@ export function WeeklyPlannerView({
                     </div>
                   </div>
                   <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
+                    <GlassActionButton
+                      variant="secondary"
+                      size="sm"
                       onClick={() => {
                         setFilter('week');
                         setActiveStatusDetail(null);
                       }}
-                      className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:bg-[#1a2230]"
                     >
                       Tüm Haftayı Gör
-                    </button>
-                    <button
-                      type="button"
+                    </GlassActionButton>
+                    <GlassActionButton
+                      variant="primary"
+                      size="sm"
                       onClick={() => {
                         setActiveStatusDetail(null);
                         setShowAddForm(true);
                       }}
-                      className="min-h-[38px] rounded-lg bg-sky-800 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-900"
                     >
                       + Tek Blok Ekle
-                    </button>
+                    </GlassActionButton>
                   </div>
                 </>
               )}
@@ -2142,16 +2186,16 @@ export function WeeklyPlannerView({
                   </div>
                   {onOpenCurriculum && (
                     <div className="flex justify-end">
-                      <button
-                        type="button"
+                      <GlassActionButton
+                        variant="primary"
+                        size="sm"
                         onClick={() => {
                           setActiveStatusDetail(null);
                           onOpenCurriculum();
                         }}
-                        className="min-h-[38px] rounded-lg bg-sky-800 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-900"
                       >
                         Müfredat Haritasına Git
-                      </button>
+                      </GlassActionButton>
                     </div>
                   )}
                 </>
@@ -2184,16 +2228,16 @@ export function WeeklyPlannerView({
                         </span>
                       )}
                     </div>
-                    <button
-                      type="button"
+                    <GlassActionButton
+                      variant="secondary"
+                      size="xs"
                       onClick={() => {
                         setShowExamForm((v) => !v);
                         setExamFormError(null);
                       }}
-                      className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                     >
                       {showExamForm ? 'Vazgeç' : '+ Sınav Tarihi Ekle'}
-                    </button>
+                    </GlassActionButton>
                   </div>
 
                   {showExamForm && (
@@ -2257,12 +2301,14 @@ export function WeeklyPlannerView({
                           <option value="okul_yazilisi">Yazılı</option>
                           <option value="deneme">Deneme</option>
                         </select>
-                        <button
+                        <GlassActionButton
                           type="submit"
-                          className="min-h-[38px] rounded-lg bg-sky-800 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-900 shrink-0"
+                          variant="primary"
+                          size="xs"
+                          className="shrink-0"
                         >
                           Ekle
-                        </button>
+                        </GlassActionButton>
                       </div>
                     </form>
                   )}
@@ -2292,8 +2338,7 @@ export function WeeklyPlannerView({
                             </span>
                             {ev.tur !== 'resmi_sinav' && (
                               <>
-                                <button
-                                  type="button"
+                                <GlassInteractiveButton
                                   disabled={isSubmittingBlock}
                                   onClick={() =>
                                     void handleQuickSubjectBlock(
@@ -2301,18 +2346,19 @@ export function WeeklyPlannerView({
                                       `Sınav Haftası Hazırlığı: ${ev.baslik}`
                                     )
                                   }
-                                  className="min-h-[32px] text-[11px] font-semibold text-sky-800 hover:underline dark:text-sky-300"
+                                  contentClassName="relative z-10 inline-flex items-center"
+                                  className="rounded-lg px-2 py-1 min-h-[32px] text-[11px] font-semibold text-sky-800 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-sky-950/40"
                                 >
                                   + Blok
-                                </button>
-                                <button
-                                  type="button"
+                                </GlassInteractiveButton>
+                                <GlassInteractiveButton
                                   onClick={() => onDeleteExamEvent(ev.id)}
                                   aria-label={`${ev.baslik} tarihini sil`}
-                                  className="min-h-[32px] text-[11px] text-slate-500 hover:text-red-700 dark:text-slate-400"
+                                  contentClassName="relative z-10 inline-flex items-center"
+                                  className="rounded-lg px-2 py-1 min-h-[32px] text-[11px] text-slate-500 hover:bg-red-50 hover:text-red-700 dark:text-slate-400 dark:hover:bg-red-950/35 dark:hover:text-red-300"
                                 >
                                   Sil
-                                </button>
+                                </GlassInteractiveButton>
                               </>
                             )}
                           </div>

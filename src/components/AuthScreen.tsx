@@ -12,6 +12,11 @@ import { KVKK_DISCLOSURE_ITEMS } from '../utils/security';
 import { type VisionModuleId } from '../utils/visionPreview';
 import { validateForgotPasswordPrefill } from '../utils/formValidation';
 import { LandingInteractiveShowcase } from './LandingInteractiveShowcase';
+import {
+  GlassActionButton,
+  GlassInteractiveButton,
+  GlassSegmentedControl,
+} from './GlassMotionControls';
 import { ThemeA11yControls } from './ThemeA11yControls';
 
 const HEADER_MODULES: Array<{ id: VisionModuleId; label: string }> = [
@@ -274,38 +279,20 @@ export function AuthScreen({
             </span>
           </div>
 
-          <nav
-            aria-label="Temel Özellik Modülleri"
-            className={`hidden lg:flex items-center gap-1 rounded-full border p-1 ${
-              isDark ? 'border-[#1f2633] bg-[#0d1017]' : 'border-slate-200 bg-slate-100'
-            }`}
-          >
-            {HEADER_MODULES.map((mod) => {
-              const active = activeModule === mod.id;
-              return (
-                <button
-                  key={mod.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveModule(mod.id);
-                    const target = document.getElementById('pedagogical-preview');
-                    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }}
-                  className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[34px] ${
-                    active
-                      ? isDark
-                        ? 'bg-[#102538] text-sky-300'
-                        : 'bg-white text-sky-900 shadow-xs'
-                      : isDark
-                      ? 'text-slate-300 hover:text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {mod.label}
-                </button>
-              );
-            })}
-          </nav>
+          <div className="hidden lg:block">
+            <GlassSegmentedControl
+              ariaLabel="Temel Özellik Modülleri"
+              roleMode="tablist"
+              size="sm"
+              value={activeModule}
+              onChange={(modId) => {
+                setActiveModule(modId);
+                const target = document.getElementById('pedagogical-preview');
+                target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              options={HEADER_MODULES}
+            />
+          </div>
 
           <ThemeA11yControls />
         </div>
@@ -395,48 +382,29 @@ export function AuthScreen({
 
           {/* Sağ (Mobilde üst): Rol bazlı giriş/kayıt formu */}
           <div className="order-first lg:order-last lg:col-span-6">
-            <div className={`overflow-hidden rounded-xl border ${cardBg}`}>
+            <div className="tc-glass-panel overflow-hidden rounded-2xl">
               <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
               <div className="p-5 sm:p-8">
                 {/* 1. Rol seçici */}
-                <div
-                  role="tablist"
-                  aria-label="Hesap rolü seçimi"
-                  className={`grid grid-cols-1 gap-1 rounded-lg border p-1 sm:grid-cols-3 ${
-                    isDark ? 'border-[#1f2633] bg-[#07090d]' : 'border-slate-200 bg-slate-100'
-                  }`}
-                >
-                  {ROLE_OPTIONS.map((role) => {
-                    const active = selectedRole === role.id;
-                    return (
-                      <button
-                        key={role.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => {
-                          setSelectedRole(role.id);
-                          clearAuthMessages();
-                        }}
-                        className={`rounded-md px-2 py-2 text-xs font-semibold transition-colors whitespace-nowrap min-h-[40px] ${
-                          active
-                            ? isDark
-                              ? 'border border-sky-500/50 bg-[#11161f] text-sky-300'
-                              : 'bg-white text-slate-900 shadow-xs'
-                            : isDark
-                            ? 'text-slate-400 hover:text-slate-200'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {role.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <GlassSegmentedControl
+                  ariaLabel="Hesap rolü seçimi"
+                  roleMode="tablist"
+                  layout="grid-3"
+                  size="sm"
+                  value={selectedRole}
+                  onChange={(roleId) => {
+                    setSelectedRole(roleId);
+                    clearAuthMessages();
+                  }}
+                  options={ROLE_OPTIONS.map((role) => ({
+                    id: role.id,
+                    label: role.label,
+                  }))}
+                />
 
                 {/* Giriş / Kayıt sekmesi */}
                 <div
-                  className={`mt-5 flex items-start justify-between gap-4 border-b pb-3.5 ${
+                  className={`mt-5 flex flex-wrap items-center justify-between gap-3 border-b pb-3.5 ${
                     isDark ? 'border-slate-800' : 'border-slate-100'
                   }`}
                 >
@@ -447,40 +415,21 @@ export function AuthScreen({
                     <p className={`mt-0.5 text-xs ${mutedText}`}>{activeRoleMeta.subtitle}</p>
                   </div>
 
-                  <div className="flex items-center gap-1 text-xs shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthTab('login');
-                        clearAuthMessages();
-                      }}
-                      className={`min-h-[40px] px-2 font-semibold ${
-                        authTab === 'login'
-                          ? `${isDark ? 'text-sky-400' : 'text-sky-800'} underline underline-offset-4`
-                          : mutedText
-                      }`}
-                    >
-                      Giriş Yap
-                    </button>
-                    <span aria-hidden="true" className="text-slate-500">
-                      /
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthTab('register');
-                        setShowResetBox(false);
-                        clearAuthMessages();
-                      }}
-                      className={`min-h-[40px] px-2 font-semibold ${
-                        authTab === 'register'
-                          ? `${isDark ? 'text-sky-400' : 'text-sky-800'} underline underline-offset-4`
-                          : mutedText
-                      }`}
-                    >
-                      Kayıt Ol
-                    </button>
-                  </div>
+                  <GlassSegmentedControl
+                    ariaLabel="Giriş veya kayıt seçimi"
+                    roleMode="tablist"
+                    size="xs"
+                    value={authTab}
+                    onChange={(tab) => {
+                      setAuthTab(tab);
+                      if (tab === 'register') setShowResetBox(false);
+                      clearAuthMessages();
+                    }}
+                    options={[
+                      { id: 'login', label: 'Giriş Yap' },
+                      { id: 'register', label: 'Kayıt Ol' },
+                    ]}
+                  />
                 </div>
 
                 {activeError && (
@@ -529,28 +478,26 @@ export function AuthScreen({
                       />
                     </div>
                     <div className="flex items-center gap-2">
-                      <button
+                      <GlassActionButton
                         type="submit"
+                        variant="primary"
+                        size="lg"
+                        className="flex-1"
                         disabled={effectiveBusy}
-                        className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 transition-colors min-h-[44px]"
                       >
                         {effectiveBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                         {effectiveBusy ? 'Gönderiliyor...' : 'Sıfırlama Bağlantısı Gönder'}
-                      </button>
-                      <button
-                        type="button"
+                      </GlassActionButton>
+                      <GlassActionButton
+                        variant="secondary"
+                        size="lg"
                         onClick={() => {
                           setShowResetBox(false);
                           clearAuthMessages();
                         }}
-                        className={`rounded-lg border px-4 py-2.5 text-xs font-semibold min-h-[44px] ${
-                          isDark
-                            ? 'border-slate-700 text-slate-300 hover:bg-slate-800'
-                            : 'border-slate-300 text-slate-700 hover:bg-slate-50'
-                        }`}
                       >
                         İptal
-                      </button>
+                      </GlassActionButton>
                     </div>
                   </form>
                 ) : (
@@ -640,8 +587,8 @@ export function AuthScreen({
                           Şifre
                         </label>
                         {authTab === 'login' && onPasswordReset && (
-                          <button
-                            type="button"
+                          <GlassInteractiveButton
+                            contentClassName="relative z-10 inline-flex items-center"
                             onClick={() => {
                               const check = validateForgotPasswordPrefill(email);
                               if (!check.ok) {
@@ -658,12 +605,12 @@ export function AuthScreen({
                               setShowResetBox(true);
                               clearAuthMessages();
                             }}
-                            className={`min-h-[40px] px-1 text-xs font-medium hover:underline ${
+                            className={`min-h-[40px] rounded px-1.5 text-xs font-medium hover:underline ${
                               isDark ? 'text-sky-400' : 'text-sky-800'
                             }`}
                           >
                             Şifremi Unuttum
-                          </button>
+                          </GlassInteractiveButton>
                         )}
                       </div>
                       <div className="relative mt-1">
@@ -678,18 +625,19 @@ export function AuthScreen({
                           placeholder="En az 6 karakter"
                           className={`w-full min-h-[40px] rounded-lg border px-3 py-2 pr-12 text-sm focus:outline-none ${inputClasses}`}
                         />
-                        <button
-                          type="button"
+                        <GlassInteractiveButton
+                          hoverY={0}
+                          contentClassName="relative z-10 flex items-center justify-center"
                           onClick={() => setShowPassword((prev) => !prev)}
                           aria-label={showPassword ? 'Şifreyi gizle' : 'Şifreyi göster'}
-                          className={`absolute inset-y-0 right-0 flex min-w-[44px] items-center justify-center px-3 ${mutedText}`}
+                          className={`!absolute inset-y-0 right-0 flex min-w-[44px] items-center justify-center rounded-r-lg px-3 ${mutedText}`}
                         >
                           {showPassword ? (
                             <EyeOff className="h-4 w-4" aria-hidden="true" />
                           ) : (
                             <Eye className="h-4 w-4" aria-hidden="true" />
                           )}
-                        </button>
+                        </GlassInteractiveButton>
                       </div>
                     </div>
 
@@ -737,25 +685,27 @@ export function AuthScreen({
                               6698 sayılı KVKK kapsamında kişisel verilerimin çalışma planlama,
                               odak takibi ve rol bazlı paylaşım sınırları dahilinde işlenmesini
                               onaylıyorum.{' '}
-                              <button
-                                type="button"
+                              <GlassInteractiveButton
+                                contentClassName="relative z-10 inline-flex items-center"
                                 onClick={() => setShowKvkkModal(true)}
-                                className={`inline-flex min-h-[40px] items-center font-semibold underline underline-offset-2 ${
+                                className={`inline-flex min-h-[40px] items-center rounded px-1 font-semibold underline underline-offset-2 ${
                                   isDark ? 'text-sky-300' : 'text-sky-800'
                                 }`}
                               >
                                 Aydınlatma Metnini Oku
-                              </button>
+                              </GlassInteractiveButton>
                             </label>
                           </div>
                         </div>
                       </>
                     )}
 
-                    <button
+                    <GlassActionButton
                       type="submit"
+                      variant="primary"
+                      size="lg"
+                      fullWidth
                       disabled={effectiveBusy}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-sky-800 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 transition-colors min-h-[44px]"
                     >
                       {effectiveBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                       {effectiveBusy
@@ -763,7 +713,7 @@ export function AuthScreen({
                         : authTab === 'login'
                         ? 'E-posta ile Giriş Yap'
                         : 'Kayıt Ol ve Başla'}
-                    </button>
+                    </GlassActionButton>
                   </form>
                 )}
 
@@ -773,32 +723,29 @@ export function AuthScreen({
                   <div className={`h-px flex-1 ${isDark ? 'bg-[#1f2633]' : 'bg-slate-200'}`} />
                 </div>
 
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="secondary"
+                  size="lg"
+                  fullWidth
                   disabled={effectiveBusy}
                   onClick={() => void handleGoogleClick()}
-                  className={`w-full flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-semibold transition-colors disabled:opacity-60 min-h-[44px] ${
-                    isDark
-                      ? 'border-[#252d3d] bg-[#07090d] text-slate-100 hover:bg-[#161c28]'
-                      : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
-                  }`}
                 >
                   Google ile Giriş Yap
-                </button>
+                </GlassActionButton>
 
                 <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-relaxed ${mutedText}`}>
                   <p>
                     E-posta ve Google ile giriş güvenli oturum doğrulamasıyla işlenir; AI anahtarları sunucuda şifrelenir.
                   </p>
-                  <button
-                    type="button"
+                  <GlassInteractiveButton
+                    contentClassName="relative z-10 inline-flex items-center"
                     onClick={() => setShowKvkkModal(true)}
-                    className={`inline-flex min-h-[40px] items-center font-semibold underline underline-offset-2 shrink-0 ${
+                    className={`inline-flex min-h-[40px] items-center rounded px-1 font-semibold underline underline-offset-2 shrink-0 ${
                       isDark ? 'text-sky-300' : 'text-sky-800'
                     }`}
                   >
                     KVKK ve Gizlilik İlkeleri
-                  </button>
+                  </GlassInteractiveButton>
                 </div>
               </div>
             </div>
@@ -823,10 +770,8 @@ export function AuthScreen({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-2xl border p-6 space-y-4 shadow-xl ${
-              isDark
-                ? 'border-[#1f2633] bg-[#0d1017] text-slate-100'
-                : 'border-slate-200 bg-white text-slate-900'
+            className={`tc-glass-panel max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-2xl p-6 space-y-4 shadow-xl ${
+              isDark ? 'text-slate-100' : 'text-slate-900'
             }`}
           >
             <div className="flex items-start justify-between gap-3">
@@ -839,18 +784,14 @@ export function AuthScreen({
                   TimeCoach AI · KVKK Aydınlatma Metni
                 </h2>
               </div>
-              <button
-                type="button"
+              <GlassActionButton
+                variant="secondary"
+                iconOnly
                 onClick={() => setShowKvkkModal(false)}
                 aria-label="KVKK Aydınlatma Metnini Kapat"
-                className={`rounded-lg border p-2 min-h-[40px] min-w-[40px] flex items-center justify-center ${
-                  isDark
-                    ? 'border-[#252d3d] text-slate-200 hover:bg-[#161c28]'
-                    : 'border-slate-300 text-slate-700 hover:bg-slate-100'
-                }`}
               >
                 <X className="h-4 w-4" aria-hidden="true" />
-              </button>
+              </GlassActionButton>
             </div>
 
             <div className="space-y-3">
@@ -871,28 +812,24 @@ export function AuthScreen({
 
             <div className="flex justify-end gap-2 pt-2">
               {authTab === 'register' && !kvkkAccepted && (
-                <button
-                  type="button"
+                <GlassActionButton
+                  variant="primary"
+                  size="md"
                   onClick={() => {
                     setKvkkAccepted(true);
                     setShowKvkkModal(false);
                   }}
-                  className="rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 min-h-[40px]"
                 >
                   Okudum ve Onaylıyorum
-                </button>
+                </GlassActionButton>
               )}
-              <button
-                type="button"
+              <GlassActionButton
+                variant="secondary"
+                size="md"
                 onClick={() => setShowKvkkModal(false)}
-                className={`rounded-lg border px-4 py-2 text-xs font-semibold min-h-[40px] ${
-                  isDark
-                    ? 'border-[#252d3d] bg-[#11161f] text-slate-100 hover:border-slate-500'
-                    : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-100'
-                }`}
               >
                 Kapat
-              </button>
+              </GlassActionButton>
             </div>
           </div>
         </div>

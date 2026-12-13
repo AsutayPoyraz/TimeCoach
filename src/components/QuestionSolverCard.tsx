@@ -22,6 +22,7 @@ import type {
 } from '../types/timecoach';
 import { MISTAKE_REASON_LABELS } from '../utils/academicFeatures';
 import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
+import { GlassActionButton } from './GlassMotionControls';
 
 interface QuestionSolverCardProps {
   defaultSubject?: string;
@@ -235,7 +236,7 @@ export function QuestionSolverCard({
   return (
     <section
       aria-label="Fotoğraf ve PDF Soru Çözücü"
-      className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+      className="tc-glass-panel rounded-2xl p-5 sm:p-6 space-y-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -253,14 +254,15 @@ export function QuestionSolverCard({
           </span>
         ) : (
           onOpenSettings && (
-            <button
+            <GlassActionButton
               type="button"
+              variant="primary"
+              size="md"
               onClick={onOpenSettings}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-800 dark:hover:bg-sky-900"
             >
               <Settings className="h-3.5 w-3.5" aria-hidden="true" />
               AI Sağlayıcı Bağla
-            </button>
+            </GlassActionButton>
           )
         )}
       </div>
@@ -347,14 +349,15 @@ export function QuestionSolverCard({
                 {mediaFileName}
               </span>
             </div>
-            <button
+            <GlassActionButton
               type="button"
+              variant="secondary"
+              iconOnly
               onClick={clearMedia}
               aria-label="Yüklenen dosyayı kaldır"
-              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-300 text-slate-600 hover:text-red-700 dark:border-[#252d3d] dark:text-slate-300"
             >
               <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+            </GlassActionButton>
           </div>
         )}
 
@@ -365,14 +368,15 @@ export function QuestionSolverCard({
           >
             <span>{solveError}</span>
             {failedFile && (
-              <button
+              <GlassActionButton
                 type="button"
+                variant="danger"
+                size="xs"
                 onClick={() => processMediaFile(failedFile)}
-                className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-900 hover:bg-red-100 dark:border-red-700 dark:bg-red-950 dark:text-red-100"
               >
                 <RotateCcw className="h-3 w-3" aria-hidden="true" />
                 Tekrar Dene
-              </button>
+              </GlassActionButton>
             )}
           </div>
         )}
@@ -391,11 +395,12 @@ export function QuestionSolverCard({
 
           <div className="flex flex-wrap items-center gap-2">
             {onExtractMistakeCard && (
-              <button
+              <GlassActionButton
                 type="button"
+                variant="secondary"
+                size="md"
                 disabled={isExtracting || (!question.trim() && !mediaBase64)}
                 onClick={() => void handleExtractTagging()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200 dark:hover:bg-[#163149]"
               >
                 {isExtracting ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -403,13 +408,14 @@ export function QuestionSolverCard({
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 {isExtracting ? 'Çıkarılıyor...' : 'AI ile Konu & İpucu Çıkar'}
-              </button>
+              </GlassActionButton>
             )}
 
-            <button
+            <GlassActionButton
               type="submit"
+              variant="sky"
+              size="md"
               disabled={isSolving || !onAskQuestion || !activeAiConnection}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 disabled:opacity-50"
             >
               {isSolving ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -417,7 +423,7 @@ export function QuestionSolverCard({
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
               )}
               {isSolving ? 'Çözüm Üretiliyor...' : 'AI ile Soruyu Çöz'}
-            </button>
+            </GlassActionButton>
           </div>
         </div>
       </form>
@@ -509,11 +515,12 @@ export function QuestionSolverCard({
           </div>
 
           <div className="flex justify-end">
-            <button
+            <GlassActionButton
               type="button"
+              variant="emerald"
+              size="md"
               disabled={savedToMistakeBox}
               onClick={handleSaveToMistakeBox}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 disabled:opacity-65"
             >
               {savedToMistakeBox ? (
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -523,7 +530,7 @@ export function QuestionSolverCard({
               {savedToMistakeBox
                 ? 'Yanlış Kutusuna Eklendi'
                 : 'Yanlış Kutusuna Ekle (3-7-21 Gün)'}
-            </button>
+            </GlassActionButton>
           </div>
         </div>
       )}

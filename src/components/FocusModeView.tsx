@@ -54,6 +54,11 @@ import { ProofOfStudyQuizModal } from './ProofOfStudyQuizModal';
 import { QuestionSolverCard } from './QuestionSolverCard';
 import { SmartBreakOverlay } from './SmartBreakOverlay';
 import { FocusXrayCard } from './FocusXrayCard';
+import {
+  GlassActionButton,
+  GlassInteractiveButton,
+  GlassSegmentedControl,
+} from './GlassMotionControls';
 
 interface FocusModeViewProps {
   profile: UserProfile;
@@ -536,22 +541,18 @@ export function FocusModeView({
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-300">
-            Web Odak Asistanı
+          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+            {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav} · Odak Modu
           </p>
-          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+          <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             Odak Modu
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
+          <GlassActionButton
+            variant={isOledFullscreen ? 'emerald' : 'secondary'}
+            size="md"
             onClick={handleToggleOledFullscreen}
-            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
-              isOledFullscreen
-                ? 'border-emerald-500 bg-black text-emerald-400'
-                : 'border-slate-300 bg-white text-slate-900 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100'
-            }`}
           >
             {isOledFullscreen ? (
               <>
@@ -564,36 +565,36 @@ export function FocusModeView({
                 Tam Ekran OLED
               </>
             )}
-          </button>
+          </GlassActionButton>
           {isBrowserNoticeDismissed && (
-            <button
-              type="button"
+            <GlassActionButton
+              variant="secondary"
+              size="md"
               onClick={() => handleToggleBrowserNotice(false)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50/70 px-3 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 dark:border-amber-500/35 dark:bg-amber-950/25 dark:text-amber-200 dark:hover:bg-amber-950/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
             >
-              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+              <ShieldAlert className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
               Tarayıcı Sınırı Bilgisini Göster
-            </button>
+            </GlassActionButton>
           )}
-          <button
-            type="button"
+          <GlassActionButton
+            variant="secondary"
+            size="md"
             onClick={() => {
               setBreakSubjectName(selectedBlock?.dersAdi);
               setShowSmartBreak(true);
             }}
-            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
           >
             Akıllı Mola Egzersizini Aç ({profile.molaSuresiDk} dk)
-          </button>
+          </GlassActionButton>
           {onGenerateMiniQuiz && (
-            <button
-              type="button"
+            <GlassActionButton
+              variant="primary"
+              size="md"
               onClick={() => setShowMiniQuiz(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               Konu Pekiştirme Mini Quizi
-            </button>
+            </GlassActionButton>
           )}
         </div>
       </div>
@@ -607,9 +608,14 @@ export function FocusModeView({
             <Award className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             {proofBadgeNotice}
           </span>
-          <button type="button" onClick={() => setProofBadgeNotice(null)} aria-label="Bildirimi kapat">
+          <GlassInteractiveButton
+            contentClassName="relative z-10 inline-flex items-center justify-center"
+            onClick={() => setProofBadgeNotice(null)}
+            aria-label="Bildirimi kapat"
+            className="inline-flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/50"
+          >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          </GlassInteractiveButton>
         </div>
       )}
 
@@ -628,14 +634,14 @@ export function FocusModeView({
               <strong className="font-semibold">Tarayıcı Sınırı Bilgilendirmesi:</strong> Web tarayıcılarında işletim sistemi düzeyinde tam uygulama/site kilidi yapılamaz. Bu mod, oturum aktifken sekme değiştirme ve pencere odak kaybını algılayarak nazik uyarılar üretir.
             </p>
           </div>
-          <button
-            type="button"
+          <GlassActionButton
+            variant="secondary"
+            iconOnly
             onClick={() => handleToggleBrowserNotice(true)}
             aria-label="Tarayıcı Sınırı Bilgilendirmesi kutusunu kapat"
-            className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-amber-300/80 bg-white/70 text-amber-900 hover:bg-amber-100 dark:border-amber-500/35 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
           >
             <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          </GlassActionButton>
         </div>
       )}
 
@@ -663,7 +669,7 @@ export function FocusModeView({
       <div className="grid gap-8 lg:grid-cols-12">
         {/* Sol: Odak sayacı + D3 Odak Sesleri */}
         <section className="space-y-6 lg:col-span-7">
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#11161f]">
+          <div className="tc-glass-panel overflow-hidden rounded-2xl">
             <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
             <div className="p-6 sm:p-8">
             {selectedBlock ? (
@@ -758,31 +764,23 @@ export function FocusModeView({
                         : 'Oturum başlayınca çalar'}
                     </span>
                   </div>
-                  <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-4">
-                    {SOUND_OPTIONS.map((opt) => {
-                      const active = selectedSound === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleSoundSelect(opt.id)}
-                          className={`min-h-[40px] rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                            active
-                              ? 'border-sky-800 bg-sky-800 text-white hover:bg-sky-900 active:bg-sky-950'
-                              : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-500'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <GlassSegmentedControl
+                    ariaLabel="Odak ses ortamı seçimi"
+                    roleMode="group"
+                    layout="wrap"
+                    size="sm"
+                    className="mt-3"
+                    value={selectedSound}
+                    onChange={handleSoundSelect}
+                    options={SOUND_OPTIONS}
+                  />
                 </div>
 
                 {/* Kontrol butonları */}
                 <div className="flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="primary"
+                    size="lg"
                     onClick={() =>
                       setIsRunning((r) => {
                         const next = !r;
@@ -798,7 +796,6 @@ export function FocusModeView({
                         return next;
                       })
                     }
-                    className="inline-flex items-center gap-2 rounded-lg bg-sky-800 px-6 py-3 text-sm font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[44px]"
                   >
                     {isRunning ? (
                       <>
@@ -811,51 +808,51 @@ export function FocusModeView({
                         {elapsedSeconds > 0 ? 'Devam Et' : 'Odaklanmayı Başlat'}
                       </>
                     )}
-                  </button>
+                  </GlassActionButton>
 
                   {!isRunning && elapsedSeconds === 0 && (
-                    <button
-                      type="button"
+                    <GlassActionButton
+                      variant="emerald"
+                      size="lg"
                       onClick={() => setShowMicroStart(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200 min-h-[44px]"
                     >
                       <Flame className="h-4 w-4" aria-hidden="true" />
                       2 Dk ile Başla
-                    </button>
+                    </GlassActionButton>
                   )}
 
                   {!isRunning && elapsedSeconds > 0 && (
-                    <button
-                      type="button"
+                    <GlassActionButton
+                      variant="secondary"
+                      size="lg"
                       disabled={isSaving}
                       onClick={handleResetTimer}
                       aria-label="Zamanlayıcıyı sıfırla"
-                      className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 min-h-[44px]"
                     >
                       <RotateCcw className="h-4 w-4" aria-hidden="true" />
                       Sıfırla
-                    </button>
+                    </GlassActionButton>
                   )}
 
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="emerald"
+                    size="lg"
                     disabled={isSaving}
                     onClick={handleCompleteNow}
-                    className="inline-flex items-center gap-2 rounded-lg border border-emerald-800 bg-emerald-800 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:opacity-60 min-h-[44px]"
                   >
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                     {needsParentApproval ? 'Veli Onaylı Tamamla' : 'Oturumu Tamamla'}
-                  </button>
+                  </GlassActionButton>
 
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="secondary"
+                    size="lg"
                     disabled={isSaving}
                     onClick={() => setShowEarlyStopModal(true)}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-100 active:bg-slate-200 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:hover:bg-[#161c28] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 min-h-[44px]"
                   >
                     <Square className="h-4 w-4" aria-hidden="true" />
                     {needsParentApproval ? 'Oturumu Kapat (Veli Onayı)' : 'Erken Bitir'}
-                  </button>
+                  </GlassActionButton>
                 </div>
 
                 {showEarlyStopModal && (
@@ -885,23 +882,23 @@ export function FocusModeView({
                       </option>
                     </select>
                     <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
+                      <GlassActionButton
+                        variant="secondary"
+                        size="md"
                         disabled={isSaving}
                         onClick={() => setShowEarlyStopModal(false)}
-                        className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300 disabled:opacity-60"
                       >
                         Vazgeç
-                      </button>
-                      <button
-                        type="button"
+                      </GlassActionButton>
+                      <GlassActionButton
+                        variant="primary"
+                        size="md"
                         disabled={isSaving}
                         onClick={handleConfirmEarlyStop}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60"
                       >
                         {isSaving && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                         {needsParentApproval ? 'Veliden Onay İste' : 'Kesintiyi Kaydet'}
-                      </button>
+                      </GlassActionButton>
                     </div>
                   </div>
                 )}
@@ -933,7 +930,7 @@ export function FocusModeView({
         {/* Sağ: Canlı Sekme Koruması, Dikkat Dağıtıcı Site Uyarısı ve Günlük */}
         <section className="space-y-6 lg:col-span-5">
           {/* Özellik 6: Canlı Sekme Koruması & Eklenti Köprüsü */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]">
+          <div className="tc-glass-panel rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Radio
@@ -964,13 +961,13 @@ export function FocusModeView({
               <span className="font-mono-tabular">
                 Bu Oturumda Sekme Dışı Süre: {lockdownBridge.awaySecondsTotal} sn
               </span>
-              <button
-                type="button"
+              <GlassActionButton
+                variant="secondary"
+                size="xs"
                 onClick={lockdownBridge.pingExtension}
-                className="rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200"
               >
                 Köprüyü Doğrula
-              </button>
+              </GlassActionButton>
             </div>
             {lockdownBridge.recentTelemetry.length > 0 && (
               <div className="space-y-1 border-t border-slate-100 pt-2 dark:border-[#1f2633]">
@@ -989,7 +986,7 @@ export function FocusModeView({
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
+          <div className="tc-glass-panel rounded-2xl p-5 sm:p-6">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Dikkat Dağıtıcı Site Kontrolü
             </h2>
@@ -1009,12 +1006,9 @@ export function FocusModeView({
                 placeholder="Örn: instagram.com veya youtube.com"
                 className="w-full min-h-[40px] sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
               />
-              <button
-                type="submit"
-                className="rounded-lg bg-sky-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 whitespace-nowrap shrink-0 min-h-[40px]"
-              >
+              <GlassActionButton type="submit" variant="primary" size="md">
                 Kontrol Et
-              </button>
+              </GlassActionButton>
             </form>
 
             <div className="mt-4 space-y-2">

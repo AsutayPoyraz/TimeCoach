@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { ProofQuizQuestionItem } from '../types/timecoach';
 import { callProofQuizAi } from '../lib/v2Service';
+import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
 interface ProofOfStudyQuizModalProps {
   isOpen: boolean;
@@ -79,7 +80,7 @@ export function ProofOfStudyQuizModal({
       aria-labelledby="proof-quiz-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
     >
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-[#1f2633] dark:bg-[#11161f]">
+      <div className="tc-glass-panel max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl shadow-2xl">
         <div className="h-[2px] w-full bg-emerald-500" aria-hidden="true" />
 
         <div className="border-b border-slate-200 px-6 py-4 dark:border-[#1f2633]">
@@ -102,14 +103,14 @@ export function ProofOfStudyQuizModal({
           {source === 'fallback' && !loading && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
               <span>Yerel doğrulama soruları yüklendi.</span>
-              <button
-                type="button"
+              <GlassInteractiveButton
+                contentClassName="relative z-10 inline-flex items-center gap-1"
                 onClick={() => void loadQuestions()}
-                className="inline-flex items-center gap-1 font-semibold underline"
+                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold underline"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 AI İle Yeniden Dene
-              </button>
+              </GlassInteractiveButton>
             </div>
           )}
 
@@ -150,9 +151,8 @@ export function ProofOfStudyQuizModal({
                         }
 
                         return (
-                          <button
+                          <GlassInteractiveButton
                             key={optIdx}
-                            type="button"
                             disabled={submitted}
                             onClick={() => setAnswers((prev) => ({ ...prev, [qIdx]: optIdx }))}
                             className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-xs font-medium transition-colors ${cls}`}
@@ -164,7 +164,7 @@ export function ProofOfStudyQuizModal({
                             {submitted && isPicked && !isRight && (
                               <XCircle className="h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
                             )}
-                          </button>
+                          </GlassInteractiveButton>
                         );
                       })}
                     </div>
@@ -205,49 +205,55 @@ export function ProofOfStudyQuizModal({
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 dark:border-[#1f2633]">
             {!submitted ? (
               <>
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="secondary"
+                  size="md"
                   onClick={onClose}
-                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300"
                 >
                   Vazgeç
-                </button>
-                <button
+                </GlassActionButton>
+                <GlassActionButton
                   type="button"
+                  variant="emerald"
+                  size="md"
                   disabled={!allAnswered || loading}
                   onClick={() => setSubmitted(true)}
-                  className="min-h-[40px] rounded-lg bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
                   Yanıtları Doğrula ({answeredCount}/3)
-                </button>
+                </GlassActionButton>
               </>
             ) : passed ? (
-              <button
+              <GlassActionButton
                 type="button"
+                variant="emerald"
+                size="md"
                 onClick={() => onPassed(50)}
-                className="ml-auto inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                className="ml-auto"
               >
                 <Award className="h-4 w-4" aria-hidden="true" />
                 Onayla ve Molaya Geç (+50 XP)
-              </button>
+              </GlassActionButton>
             ) : (
               <>
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="secondary"
+                  size="md"
                   onClick={onReturnToExtraStudy}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-950 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200"
                 >
                   <ClockPlus className="h-4 w-4" aria-hidden="true" />
                   +5 Dk Ek Çalışmaya Dön
-                </button>
-                <button
+                </GlassActionButton>
+                <GlassActionButton
                   type="button"
+                  variant="sky"
+                  size="md"
                   onClick={() => void loadQuestions()}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900"
                 >
                   <RefreshCw className="h-4 w-4" aria-hidden="true" />
                   3 Yeni Soru İle Tekrar Dene
-                </button>
+                </GlassActionButton>
               </>
             )}
           </div>

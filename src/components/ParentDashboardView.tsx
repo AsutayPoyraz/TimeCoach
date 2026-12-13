@@ -57,6 +57,7 @@ import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { ParentTrustDigestCard } from './ParentTrustDigestCard';
 import { QuickCheerBar } from './QuickCheerBar';
 import { RewardPoolManager } from './RewardPoolManager';
+import { GlassActionButton, GlassSegmentedControl } from './GlassMotionControls';
 
 export type ParentDashboardSection = 'overview' | 'approvals' | 'announcements' | 'profile';
 
@@ -273,36 +274,27 @@ export function ParentDashboardView({
   const renderStudentSelector = (allowUnlink: boolean) => {
     if (linkedStudents.length === 0 || !activeStudent) return null;
     return (
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-[#1f2633] dark:bg-[#0d1017]">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="tc-glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mr-1">
             <Users className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
             Bağlı Öğrenciler ({linkedStudents.length}):
           </span>
-          <div role="tablist" aria-label="Bağlı öğrenci seçici" className="flex flex-wrap gap-1.5">
-            {linkedStudents.map((student) => {
-              const isSelected = student.ogrenciUserId === activeStudent.ogrenciUserId;
-              return (
-                <button
-                  key={student.baglantiId}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => {
-                    setActiveStudentId(student.ogrenciUserId);
-                    setConfirmUnlinkBaglantiId(null);
-                  }}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors min-h-[36px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
-                    isSelected
-                      ? 'bg-sky-800 text-white dark:bg-sky-700'
-                      : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200'
-                  }`}
-                >
-                  {student.adSoyad}
-                </button>
-              );
-            })}
-          </div>
+          <GlassSegmentedControl<string>
+            ariaLabel="Bağlı öğrenci seçici"
+            roleMode="tablist"
+            layout="wrap"
+            size="sm"
+            value={String(activeStudent.ogrenciUserId)}
+            onChange={(val) => {
+              setActiveStudentId(Number(val));
+              setConfirmUnlinkBaglantiId(null);
+            }}
+            options={linkedStudents.map((student) => ({
+              id: String(student.ogrenciUserId),
+              label: student.adSoyad,
+            }))}
+          />
         </div>
 
         {allowUnlink && onUnlinkStudent && (
@@ -312,31 +304,34 @@ export function ParentDashboardView({
                 <span className="text-[11px] font-medium text-red-700 dark:text-red-300">
                   Bağlantıyı kaldır?
                 </span>
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="danger"
+                  size="sm"
                   disabled={unlinkingBaglantiId === activeStudent.baglantiId}
                   onClick={() => void handleUnlinkSafe(activeStudent.baglantiId)}
-                  className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-60 min-h-[36px]"
                 >
                   {unlinkingBaglantiId === activeStudent.baglantiId ? 'Kaldırılıyor...' : 'Evet, Kaldır'}
-                </button>
-                <button
+                </GlassActionButton>
+                <GlassActionButton
                   type="button"
+                  variant="secondary"
+                  size="sm"
                   onClick={() => setConfirmUnlinkBaglantiId(null)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 min-h-[36px]"
                 >
                   Vazgeç
-                </button>
+                </GlassActionButton>
               </div>
             ) : (
-              <button
+              <GlassActionButton
                 type="button"
+                variant="danger"
+                size="sm"
                 onClick={() => setConfirmUnlinkBaglantiId(activeStudent.baglantiId)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50/70 px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/50 min-h-[36px]"
               >
                 <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
                 Bağlantıyı Kaldır
-              </button>
+              </GlassActionButton>
             )}
           </div>
         )}
@@ -345,7 +340,7 @@ export function ParentDashboardView({
   };
 
   const renderStudentLinkerCard = () => (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]">
+    <section className="tc-glass-panel rounded-2xl p-6 space-y-4">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -371,12 +366,13 @@ export function ParentDashboardView({
               if (localError) setLocalError(null);
             }}
             placeholder="123456"
-            className="w-36 min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-center font-mono-tabular text-sm tracking-widest text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
+            className="w-36 min-h-[40px] rounded-full border border-slate-300 bg-white/85 px-3 py-2 text-center font-mono-tabular text-sm tracking-widest text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d]/85 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
           />
-          <button
+          <GlassActionButton
             type="submit"
+            variant="sky"
+            size="md"
             disabled={isBusy || isRedeeming}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[40px]"
           >
             {isRedeeming ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -384,7 +380,7 @@ export function ParentDashboardView({
               <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             {isRedeeming ? 'Bağlanıyor...' : 'Öğrenciyi Bağla'}
-          </button>
+          </GlassActionButton>
         </form>
       </div>
 
@@ -394,7 +390,7 @@ export function ParentDashboardView({
         </p>
       )}
 
-      <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300">
+      <div className="flex items-start gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/75 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d]/70 dark:text-slate-300">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
         <span>
           Gizlilik ilkesi gereği şifre paylaşımı yerine tek kullanımlık davet kodu kullanılır. Veli panelinde yalnızca haftalık çalışma bloklarının durumu, odak onayları ve süre özetleri gösterilir; öğrencinin AI Koç mesajları gizli tutulur.
@@ -416,13 +412,14 @@ export function ParentDashboardView({
         </div>
 
         {activeSection === 'profile' && authMode === 'demo' && (
-          <button
+          <GlassActionButton
             type="button"
+            variant="secondary"
+            size="md"
             onClick={onResetDemo}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 min-h-[40px]"
           >
             Demo Verisini Sıfırla
-          </button>
+          </GlassActionButton>
         )}
       </div>
 
@@ -561,8 +558,10 @@ export function ParentDashboardView({
                         className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
                       />
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
+                        <GlassActionButton
                           type="button"
+                          variant="emerald"
+                          size="md"
                           disabled={resolvingId === req.istekId}
                           onClick={() =>
                             void handleResolveSafe(
@@ -571,7 +570,6 @@ export function ParentDashboardView({
                               noteByRequestId[req.istekId]
                             )
                           }
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 min-h-[40px] disabled:opacity-60"
                         >
                           {resolvingId === req.istekId ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -579,9 +577,11 @@ export function ParentDashboardView({
                             <Check className="h-3.5 w-3.5" aria-hidden="true" />
                           )}
                           Onayla ve Kaydet
-                        </button>
-                        <button
+                        </GlassActionButton>
+                        <GlassActionButton
                           type="button"
+                          variant="secondary"
+                          size="md"
                           disabled={resolvingId === req.istekId}
                           onClick={() =>
                             void handleResolveSafe(
@@ -590,11 +590,10 @@ export function ParentDashboardView({
                               noteByRequestId[req.istekId]
                             )
                           }
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 min-h-[40px] disabled:opacity-60"
                         >
                           <X className="h-3.5 w-3.5" aria-hidden="true" />
                           Reddet (Devam Etsin)
-                        </button>
+                        </GlassActionButton>
                       </div>
                     </div>
                   </div>
@@ -805,10 +804,11 @@ export function ParentDashboardView({
                         placeholder="Örn: Bu hafta deneme sonrası eksik konular için ek blok planlayabilir miyiz?"
                         className="w-full min-w-0 sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[40px]"
                       />
-                      <button
+                      <GlassActionButton
                         type="submit"
+                        variant="sky"
+                        size="md"
                         disabled={isSendingMessage}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 shrink-0 min-h-[40px]"
                       >
                         {isSendingMessage ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -816,7 +816,7 @@ export function ParentDashboardView({
                           <Send className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
                         {isSendingMessage ? 'Gönderiliyor...' : 'Öğretmene Gönder'}
-                      </button>
+                      </GlassActionButton>
                     </div>
                   </div>
                 </div>
@@ -1160,7 +1160,7 @@ function ParentStudentCard({
   };
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
+    <section className="tc-glass-panel rounded-2xl p-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-[#1f2633]">
         <div>
           <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
@@ -1175,22 +1175,24 @@ function ParentStudentCard({
             <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400 mr-1">
               Toplam {counts.totalBlocks} blok
             </span>
-            <button
+            <GlassActionButton
               type="button"
+              variant="secondary"
+              size="md"
               onClick={handleDownloadWeeklyReport}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Haftalık Karne İndir
-            </button>
-            <button
+            </GlassActionButton>
+            <GlassActionButton
               type="button"
+              variant="primary"
+              size="md"
               onClick={() => window.print()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-sky-800 dark:hover:bg-sky-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
               <Printer className="h-3.5 w-3.5" aria-hidden="true" />
               Yazdır
-            </button>
+            </GlassActionButton>
           </div>
         )}
       </div>
@@ -1248,20 +1250,22 @@ function ParentStudentCard({
 
             {onApproveRecoveryPlan && !isEditingRecovery && (
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="secondary"
+                  size="md"
                   disabled={isApprovingRecovery}
                   onClick={() => setIsEditingRecovery(true)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:bg-[#1a2230]"
                 >
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                   Düzenle
-                </button>
-                <button
+                </GlassActionButton>
+                <GlassActionButton
                   type="button"
+                  variant="emerald"
+                  size="md"
                   disabled={isApprovingRecovery}
                   onClick={() => void handleApproveRecovery(false)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 disabled:opacity-60"
                 >
                   {isApprovingRecovery ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1269,7 +1273,7 @@ function ParentStudentCard({
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   {isApprovingRecovery ? 'Onaylanıyor...' : 'Onayla'}
-                </button>
+                </GlassActionButton>
               </div>
             )}
           </div>
@@ -1324,26 +1328,28 @@ function ParentStudentCard({
                 />
               </div>
               <div className="flex items-center justify-end gap-2">
-                <button
+                <GlassActionButton
                   type="button"
+                  variant="secondary"
+                  size="md"
                   disabled={isApprovingRecovery}
                   onClick={() => {
                     setIsEditingRecovery(false);
                     setRecoveryError(null);
                   }}
-                  className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200"
                 >
                   Vazgeç
-                </button>
-                <button
+                </GlassActionButton>
+                <GlassActionButton
                   type="button"
+                  variant="emerald"
+                  size="md"
                   disabled={isApprovingRecovery}
                   onClick={() => void handleApproveRecovery(true)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-900 disabled:opacity-60"
                 >
                   {isApprovingRecovery && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                   Güncelleyip Onayla
-                </button>
+                </GlassActionButton>
               </div>
             </div>
           )}
@@ -1858,13 +1864,15 @@ function ParentStudentCard({
             <div className="flex flex-wrap items-center gap-2">
               {onDeliverContractReward && (
                 initialContract?.odulTeslimEdildi ? (
-                  <span className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">
+                  <span className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200">
                     <Award className="h-3.5 w-3.5" aria-hidden="true" />
                     Ödül Teslim Edildi
                   </span>
                 ) : (
-                  <button
+                  <GlassActionButton
                     type="button"
+                    variant="emerald"
+                    size="md"
                     disabled={
                       isDeliveringReward || student.toplamOdakDakika < haftalikHedefDk
                     }
@@ -1874,7 +1882,6 @@ function ParentStudentCard({
                         : 'Haftalık ödülü onayla ve öğrenciye bildir'
                     }
                     onClick={() => void handleDeliverRewardSafe()}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {isDeliveringReward ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1882,14 +1889,15 @@ function ParentStudentCard({
                       <Award className="h-3.5 w-3.5" aria-hidden="true" />
                     )}
                     {isDeliveringReward ? 'Onaylanıyor...' : 'Ödülü Onayla / Teslim Et'}
-                  </button>
+                  </GlassActionButton>
                 )
               )}
 
-              <button
+              <GlassActionButton
                 type="submit"
+                variant="sky"
+                size="md"
                 disabled={isSavingContract}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 disabled:opacity-60 min-h-[40px]"
               >
                 {isSavingContract ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1897,7 +1905,7 @@ function ParentStudentCard({
                   <Check className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 {isSavingContract ? 'Kaydediliyor...' : 'Sözleşmeyi Kaydet'}
-              </button>
+              </GlassActionButton>
             </div>
           </div>
 

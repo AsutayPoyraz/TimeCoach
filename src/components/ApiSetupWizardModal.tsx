@@ -15,6 +15,11 @@ import {
 } from 'lucide-react';
 import type { AiModelOption, AiProviderName, ModelTier } from '../types/timecoach';
 import { AI_PROVIDER_CATALOG, MODEL_TIER_DESCRIPTIONS } from '../utils/aiCatalog';
+import {
+  GlassActionButton,
+  GlassInteractiveButton,
+  GlassPanelTransition,
+} from './GlassMotionControls';
 
 interface ApiSetupWizardModalProps {
   isOpen: boolean;
@@ -130,7 +135,7 @@ export function ApiSetupWizardModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-[#1f2633] dark:bg-[#11161f]"
+        className="tc-glass-panel flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl shadow-xl"
       >
         <div className="h-[2px] w-full bg-sky-500" />
         {/* Başlık ve adım göstergesi */}
@@ -146,14 +151,14 @@ export function ApiSetupWizardModal({
               Adım Adım AI Sağlayıcı Kurulumu
             </h2>
           </div>
-          <button
-            type="button"
+          <GlassActionButton
+            variant="secondary"
+            iconOnly
             onClick={onClose}
             aria-label="Kurulum sihirbazını kapat"
-            className="inline-flex items-center justify-center rounded-lg border border-slate-200 p-2 min-h-[40px] min-w-[40px] text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-400 dark:hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
-          </button>
+          </GlassActionButton>
         </div>
 
         {/* İlerleme çubuğu */}
@@ -165,7 +170,8 @@ export function ApiSetupWizardModal({
         </div>
 
         {/* İçerik alanı */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="flex-1 overflow-y-auto p-6">
+          <GlassPanelTransition key={step} className="space-y-5">
           {step === 1 && (
             <div className="space-y-4">
               <div>
@@ -182,13 +188,16 @@ export function ApiSetupWizardModal({
                   const item = AI_PROVIDER_CATALOG[id];
                   const active = provider === id;
                   return (
-                    <button
+                    <GlassInteractiveButton
                       key={id}
-                      type="button"
+                      isActive={active}
+                      activeLayoutId="wizard-provider-pill"
+                      activePillClassName="border border-sky-600 bg-sky-50/70 dark:border-sky-500/70 dark:bg-[#102538]"
+                      contentClassName="relative z-10 w-full text-left"
                       onClick={() => setProvider(id)}
                       className={`rounded-xl border p-4 text-left transition-colors ${
                         active
-                          ? 'border-sky-600 bg-sky-50/70 dark:border-sky-500/70 dark:bg-[#102538]'
+                          ? 'border-sky-600 dark:border-sky-500/70'
                           : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-[#1f2633] dark:bg-[#07090d] dark:hover:border-[#2e384d]'
                       }`}
                     >
@@ -208,7 +217,7 @@ export function ApiSetupWizardModal({
                           e-Devlet doğrulaması gerekir (18 yaş altı için zor olabilir)
                         </p>
                       )}
-                    </button>
+                    </GlassInteractiveButton>
                   );
                 })}
               </div>
@@ -313,15 +322,15 @@ export function ApiSetupWizardModal({
                     placeholder={guide.keyHint}
                     className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
                   />
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="primary"
+                    size="md"
                     disabled={testing}
                     onClick={handleRunTest}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-950 active:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 dark:bg-sky-800 dark:hover:bg-sky-900 dark:active:bg-sky-950 dark:focus-visible:ring-sky-400 disabled:opacity-60 min-h-[40px]"
                   >
                     <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                     {testing ? 'Test Ediliyor...' : 'Bağlantıyı Test Et'}
-                  </button>
+                  </GlassActionButton>
                 </div>
               </div>
 
@@ -353,19 +362,19 @@ export function ApiSetupWizardModal({
                   </p>
                 </div>
                 {provider === 'nvidia' && (
-                  <button
-                    type="button"
+                  <GlassActionButton
+                    variant="secondary"
+                    size="xs"
                     disabled={loadingModels}
                     onClick={async () => {
                       setLoadingModels(true);
                       await onLoadNvidiaModels(apiKey.trim() || null);
                       setLoadingModels(false);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-200 dark:hover:border-slate-600"
                   >
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                     {loadingModels ? 'Yenileniyor...' : 'NVIDIA Modellerini Yenile'}
-                  </button>
+                  </GlassActionButton>
                 )}
               </div>
 
@@ -384,13 +393,15 @@ export function ApiSetupWizardModal({
                         {groupModels.map((model) => {
                           const active = selectedModel === model.id;
                           return (
-                            <button
+                            <GlassInteractiveButton
                               key={model.id}
-                              type="button"
+                              isActive={active}
+                              activeLayoutId="wizard-model-pill"
+                              activePillClassName="border border-sky-600 bg-sky-50 dark:border-sky-500/70 dark:bg-[#102538]"
                               onClick={() => setSelectedModel(model.id)}
                               className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-left text-xs transition-colors ${
                                 active
-                                  ? 'border-sky-600 bg-sky-50 text-sky-950 dark:border-sky-500/70 dark:bg-[#102538] dark:text-sky-300'
+                                  ? 'border-sky-600 text-sky-950 dark:border-sky-500/70 dark:text-sky-300'
                                   : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300 dark:hover:border-[#2e384d]'
                               }`}
                             >
@@ -400,7 +411,7 @@ export function ApiSetupWizardModal({
                                   Önerilir
                                 </span>
                               )}
-                            </button>
+                            </GlassInteractiveButton>
                           );
                         })}
                       </div>
@@ -410,39 +421,40 @@ export function ApiSetupWizardModal({
               </div>
             </div>
           )}
+            </GlassPanelTransition>
         </div>
 
         {/* Alt gezinme */}
         <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-6 py-3.5 dark:border-[#1f2633] dark:bg-[#0d1017]">
-          <button
-            type="button"
+          <GlassActionButton
+            variant="secondary"
+            size="md"
             disabled={step === 1}
             onClick={() => setStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3 | 4 | 5 | 6) : 1))}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 disabled:opacity-40"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Geri
-          </button>
+          </GlassActionButton>
 
           {step < 6 ? (
-            <button
-              type="button"
+            <GlassActionButton
+              variant="sky"
+              size="md"
               onClick={() => setStep((s) => (s < 6 ? ((s + 1) as 1 | 2 | 3 | 4 | 5 | 6) : 6))}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-800 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-900 active:bg-sky-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-700 focus-visible:ring-offset-2 min-h-[40px]"
             >
               Devam Et
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            </GlassActionButton>
           ) : (
-            <button
-              type="button"
+            <GlassActionButton
+              variant="emerald"
+              size="md"
               disabled={isBusy}
               onClick={handleFinish}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-800 px-5 py-2 text-xs font-semibold text-white hover:bg-emerald-900 active:bg-emerald-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2 disabled:opacity-60 min-h-[40px]"
             >
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               {isBusy ? 'Kaydediliyor...' : 'Kaydet ve Tamamla'}
-            </button>
+            </GlassActionButton>
           )}
         </div>
       </div>

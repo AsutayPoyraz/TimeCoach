@@ -7,6 +7,7 @@ import { CalendarClock, CheckCircle2, Flame, Loader2, Sparkles } from 'lucide-re
 import type { ExamCalendarEvent, MistakeCard } from '../types/timecoach';
 import { findNearestExamDateForSubject } from '../lib/sm2';
 import { toYmdLocal } from '../utils/academicFeatures';
+import { GlassActionButton } from './GlassMotionControls';
 
 interface RecallQualityButtonsProps {
   disabled?: boolean;
@@ -20,33 +21,37 @@ export function RecallQualityButtons({ disabled = false, onSelect }: RecallQuali
       aria-label="SM-2 hatırlama kalitesi puanla"
       className="flex flex-wrap items-center gap-1.5"
     >
-      <button
+      <GlassActionButton
         type="button"
+        variant="danger"
+        size="xs"
         disabled={disabled}
         onClick={() => onSelect(1)}
-        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-900 hover:bg-red-100 disabled:opacity-50 dark:border-red-500/40 dark:bg-red-950/35 dark:text-red-200"
       >
         Zor (1)
         <span className="font-normal opacity-80">· 1g</span>
-      </button>
-      <button
+      </GlassActionButton>
+      <GlassActionButton
         type="button"
+        variant="secondary"
+        size="xs"
         disabled={disabled}
         onClick={() => onSelect(3)}
-        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200"
+        className="border-amber-300/80 text-amber-900 dark:border-amber-500/40 dark:text-amber-200"
       >
         Orta (3)
         <span className="font-normal opacity-80">· SM-2</span>
-      </button>
-      <button
+      </GlassActionButton>
+      <GlassActionButton
         type="button"
+        variant="emerald"
+        size="xs"
         disabled={disabled}
         onClick={() => onSelect(5)}
-        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200"
       >
         Kolay (5)
         <span className="font-normal opacity-80">· Uzun</span>
-      </button>
+      </GlassActionButton>
     </div>
   );
 }
@@ -91,7 +96,7 @@ export function SpacedRepetitionQueue({
   return (
     <section
       aria-label="SM-2 Bugünkü Tekrar Kuyruğu"
-      className="overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-[#1f2633] dark:bg-[#11161f]"
+      className="tc-glass-panel overflow-hidden rounded-2xl"
     >
       <div className="h-[2px] w-full bg-emerald-500" aria-hidden="true" />
       <div className="p-5 space-y-4">
@@ -160,14 +165,15 @@ export function SpacedRepetitionQueue({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
+                    <GlassActionButton
                       type="button"
+                      variant="sky"
+                      size="xs"
                       onClick={() => onOpenTwinQuiz(card)}
-                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/40 dark:bg-[#102538] dark:text-sky-200"
                     >
                       <Sparkles className="h-3 w-3" aria-hidden="true" />
                       İkiz Soru
-                    </button>
+                    </GlassActionButton>
                     {busyCardId === card.id ? (
                       <span className="inline-flex items-center gap-1 px-2 text-xs text-slate-500">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
