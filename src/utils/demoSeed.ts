@@ -641,8 +641,18 @@ function buildFullSnapshotForRole(
     classGroups,
     academicState: buildDemoAcademicState(referenceDate),
     parentInvite: null,
-    approvedParents: [],
-    hasLinkedParent: false,
+    approvedParents:
+      role === 'ogrenci'
+        ? [
+            {
+              baglantiId: 901,
+              veliAdSoyad: 'Selin Yılmaz (Veli)',
+              veliEmail: 'veli@timecoach.ai',
+              olusturulmaTarihi: nowIso,
+            },
+          ]
+        : [],
+    hasLinkedParent: role === 'ogrenci',
     goalContract: null,
     guideMessages: [],
   };

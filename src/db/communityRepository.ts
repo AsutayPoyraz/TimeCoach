@@ -131,7 +131,7 @@ export async function createFocusApprovalRequest(params: {
   markCompleted: boolean;
 }): Promise<FocusApprovalRequest | null> {
   const blockRows = await db
-    .select({ blockId: studyBlocks.blockId })
+    .select({ blockId: studyBlocks.blockId, dersAdi: studyBlocks.dersAdi })
     .from(studyBlocks)
     .where(
       and(
@@ -180,6 +180,7 @@ export async function createFocusApprovalRequest(params: {
     istekId: row.istekId,
     ogrenciUserId: row.ogrenciUserId,
     blockId: row.blockId,
+    dersAdi: blockRows[0].dersAdi,
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
@@ -207,10 +208,19 @@ export async function listPendingFocusApprovalsForStudent(
     )
     .orderBy(desc(odakOnayIstekleri.createdAt));
 
+  if (rows.length === 0) return [];
+
+  const blockRows = await db
+    .select({ blockId: studyBlocks.blockId, dersAdi: studyBlocks.dersAdi })
+    .from(studyBlocks)
+    .where(inArray(studyBlocks.blockId, rows.map((r) => r.blockId)));
+  const blockMap = new Map(blockRows.map((b) => [b.blockId, b.dersAdi]));
+
   return rows.map((row) => ({
     istekId: row.istekId,
     ogrenciUserId: row.ogrenciUserId,
     blockId: row.blockId,
+    dersAdi: blockMap.get(row.blockId) ?? undefined,
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
@@ -221,6 +231,48 @@ export async function listPendingFocusApprovalsForStudent(
     durum: row.durum as FocusApprovalRequest['durum'],
     veliNotu: row.veliNotu,
     createdAt: (row.createdAt ?? new Date()).toISOString(),
+  }));
+}
+
+export async function listRecentFocusApprovalHistoryForStudent(
+  studentUserId: number
+): Promise<FocusApprovalRequest[]> {
+  const rows = await db
+    .select()
+    .from(odakOnayIstekleri)
+    .where(
+      and(
+        eq(odakOnayIstekleri.ogrenciUserId, studentUserId),
+        ne(odakOnayIstekleri.durum, 'bekliyor')
+      )
+    )
+    .orderBy(desc(odakOnayIstekleri.yanitlanmaZamani), desc(odakOnayIstekleri.istekId))
+    .limit(15);
+
+  if (rows.length === 0) return [];
+
+  const blockRows = await db
+    .select({ blockId: studyBlocks.blockId, dersAdi: studyBlocks.dersAdi })
+    .from(studyBlocks)
+    .where(inArray(studyBlocks.blockId, rows.map((r) => r.blockId)));
+  const blockMap = new Map(blockRows.map((b) => [b.blockId, b.dersAdi]));
+
+  return rows.map((row) => ({
+    istekId: row.istekId,
+    ogrenciUserId: row.ogrenciUserId,
+    blockId: row.blockId,
+    dersAdi: blockMap.get(row.blockId) ?? undefined,
+    hedefSureDk: row.hedefSureDk,
+    gerceklesenSure: row.gerceklesenSure,
+    gerceklesenSaniye: row.gerceklesenSaniye,
+    molaVerilenDk: row.molaVerilenDk ?? 0,
+    engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
+    kesintiNedeni: row.kesintiNedeni,
+    markCompleted: row.markCompleted,
+    durum: row.durum as FocusApprovalRequest['durum'],
+    veliNotu: row.veliNotu,
+    createdAt: (row.createdAt ?? new Date()).toISOString(),
+    yanitlanmaZamani: row.yanitlanmaZamani ? row.yanitlanmaZamani.toISOString() : null,
   }));
 }
 
@@ -419,6 +471,54 @@ export async function resolveFocusApprovalRequest(params: {
     alreadyResolved: false as const,
     request: updatedRows[0],
     recorded,
+  };
+}
+
+export async function expireFocusApprovalRequestOnTimeout(params: {
+  studentUserId: number;
+  istekId: number;
+}): Promise<FocusApprovalRequest | null> {
+  const rows = await db
+    .select()
+    .from(odakOnayIstekleri)
+    .where(
+      and(
+        eq(odakOnayIstekleri.istekId, params.istekId),
+        eq(odakOnayIstekleri.ogrenciUserId, params.studentUserId),
+        eq(odakOnayIstekleri.durum, 'bekliyor')
+      )
+    )
+    .limit(1);
+
+  if (rows.length === 0) return null;
+
+  const updated = await db
+    .update(odakOnayIstekleri)
+    .set({
+      durum: 'zaman_asimi',
+      veliNotu: '5 dk içinde veli yanıtı gelmediği için doğrulama soruları ile tamamlandı',
+      yanitlanmaZamani: new Date(),
+    })
+    .where(eq(odakOnayIstekleri.istekId, params.istekId))
+    .returning();
+
+  const row = updated[0];
+  if (!row) return null;
+  return {
+    istekId: row.istekId,
+    ogrenciUserId: row.ogrenciUserId,
+    blockId: row.blockId,
+    hedefSureDk: row.hedefSureDk,
+    gerceklesenSure: row.gerceklesenSure,
+    gerceklesenSaniye: row.gerceklesenSaniye,
+    molaVerilenDk: row.molaVerilenDk ?? 0,
+    engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
+    kesintiNedeni: row.kesintiNedeni,
+    markCompleted: row.markCompleted,
+    durum: 'zaman_asimi',
+    veliNotu: row.veliNotu,
+    createdAt: (row.createdAt ?? new Date()).toISOString(),
+    yanitlanmaZamani: row.yanitlanmaZamani ? row.yanitlanmaZamani.toISOString() : null,
   };
 }
 

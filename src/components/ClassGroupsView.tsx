@@ -49,10 +49,14 @@ import {
 } from '../utils/formValidation';
 import { toDateInputValue, validateAssignmentDueDate } from '../utils/phase3Features';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
-import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
+import {
+  GlassActionButton,
+  GlassInteractiveButton,
+  GlassSegmentedControl,
+} from './GlassMotionControls';
 import { TimePicker24h } from './TimePicker24h';
 
-export type TeacherGroupSection = 'all' | 'classes' | 'assignments';
+export type TeacherGroupSection = 'all' | 'classes' | 'assignments' | 'announcements';
 
 interface ClassGroupsViewProps {
   role: UserRole;
@@ -248,6 +252,13 @@ export function ClassGroupsView({
   const [quickSure, setQuickSure] = useState(45);
   const [quickAssigning, setQuickAssigning] = useState(false);
   const [quickMsg, setQuickMsg] = useState<string | null>(null);
+  const [showCreateGroupForm, setShowCreateGroupForm] = useState(() => groups.length === 0);
+  const [showCreateAssignForm, setShowCreateAssignForm] = useState(
+    () => groups.reduce((acc, g) => acc + g.assignments.length, 0) === 0
+  );
+  const [announcementToolTab, setAnnouncementToolTab] = useState<'announcement' | 'study_block'>(
+    'announcement'
+  );
 
   const createGroupLockRef = useRef(false);
   const joinGroupLockRef = useRef(false);
@@ -761,6 +772,16 @@ export function ClassGroupsView({
 
   const showTeacherClasses = role === 'ogretmen' && (teacherSection === 'all' || teacherSection === 'classes');
   const showTeacherAssignments = role === 'ogretmen' && (teacherSection === 'all' || teacherSection === 'assignments');
+  const showTeacherAnnouncements = role === 'ogretmen' && (teacherSection === 'all' || teacherSection === 'announcements');
+  const hasAnyAssignments = groups.some((g) => g.assignments.length > 0);
+  const showAnnouncementTool =
+    showTeacherAnnouncements &&
+    Boolean(onCreateAnnouncement) &&
+    (teacherSection === 'all' || !onAssignStudyBlocks || announcementToolTab === 'announcement');
+  const showStudyBlockTool =
+    showTeacherAnnouncements &&
+    Boolean(onAssignStudyBlocks) &&
+    (teacherSection === 'all' || !onCreateAnnouncement || announcementToolTab === 'study_block');
 
   return (
     <div className="space-y-6">
@@ -768,14 +789,47 @@ export function ClassGroupsView({
       {role === 'ogretmen' ? (
         <div className={`grid gap-4 ${showTeacherClasses && showTeacherAssignments ? 'lg:grid-cols-2' : ''}`}>
           {showTeacherClasses && (
+            groups.length > 0 && teacherSection === 'classes' && !showCreateGroupForm ? (
+              <div className="tc-glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-4">
+                <div>
+                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                    Sınıf &amp; Öğrenci Yönetimi ({groups.length} grup)
+                  </h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Mevcut gruplarındaki öğrencilerin detaylarını inceleyebilir veya yeni bir sınıf grubu açabilirsin.
+                  </p>
+                </div>
+                <GlassActionButton
+                  type="button"
+                  variant="sky"
+                  size="md"
+                  onClick={() => setShowCreateGroupForm(true)}
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Yeni Sınıf Grubu
+                </GlassActionButton>
+              </div>
+            ) : (
             <form
               onSubmit={handleCreateGroup}
               noValidate
               className="tc-glass-panel rounded-2xl p-5 space-y-3"
             >
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                Yeni Sınıf / Dershane Grubu Oluştur
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                  Yeni Sınıf / Dershane Grubu Oluştur
+                </h2>
+                {groups.length > 0 && teacherSection === 'classes' && (
+                  <GlassActionButton
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setShowCreateGroupForm(false)}
+                  >
+                    Gizle
+                  </GlassActionButton>
+                )}
+              </div>
               <p className="text-xs text-slate-600 dark:text-slate-300">
                 Oluşturduğun sınıf için otomatik davet kodu üretilir; öğrencilerin bu kodla gruba katılır.
               </p>
@@ -819,17 +873,51 @@ export function ClassGroupsView({
                 </p>
               )}
             </form>
+            )
           )}
 
           {showTeacherAssignments && (
+            hasAnyAssignments && teacherSection === 'assignments' && !showCreateAssignForm ? (
+              <div className="tc-glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-5 py-4">
+                <div>
+                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                    Aktif Ödevler &amp; Teslim Değerlendirme
+                  </h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Öğrenci teslimlerini aşağıdan puanlayabilir veya yeni bir ödev/test atayabilirsin.
+                  </p>
+                </div>
+                <GlassActionButton
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  onClick={() => setShowCreateAssignForm(true)}
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Yeni Ödev / Test Ata
+                </GlassActionButton>
+              </div>
+            ) : (
           <form
             onSubmit={handleCreateAssignment}
             noValidate
             className="tc-glass-panel rounded-2xl p-5 space-y-3"
           >
-            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Gruba Test / Ödev Ata
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                Gruba Test / Ödev Ata
+              </h2>
+              {hasAnyAssignments && teacherSection === 'assignments' && (
+                <GlassActionButton
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => setShowCreateAssignForm(false)}
+                >
+                  Gizle
+                </GlassActionButton>
+              )}
+            </div>
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
               <select
                 aria-label="Hedef sınıf grubu"
@@ -923,9 +1011,25 @@ export function ClassGroupsView({
               </GlassActionButton>
             </div>
           </form>
+            )
           )}
 
-          {showTeacherAssignments && onCreateAnnouncement && (
+          {showTeacherAnnouncements && teacherSection === 'announcements' && onCreateAnnouncement && onAssignStudyBlocks && (
+            <div className="flex flex-wrap items-center justify-between gap-3 lg:col-span-2">
+              <GlassSegmentedControl<'announcement' | 'study_block'>
+                ariaLabel="Duyuru ve çalışma bloğu atama aracı"
+                roleMode="tablist"
+                value={announcementToolTab}
+                onChange={setAnnouncementToolTab}
+                options={[
+                  { id: 'announcement', label: 'Sınıf Duyurusu Yayınla' },
+                  { id: 'study_block', label: 'Çalışma Bloğu Ata' },
+                ]}
+              />
+            </div>
+          )}
+
+          {showAnnouncementTool && onCreateAnnouncement && (
             <form
               onSubmit={handleCreateAnnouncement}
               noValidate
@@ -1020,7 +1124,7 @@ export function ClassGroupsView({
             </form>
           )}
 
-          {showTeacherAssignments && onAssignStudyBlocks && (
+          {showStudyBlockTool && onAssignStudyBlocks && (
             <form
               onSubmit={handleAssignWeeklyBlocks}
               noValidate
@@ -1463,7 +1567,7 @@ export function ClassGroupsView({
                               {onRemoveStudentFromGroup && (
                                 <GlassActionButton
                                   type="button"
-                                  variant="danger"
+                                  variant="secondary"
                                   size="xs"
                                   disabled={removingMemberUserId === member.userId}
                                   onClick={() =>
@@ -1490,7 +1594,14 @@ export function ClassGroupsView({
               )}
 
               {/* Sabit Sınıf Duyuruları */}
-              {(role === 'ogrenci' || showTeacherAssignments) && (grp.announcements?.length ?? 0) > 0 && (
+              {(role === 'ogrenci' || showTeacherAnnouncements) && (
+                (grp.announcements?.length ?? 0) === 0 ? (
+                  showTeacherAnnouncements ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Bu grupta henüz yayınlanmış bir sınıf duyurusu bulunmuyor.
+                    </p>
+                  ) : null
+                ) : (
                 <div className="space-y-2" aria-label="Sınıf duyuruları">
                   {grp.announcements?.map((ann) => {
                     const isExam = ann.oncelik === 'sinav_hatirlatma';
@@ -1549,6 +1660,7 @@ export function ClassGroupsView({
                     );
                   })}
                 </div>
+                )
               )}
 
               {(role === 'ogrenci' || showTeacherAssignments) && (

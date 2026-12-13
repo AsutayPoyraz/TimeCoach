@@ -77,6 +77,7 @@ import {
 } from '../utils/smartFeatures';
 import {
   applyFocusApprovalAtomic,
+  expireTimedOutFocusApprovalAtomic,
   unlinkStudentFromParentState,
 } from '../utils/parentSync';
 import {
@@ -256,6 +257,9 @@ export function useTimeCoach() {
   const wsRef = useRef<WebSocket | null>(null);
   const skipNextDemoPersistRef = useRef(false);
   const academicSyncTimerRef = useRef<number | null>(null);
+  const syncChannelRef = useRef<BroadcastChannel | null>(null);
+  const pendingApprovalsRef = useRef<FocusApprovalRequest[]>([]);
+  pendingApprovalsRef.current = pendingFocusApprovals;
 
   const authFetch = useCallback(
     async (url: string, init: RequestInit = {}) => {
@@ -414,6 +418,15 @@ export function useTimeCoach() {
       const next = writeSharedDemoWorld(updater(current));
       if (profile?.rol) {
         applySharedWorldToRoleState(next, profile.rol);
+      }
+      try {
+        syncChannelRef.current?.postMessage({
+          type: 'shared-world-updated',
+          sourceRole: profile?.rol ?? null,
+          updatedAt: next.updatedAt,
+        });
+      } catch {
+        // BroadcastChannel kapalıysa yoksay
       }
       return next;
     },
@@ -613,9 +626,31 @@ export function useTimeCoach() {
 
       if (event.key === SHARED_DEMO_WORLD_KEY && event.newValue && authMode === 'demo' && profile?.rol) {
         try {
+          const prevPendingIds = new Set(pendingApprovalsRef.current.map((r) => r.istekId));
           const nextWorld = readSharedDemoWorld();
           skipNextDemoPersistRef.current = true;
           applySharedWorldToRoleState(nextWorld, profile.rol);
+          if (profile.rol === 'veli') {
+            const addedReq = nextWorld.pendingFocusApprovals.find(
+              (r) => r.durum === 'bekliyor' && !prevPendingIds.has(r.istekId)
+            );
+            if (addedReq) {
+              setStatusNotice(
+                `${addedReq.ogrenciAdSoyad || 'Öğrenciniz'} (${addedReq.dersAdi || 'Odak'}) için oturum tamamlama onayı gönderdi!`
+              );
+            }
+          } else if (profile.rol === 'ogrenci') {
+            const newlyResolved = nextWorld.approvalHistory.find(
+              (r) => prevPendingIds.has(r.istekId) && (r.durum === 'onaylandi' || r.durum === 'reddedildi')
+            );
+            if (newlyResolved) {
+              setStatusNotice(
+                newlyResolved.durum === 'onaylandi'
+                  ? `Velin odak oturumunu onayladı!${newlyResolved.veliNotu ? ` Not: ${newlyResolved.veliNotu}` : ''}`
+                  : `Velin oturum bitirme isteğini reddetti.${newlyResolved.veliNotu ? ` Not: ${newlyResolved.veliNotu}` : ''}`
+              );
+            }
+          }
         } catch {
           // geçersiz depolama verisi
         }
@@ -661,8 +696,61 @@ export function useTimeCoach() {
     };
 
     window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
-  }, [applySharedWorldToRoleState, authMode, enterDemoMode, profile?.rol, profile?.uid]);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel('timecoach_demo_world_sync_v1');
+        syncChannelRef.current = channel;
+        channel.onmessage = (msgEvent) => {
+          if (authMode !== 'demo' || !profile?.rol) return;
+          const payload = msgEvent.data as { type?: string; sourceRole?: string | null } | null;
+          if (payload?.type !== 'shared-world-updated' || payload.sourceRole === profile.rol) return;
+          try {
+            const prevPendingIds = new Set(pendingApprovalsRef.current.map((r) => r.istekId));
+            const nextWorld = readSharedDemoWorld();
+            skipNextDemoPersistRef.current = true;
+            applySharedWorldToRoleState(nextWorld, profile.rol);
+            if (profile.rol === 'veli') {
+              const addedReq = nextWorld.pendingFocusApprovals.find(
+                (r) => r.durum === 'bekliyor' && !prevPendingIds.has(r.istekId)
+              );
+              if (addedReq) {
+                setStatusNotice(
+                  `${addedReq.ogrenciAdSoyad || 'Öğrenciniz'} (${addedReq.dersAdi || 'Odak'}) için oturum tamamlama onayı gönderdi!`
+                );
+              }
+            } else if (profile.rol === 'ogrenci') {
+              const newlyResolved = nextWorld.approvalHistory.find(
+                (r) => prevPendingIds.has(r.istekId) && (r.durum === 'onaylandi' || r.durum === 'reddedildi')
+              );
+              if (newlyResolved) {
+                setStatusNotice(
+                  newlyResolved.durum === 'onaylandi'
+                    ? `Velin odak oturumunu onayladı!${newlyResolved.veliNotu ? ` Not: ${newlyResolved.veliNotu}` : ''}`
+                    : `Velin oturum bitirme isteğini reddetti.${newlyResolved.veliNotu ? ` Not: ${newlyResolved.veliNotu}` : ''}`
+                );
+              }
+            }
+          } catch {
+            // yoksay
+          }
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      if (channel) {
+        if (syncChannelRef.current === channel) {
+          syncChannelRef.current = null;
+        }
+        channel.close();
+      }
+    };
+  }, [applySharedWorldToRoleState, authMode, enterDemoMode, profile?.rol, profile?.uid, setStatusNotice]);
 
   // Supabase Auth dinleyicisi ve WebSocket gerçek zamanlı dinleyici
   useEffect(() => {
@@ -800,6 +888,9 @@ export function useTimeCoach() {
         }
         setHasLinkedParent(Boolean(data.hasLinkedParent));
         setPendingFocusApprovals(data.pendingFocusApprovals ?? []);
+        if (Array.isArray(data.approvalHistory)) {
+          setApprovalHistory(data.approvalHistory);
+        }
         setGuideMessages([]);
         setGoalContract(data.goalContract ?? null);
 
@@ -935,10 +1026,43 @@ export function useTimeCoach() {
               }
             } else if (msg.type === 'focus:approval-resolved') {
               const payload = msg.payload ?? {};
-              const decision = payload.decision as string;
-              setPendingFocusApprovals((prev) =>
-                prev.filter((item) => item.istekId !== Number(payload.istekId))
+              const resolvedId = Number(payload.istekId);
+              const decision = payload.decision as 'onaylandi' | 'reddedildi';
+              const veliNotu = typeof payload.veliNotu === 'string' ? payload.veliNotu : null;
+              const matchedPending = pendingApprovalsRef.current.find(
+                (item) => item.istekId === resolvedId
               );
+              setPendingFocusApprovals((prev) =>
+                prev.filter((item) => item.istekId !== resolvedId)
+              );
+              const historyEntry: FocusApprovalRequest = {
+                ...(matchedPending ?? {
+                  istekId: resolvedId,
+                  ogrenciUserId: Number(payload.ogrenciUserId ?? 0),
+                  blockId: Number(payload.blockId ?? 0),
+                  hedefSureDk: 50,
+                  gerceklesenSure: 0,
+                  gerceklesenSaniye: 0,
+                  engellenenUygulamaSayisi: 0,
+                  kesintiNedeni: null,
+                  markCompleted: true,
+                  createdAt: new Date().toISOString(),
+                }),
+                dersAdi:
+                  typeof payload.dersAdi === 'string'
+                    ? payload.dersAdi
+                    : matchedPending?.dersAdi,
+                durum: decision,
+                veliNotu,
+                yanitlanmaZamani:
+                  typeof payload.yanitlanmaZamani === 'string'
+                    ? payload.yanitlanmaZamani
+                    : new Date().toISOString(),
+              };
+              setApprovalHistory((prev) => [
+                historyEntry,
+                ...prev.filter((h) => h.istekId !== resolvedId),
+              ]);
               if (decision === 'onaylandi') {
                 if (payload.session) {
                   setSessions((prev) => [payload.session as FocusSession, ...prev]);
@@ -952,8 +1076,23 @@ export function useTimeCoach() {
                 setStatusNotice('Velin odak oturumunu bitirmeyi onayladı ve oturum kaydedildi.');
               } else {
                 setStatusNotice(
-                  'Velin henüz oturumu bitirmeyi onaylamadı; odak oturumuna devam edebilirsin.'
+                  veliNotu
+                    ? `Velin henüz oturumu bitirmeyi onaylamadı: ${veliNotu}`
+                    : 'Velin henüz oturumu bitirmeyi onaylamadı; odak oturumuna devam edebilirsin.'
                 );
+              }
+            } else if (msg.type === 'focus:approval-expired') {
+              const payload = msg.payload ?? {};
+              const expiredId = Number(payload.istekId);
+              setPendingFocusApprovals((prev) =>
+                prev.filter((item) => item.istekId !== expiredId)
+              );
+              if (payload.expiredApproval) {
+                const exp = payload.expiredApproval as FocusApprovalRequest;
+                setApprovalHistory((prev) => [
+                  exp,
+                  ...prev.filter((h) => h.istekId !== exp.istekId),
+                ]);
               }
             } else if (msg.type === 'room:updated') {
               const r = await fetch('/api/rooms', {
@@ -1008,6 +1147,37 @@ export function useTimeCoach() {
       }
     };
   }, [enterDemoMode]);
+
+  // Supabase modunda bekleyen veli onayı varsa WebSocket yedeği olarak 4 sn'de bir kontrol et
+  useEffect(() => {
+    if (authMode !== 'supabase' || profile?.rol !== 'ogrenci') return;
+    if (!pendingFocusApprovals.some((r) => r.durum === 'bekliyor')) return;
+
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await authFetch('/api/focus/approval-requests');
+        const nextRequests = (res.requests ?? []) as FocusApprovalRequest[];
+        const nextHistory = (res.history ?? []) as FocusApprovalRequest[];
+        const hadPending = pendingApprovalsRef.current;
+        const stillPendingIds = new Set(nextRequests.map((r) => r.istekId));
+        const resolvedNow = hadPending.filter((r) => !stillPendingIds.has(r.istekId));
+
+        setPendingFocusApprovals(nextRequests);
+        if (nextHistory.length > 0) {
+          setApprovalHistory(nextHistory);
+        }
+        if (resolvedNow.length > 0) {
+          const meData = await authFetch('/api/me');
+          if (Array.isArray(meData.blocks)) setBlocks(meData.blocks);
+          if (Array.isArray(meData.sessions)) setSessions(meData.sessions);
+        }
+      } catch {
+        // sessiz yoksay
+      }
+    }, 4000);
+
+    return () => window.clearInterval(timer);
+  }, [authFetch, authMode, pendingFocusApprovals, profile?.rol]);
 
   const signInWithGoogle = useCallback(async (context?: PendingRegistrationContext) => {
     clearAllNotifications();
@@ -1683,7 +1853,7 @@ export function useTimeCoach() {
     [authFetch, authMode, mutateDemoWorld, profile?.rol, setErrorMessage]
   );
 
-  // A3: Oturum kaydetme (Veli bağlıyken kapatma talebi veli onayına gönderilir)
+  // A3: Oturum kaydetme (Veli bağlıyken kapatma/tamamlama talebi veli onayına gönderilir)
   const completeFocusSession = useCallback(
     async (payload: {
       blockId: number;
@@ -1696,11 +1866,14 @@ export function useTimeCoach() {
       kesintiNedeni: string | null;
       completed: boolean;
       requireParentApproval?: boolean;
+      timeoutApprovalIstekId?: number;
     }): Promise<{ status: 'saved' | 'awaiting_parent'; approvalRequest?: FocusApprovalRequest }> => {
       setErrorMessage(null);
       const shouldAskParent =
-        payload.requireParentApproval ??
-        (hasLinkedParent && requireParentFocusApproval && !payload.completed);
+        payload.timeoutApprovalIstekId !== undefined
+          ? false
+          : payload.requireParentApproval ??
+            (hasLinkedParent && requireParentFocusApproval && !payload.completed);
       const prevFocusedTotal = sessions.reduce(
         (sum, s) => sum + Math.max(0, s.gerceklesenSure || 0),
         0
@@ -1727,9 +1900,12 @@ export function useTimeCoach() {
             method: 'POST',
             body: JSON.stringify(payload),
           });
-          setPendingFocusApprovals((prev) => [res.approvalRequest, ...prev]);
+          setPendingFocusApprovals((prev) => [
+            res.approvalRequest,
+            ...prev.filter((p) => !(p.blockId === payload.blockId && p.durum === 'bekliyor')),
+          ]);
           setStatusNotice(
-            'Veli onayı istendi. Velin onaylayana kadar oturumun açık tutulacak.'
+            'Veli onayı anlık olarak gönderildi. Velin onayladığında oturum tamamlanacak (5 dk yanıt gelmezse doğrulama soruları açılır).'
           );
           return { status: 'awaiting_parent', approvalRequest: res.approvalRequest };
         }
@@ -1739,11 +1915,19 @@ export function useTimeCoach() {
           body: JSON.stringify(payload),
         });
         if (res.requiresParentApproval) {
-          setPendingFocusApprovals((prev) => [res.approvalRequest, ...prev]);
+          setPendingFocusApprovals((prev) => [
+            res.approvalRequest,
+            ...prev.filter((p) => !(p.blockId === payload.blockId && p.durum === 'bekliyor')),
+          ]);
           setStatusNotice(
             'Veli onayı istendi. Velin onaylayana kadar oturumun açık tutulacak.'
           );
           return { status: 'awaiting_parent', approvalRequest: res.approvalRequest };
+        }
+        if (res.expiredApproval) {
+          const exp = res.expiredApproval as FocusApprovalRequest;
+          setPendingFocusApprovals((prev) => prev.filter((p) => p.istekId !== exp.istekId));
+          setApprovalHistory((prev) => [exp, ...prev.filter((h) => h.istekId !== exp.istekId)]);
         }
         setSessions((prev) => [res.session, ...prev]);
         setBlocks((prev) =>
@@ -1778,13 +1962,21 @@ export function useTimeCoach() {
         if (profile?.rol === 'ogrenci') {
           mutateDemoWorld((w) => ({
             ...w,
-            pendingFocusApprovals: [req, ...w.pendingFocusApprovals],
+            pendingFocusApprovals: [
+              req,
+              ...w.pendingFocusApprovals.filter(
+                (p) => !(p.blockId === payload.blockId && p.durum === 'bekliyor')
+              ),
+            ],
           }));
         } else {
-          setPendingFocusApprovals((prev) => [req, ...prev]);
+          setPendingFocusApprovals((prev) => [
+            req,
+            ...prev.filter((p) => !(p.blockId === payload.blockId && p.durum === 'bekliyor')),
+          ]);
         }
         setStatusNotice(
-          'Demo modunda veli onay isteği oluşturuldu; onay gelene kadar oturum kapanmaz.'
+          'Velinize onay mesajı anlık olarak gönderildi. Onay gelince oturum tamamlanacak; 5 dk içinde yanıt gelmezse doğrulama sorularıyla bitirebilirsiniz.'
         );
         return { status: 'awaiting_parent', approvalRequest: req };
       }
@@ -1808,15 +2000,30 @@ export function useTimeCoach() {
         bitisZamani: now.toISOString(),
       };
       if (profile?.rol === 'ogrenci') {
-        mutateDemoWorld((w) => ({
-          ...w,
-          studentSessions: [newSession, ...w.studentSessions],
-          studentBlocks: payload.completed
-            ? w.studentBlocks.map((b) =>
-                b.blockId === payload.blockId ? { ...b, durum: 'tamamlandi' } : b
-              )
-            : w.studentBlocks,
-        }));
+        mutateDemoWorld((w) => {
+          const expiredRes =
+            payload.timeoutApprovalIstekId !== undefined
+              ? expireTimedOutFocusApprovalAtomic({
+                  pendingApprovals: w.pendingFocusApprovals,
+                  approvalHistory: w.approvalHistory,
+                  istekId: payload.timeoutApprovalIstekId,
+                  now,
+                })
+              : null;
+          return {
+            ...w,
+            pendingFocusApprovals: expiredRes
+              ? expiredRes.nextPendingApprovals
+              : w.pendingFocusApprovals,
+            approvalHistory: expiredRes ? expiredRes.nextApprovalHistory : w.approvalHistory,
+            studentSessions: [newSession, ...w.studentSessions],
+            studentBlocks: payload.completed
+              ? w.studentBlocks.map((b) =>
+                  b.blockId === payload.blockId ? { ...b, durum: 'tamamlandi' } : b
+                )
+              : w.studentBlocks,
+          };
+        });
       } else {
         setSessions((prev) => [newSession, ...prev]);
         if (payload.completed) {
@@ -1843,6 +2050,7 @@ export function useTimeCoach() {
       profile?.adSoyad,
       profile?.id,
       profile?.rol,
+      requireParentFocusApproval,
       sessions,
       setErrorMessage,
       setStatusNotice,

@@ -6,6 +6,8 @@ import {
   Activity,
   Calendar,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Loader2,
   Lock,
@@ -207,6 +209,8 @@ export function AiCoachPanel({
   const [selectedPresetId, setSelectedPresetId] = useState<number>(
     presetMessages[0]?.mesajId ?? 1
   );
+  const [coachTab, setCoachTab] = useState<'chat' | 'solver' | 'presets' | 'stats'>('chat');
+  const [showQuickVoiceSchedule, setShowQuickVoiceSchedule] = useState(false);
 
   // 5.1 Sesli Komutla Hızlı Program Güncellemesi durumu
   const speechRecognitionCtor: SpeechRecognitionCtor | null =
@@ -531,7 +535,7 @@ export function AiCoachPanel({
   }, [blocks, profile, sessions]);
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
@@ -541,8 +545,23 @@ export function AiCoachPanel({
             AI Koç
           </h1>
         </div>
+        <GlassSegmentedControl<'chat' | 'solver' | 'presets' | 'stats'>
+          ariaLabel="AI Koç görünüm sekmeleri"
+          roleMode="tablist"
+          layout="wrap"
+          value={coachTab}
+          onChange={setCoachTab}
+          options={[
+            { id: 'chat', label: 'Sohbet & Sesli Koç' },
+            { id: 'solver', label: 'Soru Çözücü' },
+            { id: 'presets', label: `${presetMessages.length} Hazır Soru` },
+            { id: 'stats', label: 'İstatistik & Ritim' },
+          ]}
+        />
       </div>
 
+      {coachTab === 'chat' && (
+        <>
       {/* Özellik 3: Dikkat Röntgeni İdeal Blok Süresi Önerisi */}
       <section
         aria-label="Dikkat Röntgeni ideal blok önerisi"
@@ -575,11 +594,43 @@ export function AiCoachPanel({
         )}
       </section>
 
-      {/* 5.1 Sesli Komutla Hızlı Program Güncellemesi */}
+      {/* 5.1 Sesli Komutla Hızlı Program Güncellemesi (Açılır/Kapanır) */}
       <section
         aria-label="Sesli Komutla Hızlı Program Güncellemesi"
         className="tc-glass-panel rounded-2xl overflow-hidden"
       >
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Calendar className="h-4 w-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Sesli Komutla Hızlı Program Güncellemesi
+            </h2>
+            <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">
+              Önizleme Onaylı
+            </span>
+          </div>
+          <GlassActionButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            aria-expanded={showQuickVoiceSchedule}
+            onClick={() => setShowQuickVoiceSchedule((v) => !v)}
+          >
+            {showQuickVoiceSchedule ? (
+              <>
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                Gizle
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                Hızlı Komut Aç
+              </>
+            )}
+          </GlassActionButton>
+        </div>
+        {showQuickVoiceSchedule && (
+        <>
         <div className="h-[2px] w-full bg-emerald-500" aria-hidden="true" />
         <div className="p-5 sm:p-6 space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -744,6 +795,8 @@ export function AiCoachPanel({
             </div>
           )}
         </div>
+        </>
+        )}
       </section>
 
       {/* Gemini Live: Gerçek Zamanlı Sesli Koç & Program Oluşturucu */}
@@ -1200,7 +1253,10 @@ export function AiCoachPanel({
           )}
         </form>
       </section>
+      </>
+      )}
 
+      {coachTab === 'solver' && (
       <QuestionSolverCard
         defaultSubject={analysis.recommendedSubject || 'Matematik'}
         activeAiConnection={activeAiConnection}
@@ -1210,8 +1266,10 @@ export function AiCoachPanel({
         onExtractMistakeCard={onExtractMistakeCard}
         onOpenSettings={onOpenSettings}
       />
+      )}
 
       {/* C2: API Gerektirmeyen 100 Hazır Soru / Cevap */}
+      {coachTab === 'presets' && (
       <section
         aria-label="API Gerektirmeyen 100 Hazır Soru ve Cevap"
         className="tc-glass-panel rounded-2xl p-4 sm:p-6 space-y-5"
@@ -1331,8 +1389,11 @@ export function AiCoachPanel({
           </div>
         </div>
       </section>
+      )}
 
       {/* 7 günlük çalışma grafiği + Kural Motoru Teşhisi */}
+      {coachTab === 'stats' && (
+      <div className="space-y-6">
       <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
         <section className="tc-glass-panel rounded-2xl p-5 sm:p-6 md:col-span-7">
           <div className="flex items-center justify-between">
@@ -1566,6 +1627,8 @@ export function AiCoachPanel({
           </div>
         )}
       </section>
+      </div>
+      )}
     </div>
   );
 }

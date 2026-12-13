@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   Award,
   CheckCircle2,
+  Clock,
   Flame,
   Loader2,
   Lock,
@@ -43,8 +44,12 @@ import {
   matchesDistractionSite,
 } from '../utils/focus';
 import { createResetFocusTimerSnapshot } from '../utils/phase3Features';
-import { readTodayWellnessCheckin } from '../utils/phase4Features';
 import { focusSoundEngine } from '../utils/focusAudio';
+import {
+  PARENT_APPROVAL_TIMEOUT_MS,
+  formatApprovalCountdown,
+  getApprovalTimeoutRemainingMs,
+} from '../utils/parentSync';
 import { formatTimeWithSeconds24h } from '../utils/timeFormat';
 import { useThemeA11y } from '../hooks/useThemeA11y';
 import { useFocusLockdownBridge } from '../hooks/useFocusLockdownBridge';
@@ -69,6 +74,7 @@ interface FocusModeViewProps {
   hasLinkedParent: boolean;
   requireParentFocusApproval?: boolean;
   pendingFocusApprovals: FocusApprovalRequest[];
+  approvalHistory?: FocusApprovalRequest[];
   onSelectBlock: (block: StudyBlock) => void;
   onSessionSaved: (payload: {
     blockId: number;
@@ -81,6 +87,7 @@ interface FocusModeViewProps {
     kesintiNedeni: string | null;
     completed: boolean;
     requireParentApproval?: boolean;
+    timeoutApprovalIstekId?: number;
   }) => Promise<{ status: 'saved' | 'awaiting_parent'; approvalRequest?: FocusApprovalRequest } | void>;
   onUpdateSound: (sound: FocusSoundType) => Promise<void>;
   onRunningChange: (running: boolean) => void;
@@ -140,6 +147,7 @@ export function FocusModeView({
   hasLinkedParent,
   requireParentFocusApproval = false,
   pendingFocusApprovals,
+  approvalHistory = [],
   onSelectBlock,
   onSessionSaved,
   onUpdateSound,
@@ -182,8 +190,16 @@ export function FocusModeView({
   const [showProofQuiz, setShowProofQuiz] = useState(false);
   const [proofBadgeNotice, setProofBadgeNotice] = useState<string | null>(null);
   const [isOledFullscreen, setIsOledFullscreen] = useState(false);
+  const [sideTab, setSideTab] = useState<'tools' | 'history' | 'solver'>('tools');
+  const [parentDecisionBanner, setParentDecisionBanner] = useState<{
+    type: 'approved' | 'rejected';
+    title: string;
+    note?: string | null;
+  } | null>(null);
   const prevThemeBeforeOledRef = useRef<ThemeMode>(themeMode);
   const hasAutoCompletedRef = useRef(false);
+  const trackedApprovalRef = useRef<{ istekId: number; dersAdi: string } | null>(null);
+  const autoOpenedQuizForRequestIdRef = useRef<number | null>(null);
 
   const needsParentApproval = hasLinkedParent && requireParentFocusApproval;
 
@@ -236,9 +252,88 @@ export function FocusModeView({
   const pauseStartedAtRef = useRef<number | null>(null);
   const pausedSecondsRef = useRef<number>(0);
 
-  const waitingParentApproval = pendingFocusApprovals.find(
-    (p) => p.durum === 'bekliyor'
+  const waitingCompletionApproval =
+    pendingFocusApprovals.find(
+      (p) =>
+        p.durum === 'bekliyor' &&
+        p.markCompleted === true &&
+        (!selectedBlock || p.blockId === selectedBlock.blockId)
+    ) ??
+    pendingFocusApprovals.find((p) => p.durum === 'bekliyor' && p.markCompleted === true) ??
+    null;
+
+  const waitingParentApproval =
+    waitingCompletionApproval ??
+    pendingFocusApprovals.find((p) => p.durum === 'bekliyor' && !p.markCompleted) ??
+    null;
+
+  const [approvalRemainingMs, setApprovalRemainingMs] = useState<number>(() =>
+    waitingCompletionApproval
+      ? getApprovalTimeoutRemainingMs(waitingCompletionApproval.createdAt)
+      : PARENT_APPROVAL_TIMEOUT_MS
   );
+  const isApprovalTimedOutNow = Boolean(
+    waitingCompletionApproval && approvalRemainingMs <= 0
+  );
+
+  // Aktif tamamlama onay isteğini takip et (veli diğer sekmeden yanıtladığında yakalamak için)
+  useEffect(() => {
+    if (waitingCompletionApproval) {
+      trackedApprovalRef.current = {
+        istekId: waitingCompletionApproval.istekId,
+        dersAdi: waitingCompletionApproval.dersAdi || selectedBlock?.dersAdi || 'Odak Oturumu',
+      };
+    }
+  }, [waitingCompletionApproval, selectedBlock?.dersAdi]);
+
+  // 5 dakikalık geri sayımı saniyede bir güncelle; süre dolunca doğrulama sorularını aç
+  useEffect(() => {
+    if (!waitingCompletionApproval) {
+      setApprovalRemainingMs(PARENT_APPROVAL_TIMEOUT_MS);
+      return;
+    }
+    const updateRemaining = () => {
+      const rem = getApprovalTimeoutRemainingMs(waitingCompletionApproval.createdAt);
+      setApprovalRemainingMs(rem);
+      if (rem <= 0 && autoOpenedQuizForRequestIdRef.current !== waitingCompletionApproval.istekId) {
+        autoOpenedQuizForRequestIdRef.current = waitingCompletionApproval.istekId;
+        setShowProofQuiz(true);
+      }
+    };
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [waitingCompletionApproval]);
+
+  // Veli onayladığında oturumu anlık bitir; reddederse öğrenciye mesajı göster
+  useEffect(() => {
+    const tracked = trackedApprovalRef.current;
+    if (!tracked) return;
+    const resolved = approvalHistory.find((h) => h.istekId === tracked.istekId);
+    if (!resolved) return;
+
+    trackedApprovalRef.current = null;
+    if (resolved.durum === 'onaylandi') {
+      setIsRunning(false);
+      setShowProofQuiz(false);
+      setParentDecisionBanner({
+        type: 'approved',
+        title: `Veliniz "${resolved.dersAdi || tracked.dersAdi}" oturumunu onayladı!`,
+        note: resolved.veliNotu,
+      });
+      setBreakSubjectName(resolved.dersAdi || tracked.dersAdi);
+      setShowSmartBreak(true);
+    } else if (resolved.durum === 'reddedildi') {
+      setShowProofQuiz(false);
+      setParentDecisionBanner({
+        type: 'rejected',
+        title: `Veliniz "${resolved.dersAdi || tracked.dersAdi}" oturumunu henüz bitirmenizi onaylamadı.`,
+        note: resolved.veliNotu,
+      });
+    } else if (resolved.durum === 'zaman_asimi') {
+      setShowProofQuiz(false);
+    }
+  }, [approvalHistory]);
 
   const prevBlockIdRef = useRef<number | null>(selectedBlock?.blockId ?? null);
   const prevSureDkRef = useRef<number>(selectedBlock?.sureDk ?? 50);
@@ -435,7 +530,10 @@ export function FocusModeView({
     setSimulatedUrl('');
   };
 
-  const finalizeSessionAndBreak = async (bonusXp = 0) => {
+  const finalizeSessionAndBreak = async (
+    bonusXp = 0,
+    timeoutApprovalIstekId?: number
+  ) => {
     if (!selectedBlock || isSaving) return;
     const completedSubject = selectedBlock.dersAdi;
     setIsSaving(true);
@@ -456,9 +554,19 @@ export function FocusModeView({
         molaVerilenDk: collectTotalPausedMinutes(),
         ...outcome,
         completed: true,
-        requireParentApproval: needsParentApproval,
+        requireParentApproval:
+          timeoutApprovalIstekId !== undefined ? false : hasLinkedParent,
+        timeoutApprovalIstekId,
       });
+      if (res?.status === 'awaiting_parent' && res.approvalRequest) {
+        trackedApprovalRef.current = {
+          istekId: res.approvalRequest.istekId,
+          dersAdi: completedSubject,
+        };
+        return;
+      }
       if (!res || res.status === 'saved') {
+        trackedApprovalRef.current = null;
         setBreakSubjectName(completedSubject);
         setShowSmartBreak(true);
       }
@@ -468,7 +576,42 @@ export function FocusModeView({
   };
 
   const handleCompleteNow = async () => {
-    if (!selectedBlock || isSaving) return;
+    if (!selectedBlock || isSaving || waitingCompletionApproval) return;
+    setParentDecisionBanner(null);
+
+    if (hasLinkedParent) {
+      setIsRunning(false);
+      setIsSaving(true);
+      try {
+        const outcome = calculateSessionOutcome({
+          targetMinutes: selectedBlock.sureDk,
+          elapsedSeconds: Math.max(60, elapsedSeconds),
+          distractionCount,
+        });
+        const res = await onSessionSaved({
+          blockId: selectedBlock.blockId,
+          dersAdi: selectedBlock.dersAdi,
+          molaVerilenDk: collectTotalPausedMinutes(),
+          ...outcome,
+          kesintiNedeni: 'Oturumu tamamlama onayı bekleniyor',
+          completed: true,
+          requireParentApproval: true,
+        });
+        if (res?.approvalRequest) {
+          trackedApprovalRef.current = {
+            istekId: res.approvalRequest.istekId,
+            dersAdi: selectedBlock.dersAdi,
+          };
+        } else if (!res || res.status === 'saved') {
+          setBreakSubjectName(selectedBlock.dersAdi);
+          setShowSmartBreak(true);
+        }
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
     if (proofLockEnabled) {
       setIsRunning(false);
       setShowProofQuiz(true);
@@ -645,25 +788,127 @@ export function FocusModeView({
         </div>
       )}
 
-      {/* A3: Veli onayı bekleniyor bilgisi */}
-      {waitingParentApproval && (
+      {parentDecisionBanner && (
         <div
           role="status"
-          className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-xs leading-relaxed text-sky-950 dark:border-sky-500/30 dark:bg-sky-950/25 dark:text-sky-100"
+          className={`flex items-start justify-between gap-3 rounded-xl border p-4 text-xs leading-relaxed ${
+            parentDecisionBanner.type === 'approved'
+              ? 'border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-100'
+              : 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-100'
+          }`}
         >
-          <Lock
-            className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-400"
-            aria-hidden="true"
-          />
-          <div>
-            <p className="font-semibold">
-              Veli Onayı Bekleniyor ({waitingParentApproval.dersAdi || 'Odak Oturumu'})
-            </p>
-            <p className="mt-0.5">
-              Oturum kapatma isteğin bağlı velin ekranına canlı olarak iletildi. Velin onaylayana kadar odak oturumun kapanmaz; reddedilirse çalışmaya devam edebilirsin.
-            </p>
+          <div className="flex items-start gap-2.5">
+            {parentDecisionBanner.type === 'approved' ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            )}
+            <div>
+              <p className="font-semibold">{parentDecisionBanner.title}</p>
+              {parentDecisionBanner.note && (
+                <p className="mt-0.5">
+                  <strong>Veli Mesajı:</strong> {parentDecisionBanner.note}
+                </p>
+              )}
+            </div>
+          </div>
+          <GlassInteractiveButton
+            contentClassName="relative z-10 inline-flex items-center justify-center"
+            onClick={() => setParentDecisionBanner(null)}
+            aria-label="Veli yanıt bildirimini kapat"
+            className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </GlassInteractiveButton>
+        </div>
+      )}
+
+      {/* A3: Veli onayı bekleniyor & 5 dakika zaman aşımı sayacı */}
+      {waitingCompletionApproval ? (
+        <div
+          role="status"
+          data-testid="parent-approval-waiting-banner"
+          className="rounded-xl border border-sky-300 bg-sky-50/90 p-4 text-xs leading-relaxed text-sky-950 dark:border-sky-500/40 dark:bg-sky-950/30 dark:text-sky-100 space-y-3"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <Lock
+                className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-400"
+                aria-hidden="true"
+              />
+              <div>
+                <p className="font-semibold text-sm">
+                  {isApprovalTimedOutNow
+                    ? `5 Dk Yanıt Süresi Doldu (${waitingCompletionApproval.dersAdi || 'Odak Oturumu'})`
+                    : `Veli Onayı Bekleniyor (${waitingCompletionApproval.dersAdi || 'Odak Oturumu'})`}
+                </p>
+                <p className="mt-0.5">
+                  {isApprovalTimedOutNow
+                    ? 'Velinizden 5 dakika içinde yanıt gelmedi. Şimdi doğrulama sorularını yanıtlayarak oturumu tamamlayabilirsiniz.'
+                    : 'Oturumu tamamlama mesajı velinize anlık olarak iletildi. Veliniz onayladığında oturum otomatik biter; 5 dakika içinde yanıt gelmezse doğrulama sorularıyla tamamlayabilirsiniz.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                data-testid="parent-approval-countdown"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-white px-3 py-1.5 font-mono-tabular text-xs font-bold text-sky-900 dark:border-sky-500/35 dark:bg-[#0d1522] dark:text-sky-200"
+              >
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                {isApprovalTimedOutNow
+                  ? '00:00 · Süre Doldu'
+                  : `Kalan: ${formatApprovalCountdown(approvalRemainingMs)}`}
+              </span>
+              {isApprovalTimedOutNow && (
+                <GlassActionButton
+                  type="button"
+                  variant="emerald"
+                  size="sm"
+                  onClick={() => setShowProofQuiz(true)}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  Sorularla Oturumu Tamamla
+                </GlassActionButton>
+              )}
+            </div>
+          </div>
+
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-sky-200/80 dark:bg-sky-900/50">
+            <div
+              className="h-full bg-sky-600 transition-all duration-500 dark:bg-sky-400"
+              style={{
+                width: `${Math.max(
+                  0,
+                  Math.min(
+                    100,
+                    Math.round((approvalRemainingMs / PARENT_APPROVAL_TIMEOUT_MS) * 100)
+                  )
+                )}%`,
+              }}
+            />
           </div>
         </div>
+      ) : (
+        waitingParentApproval && (
+          <div
+            role="status"
+            className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-xs leading-relaxed text-sky-950 dark:border-sky-500/30 dark:bg-sky-950/25 dark:text-sky-100"
+          >
+            <Lock
+              className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-400"
+              aria-hidden="true"
+            />
+            <div>
+              <p className="font-semibold">
+                Veli Onayı Bekleniyor ({waitingParentApproval.dersAdi || 'Odak Oturumu'})
+              </p>
+              <p className="mt-0.5">
+                Oturum kapatma isteğin bağlı velin ekranına canlı olarak iletildi. Velin onaylayana kadar odak oturumun kapanmaz; reddedilirse çalışmaya devam edebilirsin.
+              </p>
+            </div>
+          </div>
+        )
       )}
 
       <div className="grid gap-8 lg:grid-cols-12">
@@ -837,11 +1082,15 @@ export function FocusModeView({
                   <GlassActionButton
                     variant="emerald"
                     size="lg"
-                    disabled={isSaving}
+                    disabled={isSaving || Boolean(waitingCompletionApproval)}
                     onClick={handleCompleteNow}
                   >
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                    {needsParentApproval ? 'Veli Onaylı Tamamla' : 'Oturumu Tamamla'}
+                    {waitingCompletionApproval
+                      ? isApprovalTimedOutNow
+                        ? 'Sorularla Tamamla'
+                        : 'Veli Onayı Bekleniyor'
+                      : 'Oturumu Tamamla'}
                   </GlassActionButton>
 
                   <GlassActionButton
@@ -915,20 +1164,25 @@ export function FocusModeView({
             )}
             </div>
           </div>
-
-          <QuestionSolverCard
-            defaultSubject={selectedBlock?.dersAdi || 'Matematik'}
-            activeAiConnection={activeAiConnection}
-            lastModelUsed={lastModelUsed}
-            onAskQuestion={onAskQuestion}
-            onAddMistakeCard={onAddMistakeCard}
-            onExtractMistakeCard={onExtractMistakeCard}
-            onOpenSettings={onOpenAiSettings}
-          />
         </section>
 
-        {/* Sağ: Canlı Sekme Koruması, Dikkat Dağıtıcı Site Uyarısı ve Günlük */}
-        <section className="space-y-6 lg:col-span-5">
+        {/* Sağ: Sekmeli Destek Alanı (Korumalar / Ritim & Geçmiş / Soru Çözücü) */}
+        <section className="space-y-4 lg:col-span-5">
+          <GlassSegmentedControl<'tools' | 'history' | 'solver'>
+            ariaLabel="Odak modu yan araç sekmeleri"
+            roleMode="tablist"
+            layout="wrap"
+            value={sideTab}
+            onChange={setSideTab}
+            options={[
+              { id: 'tools', label: 'Korumalar' },
+              { id: 'history', label: 'Geçmiş & Ritim' },
+              { id: 'solver', label: 'Soru Çözücü' },
+            ]}
+          />
+
+          {sideTab === 'tools' && (
+          <>
           {/* Özellik 6: Canlı Sekme Koruması & Eklenti Köprüsü */}
           <div className="tc-glass-panel rounded-2xl p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -1043,7 +1297,11 @@ export function FocusModeView({
               )}
             </div>
           </div>
+          </>
+          )}
 
+          {sideTab === 'history' && (
+          <>
           {/* Son Focus_Sessions geçmişi */}
           <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
@@ -1078,6 +1336,20 @@ export function FocusModeView({
           </div>
 
           <FocusXrayCard sessions={sessions} blocks={blocks} compact />
+          </>
+          )}
+
+          {sideTab === 'solver' && (
+          <QuestionSolverCard
+            defaultSubject={selectedBlock?.dersAdi || 'Matematik'}
+            activeAiConnection={activeAiConnection}
+            lastModelUsed={lastModelUsed}
+            onAskQuestion={onAskQuestion}
+            onAddMistakeCard={onAddMistakeCard}
+            onExtractMistakeCard={onExtractMistakeCard}
+            onOpenSettings={onOpenAiSettings}
+          />
+          )}
         </section>
       </div>
 
@@ -1105,7 +1377,7 @@ export function FocusModeView({
       {showMicroStart && selectedBlock && (
         <MicroStartDrawer
           block={selectedBlock}
-          energyScore={readTodayWellnessCheckin()?.energyScore ?? 3}
+          energyScore={3}
           onClose={() => setShowMicroStart(false)}
           onLaunchFullFocus={(_blk, customMinutes) => {
             setShowMicroStart(false);
@@ -1119,12 +1391,24 @@ export function FocusModeView({
 
       <ProofOfStudyQuizModal
         isOpen={showProofQuiz}
-        subject={selectedBlock?.dersAdi || 'Matematik'}
+        subject={
+          waitingCompletionApproval?.dersAdi || selectedBlock?.dersAdi || 'Matematik'
+        }
         topic={selectedBlock?.konuNotu}
-        durationMin={Math.max(1, Math.round(elapsedSeconds / 60) || selectedBlock?.sureDk || 25)}
+        durationMin={Math.max(
+          1,
+          Math.round(elapsedSeconds / 60) ||
+            waitingCompletionApproval?.gerceklesenSure ||
+            selectedBlock?.sureDk ||
+            25
+        )}
         onPassed={(xp) => {
           setShowProofQuiz(false);
-          void finalizeSessionAndBreak(xp);
+          const timedOutId =
+            waitingCompletionApproval && isApprovalTimedOutNow
+              ? waitingCompletionApproval.istekId
+              : undefined;
+          void finalizeSessionAndBreak(xp, timedOutId);
         }}
         onReturnToExtraStudy={() => {
           setShowProofQuiz(false);

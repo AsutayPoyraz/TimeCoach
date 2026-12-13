@@ -13,6 +13,7 @@ import {
   CalendarPlus,
   Check,
   CheckCircle2,
+  Clock,
   Download,
   FileSignature,
   Gift,
@@ -49,7 +50,11 @@ import {
   classifyParentBlockStatus,
   summarizeParentBlocks,
 } from '../utils/metrics';
-import { resolveApprovalStudentName } from '../utils/parentSync';
+import {
+  formatApprovalCountdown,
+  getApprovalTimeoutRemainingMs,
+  resolveApprovalStudentName,
+} from '../utils/parentSync';
 import { buildParentDailyFocusTrend } from '../utils/phase3Features';
 import { validateGoalContractInput } from '../utils/smartFeatures';
 import { formatDateTime24h, formatTime24h } from '../utils/timeFormat';
@@ -59,7 +64,14 @@ import { QuickCheerBar } from './QuickCheerBar';
 import { RewardPoolManager } from './RewardPoolManager';
 import { GlassActionButton, GlassSegmentedControl } from './GlassMotionControls';
 
-export type ParentDashboardSection = 'overview' | 'approvals' | 'announcements' | 'profile';
+export type ParentDashboardSection =
+  | 'overview'
+  | 'schedule'
+  | 'academic'
+  | 'approvals'
+  | 'contract'
+  | 'announcements'
+  | 'profile';
 
 interface ParentDashboardViewProps {
   profile: UserProfile;
@@ -159,10 +171,26 @@ export function ParentDashboardView({
   const messageLockRef = useRef(false);
 
   const pendingApprovals = pendingFocusApprovals.filter((r) => r.durum === 'bekliyor');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (pendingApprovals.length === 0) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [pendingApprovals.length]);
+
   const resolvedApprovalHistory = useMemo(
     () =>
       approvalHistory
-        .filter((r) => r.durum === 'onaylandi' || r.durum === 'reddedildi')
+        .filter(
+          (r) =>
+            r.durum === 'onaylandi' ||
+            r.durum === 'reddedildi' ||
+            r.durum === 'zaman_asimi'
+        )
         .sort(
           (a, b) =>
             new Date(b.yanitlanmaZamani || b.createdAt).getTime() -
@@ -263,8 +291,14 @@ export function ParentDashboardView({
   };
 
   const sectionTitle =
-    activeSection === 'approvals'
-      ? 'Onaylar & Haftalık Sözleşme'
+    activeSection === 'schedule'
+      ? 'Haftalık Program & Telafi'
+      : activeSection === 'academic'
+      ? 'Deneme & Müfredat İlerlemesi'
+      : activeSection === 'approvals'
+      ? 'Odak Oturumu Onayları'
+      : activeSection === 'contract'
+      ? 'Haftalık Sözleşme & Ödüller'
       : activeSection === 'announcements'
       ? 'Sınıf Duyuruları & İletişim'
       : activeSection === 'profile'
@@ -423,6 +457,93 @@ export function ParentDashboardView({
         )}
       </div>
 
+      {pendingApprovals.length > 0 && activeSection !== 'approvals' && (
+        <section
+          role="alert"
+          aria-live="assertive"
+          data-testid="parent-live-approval-alert"
+          className="rounded-xl border border-amber-300 bg-amber-50/90 p-4 space-y-3 shadow-sm dark:border-amber-500/45 dark:bg-amber-950/35"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BellRing className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+              <p className="text-sm font-semibold text-amber-950 dark:text-amber-100">
+                Anlık Oturum Onay İsteği ({pendingApprovals.length})
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-md bg-amber-200/70 px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
+              <Clock className="h-3 w-3" aria-hidden="true" />
+              Soru Yedeğine Kalan: {formatApprovalCountdown(getApprovalTimeoutRemainingMs(pendingApprovals[0].createdAt, nowMs))}
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {pendingApprovals.map((req) => {
+              const remainingMs = getApprovalTimeoutRemainingMs(req.createdAt, nowMs);
+              return (
+                <div
+                  key={`live-alert-${req.istekId}`}
+                  className="flex flex-col gap-3 rounded-lg border border-amber-200/90 bg-white/85 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/30 dark:bg-[#0d1017]/90"
+                >
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      {resolveApprovalStudentName(req, linkedStudents)} · {req.dersAdi || 'Odak Bloğu'}
+                    </p>
+                    <p className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300">
+                      Hedef: {req.hedefSureDk} dk · Geçen: {req.gerceklesenSure} dk · Kalan süre:{' '}
+                      {formatApprovalCountdown(remainingMs)}
+                    </p>
+                    {req.kesintiNedeni && (
+                      <p className="text-[11px] text-slate-700 dark:text-slate-200">
+                        Not: {req.kesintiNedeni}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <GlassActionButton
+                      type="button"
+                      variant="emerald"
+                      size="sm"
+                      disabled={resolvingId === req.istekId}
+                      onClick={() =>
+                        void handleResolveSafe(
+                          req.istekId,
+                          'onaylandi',
+                          noteByRequestId[req.istekId]
+                        )
+                      }
+                    >
+                      {resolvingId === req.istekId ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      Onayla ve Oturumu Bitir
+                    </GlassActionButton>
+                    <GlassActionButton
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={resolvingId === req.istekId}
+                      onClick={() =>
+                        void handleResolveSafe(
+                          req.istekId,
+                          'reddedildi',
+                          noteByRequestId[req.istekId]
+                        )
+                      }
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      Reddet
+                    </GlassActionButton>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {activeSection === 'overview' && (
         <>
           {linkedStudents.length === 0 || !activeStudent ? (
@@ -439,15 +560,65 @@ export function ParentDashboardView({
             </div>
           ) : (
             <div className="space-y-6">
-              {renderStudentSelector(true)}
-              <ParentTrustDigestCard
-                student={activeStudent}
-                preferEdge={authMode === 'supabase'}
-              />
+              {linkedStudents.length > 1 && renderStudentSelector(false)}
               <ParentStudentCard
                 key={`overview-${activeStudent.baglantiId}`}
                 student={activeStudent}
                 section="overview"
+                onSaveGoalContract={onSaveGoalContract}
+                onApproveRecoveryPlan={onApproveRecoveryPlan}
+                onDeliverContractReward={onDeliverContractReward}
+              />
+              <ParentTrustDigestCard
+                student={activeStudent}
+                preferEdge={authMode === 'supabase'}
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {activeSection === 'schedule' && (
+        <>
+          {linkedStudents.length === 0 || !activeStudent ? (
+            <div className="space-y-6">
+              {renderStudentLinkerCard()}
+              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-400">
+                Haftalık program ve telafi önerilerini görmek için 6 haneli davet koduyla bir öğrenci bağlayın.
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {linkedStudents.length > 1 && renderStudentSelector(false)}
+              <ParentStudentCard
+                key={`schedule-${activeStudent.baglantiId}`}
+                student={activeStudent}
+                section="schedule"
+                onSaveGoalContract={onSaveGoalContract}
+                onApproveRecoveryPlan={onApproveRecoveryPlan}
+                onDeliverContractReward={onDeliverContractReward}
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {activeSection === 'academic' && (
+        <>
+          {linkedStudents.length === 0 || !activeStudent ? (
+            <div className="space-y-6">
+              {renderStudentLinkerCard()}
+              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-400">
+                Deneme netleri ve müfredat ilerlemesini görmek için 6 haneli davet koduyla bir öğrenci bağlayın.
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {linkedStudents.length > 1 && renderStudentSelector(false)}
+              <ParentStudentCard
+                key={`academic-${activeStudent.baglantiId}`}
+                student={activeStudent}
+                section="academic"
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
                 onDeliverContractReward={onDeliverContractReward}
@@ -483,15 +654,6 @@ export function ParentDashboardView({
                 <span>{requireParentFocusApproval ? 'Zorunlu Onay Açık' : 'Esnek Mod (Kapalı)'}</span>
               </label>
             </section>
-          )}
-
-          {/* Özellik 12: Tek Tıkla Tebrik & Destek */}
-          {activeStudent && (
-            <QuickCheerBar
-              parentId={profile.id}
-              studentId={activeStudent.ogrenciUserId}
-              studentName={activeStudent.adSoyad}
-            />
           )}
 
           {/* A3: Odak Oturumu Kapatma Onay İstekleri */}
@@ -539,9 +701,15 @@ export function ParentDashboardView({
                           </p>
                         )}
                       </div>
-                      <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                        {formatTime24h(req.createdAt)}
-                      </span>
+                      <div className="flex flex-col items-end gap-1">
+                        <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                          {formatTime24h(req.createdAt)}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900 dark:bg-amber-900/50 dark:text-amber-200">
+                          <Clock className="h-3 w-3" aria-hidden="true" />
+                          {formatApprovalCountdown(getApprovalTimeoutRemainingMs(req.createdAt, nowMs))}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -627,6 +795,7 @@ export function ParentDashboardView({
               <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
                 {resolvedApprovalHistory.map((item) => {
                   const isApproved = item.durum === 'onaylandi';
+                  const isTimedOut = item.durum === 'zaman_asimi';
                   return (
                     <div
                       key={`hist-${item.istekId}`}
@@ -638,15 +807,23 @@ export function ParentDashboardView({
                             className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold ${
                               isApproved
                                 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : isTimedOut
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
                                 : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
                             }`}
                           >
                             {isApproved ? (
                               <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            ) : isTimedOut ? (
+                              <Clock className="h-3 w-3" aria-hidden="true" />
                             ) : (
                               <XCircle className="h-3 w-3" aria-hidden="true" />
                             )}
-                            {isApproved ? 'Onaylandı' : 'Reddedildi'}
+                            {isApproved
+                              ? 'Onaylandı'
+                              : isTimedOut
+                              ? '5 Dk Zaman Aşımı'
+                              : 'Reddedildi'}
                           </span>
                           <span className="font-semibold text-slate-900 dark:text-white">
                             {resolveApprovalStudentName(item, linkedStudents)} · {item.dersAdi || 'Odak Bloğu'}
@@ -671,12 +848,15 @@ export function ParentDashboardView({
               </div>
             )}
           </section>
+        </div>
+      )}
 
-          {/* Özellik 11: Aile Ödül Havuzu & Haftalık Hedef Sözleşmesi */}
+      {activeSection === 'contract' && (
+        <div className="space-y-6">
           {activeStudent ? (
-            <div className="space-y-6">
+            <>
               {linkedStudents.length > 1 && renderStudentSelector(false)}
-              <RewardPoolManager
+              <QuickCheerBar
                 parentId={profile.id}
                 studentId={activeStudent.ogrenciUserId}
                 studentName={activeStudent.adSoyad}
@@ -684,12 +864,17 @@ export function ParentDashboardView({
               <ParentStudentCard
                 key={`contract-${activeStudent.baglantiId}`}
                 student={activeStudent}
-                section="approvals"
+                section="contract"
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
                 onDeliverContractReward={onDeliverContractReward}
               />
-            </div>
+              <RewardPoolManager
+                parentId={profile.id}
+                studentId={activeStudent.ogrenciUserId}
+                studentName={activeStudent.adSoyad}
+              />
+            </>
           ) : (
             <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-400">
               Haftalık hedef sözleşmesini düzenlemek için Profilim veya Genel Bakış ekranından 6 haneli davet koduyla bir öğrenci bağlayın.
@@ -933,7 +1118,7 @@ function ParentStudentCard({
   onDeliverContractReward,
 }: {
   student: ParentStudentSummary;
-  section?: 'overview' | 'approvals';
+  section?: 'overview' | 'schedule' | 'academic' | 'contract';
   onSaveGoalContract?: (input: {
     ogrenciUserId: number;
     haftalikOdakHedefDk?: number;
@@ -958,6 +1143,7 @@ function ParentStudentCard({
     () => summarizeParentBlocks({ blocks: student.haftalikBloklar }),
     [student.haftalikBloklar]
   );
+  const [blockFilter, setBlockFilter] = useState<'all' | 'completed' | 'missed' | 'pending'>('all');
 
   const initialContract = student.goalContract;
   const [contractGoalMin, setContractGoalMin] = useState<number>(
@@ -1171,14 +1357,16 @@ function ParentStudentCard({
           </p>
         </div>
         {section === 'overview' && (
+          <span className="font-mono-tabular text-xs font-medium text-slate-500 dark:text-slate-400">
+            Toplam {counts.totalBlocks} çalışma bloğu
+          </span>
+        )}
+        {section === 'academic' && (
           <div className="flex flex-wrap items-center gap-2 print:hidden">
-            <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400 mr-1">
-              Toplam {counts.totalBlocks} blok
-            </span>
             <GlassActionButton
               type="button"
               variant="secondary"
-              size="md"
+              size="sm"
               onClick={handleDownloadWeeklyReport}
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1187,7 +1375,7 @@ function ParentStudentCard({
             <GlassActionButton
               type="button"
               variant="primary"
-              size="md"
+              size="sm"
               onClick={() => window.print()}
             >
               <Printer className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1227,145 +1415,6 @@ function ParentStudentCard({
           </p>
         </div>
       </div>
-
-      {/* Özellik 1: Veli İçin Tek Tıkla Onaylanabilir Önerilen Telafi Planı */}
-      {recoveryProposal && (
-        <section
-          aria-label="Önerilen telafi planı"
-          className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-3 dark:border-amber-500/35 dark:bg-[#161922]"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
-              <p className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-300">
-                <CalendarPlus className="h-4 w-4" aria-hidden="true" />
-                Önerilen Telafi Planı (AI ROI Otopilotu)
-              </p>
-              <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                {recoveryProposal.summaryText}
-              </p>
-              <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                Planlanacak içerik: {recoveryProposal.konuNotu}
-              </p>
-            </div>
-
-            {onApproveRecoveryPlan && !isEditingRecovery && (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <GlassActionButton
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  disabled={isApprovingRecovery}
-                  onClick={() => setIsEditingRecovery(true)}
-                >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                  Düzenle
-                </GlassActionButton>
-                <GlassActionButton
-                  type="button"
-                  variant="emerald"
-                  size="md"
-                  disabled={isApprovingRecovery}
-                  onClick={() => void handleApproveRecovery(false)}
-                >
-                  {isApprovingRecovery ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  {isApprovingRecovery ? 'Onaylanıyor...' : 'Onayla'}
-                </GlassActionButton>
-              </div>
-            )}
-          </div>
-
-          {isEditingRecovery && onApproveRecoveryPlan && (
-            <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-4 sm:items-end dark:border-[#252d3d] dark:bg-[#0d1017]">
-              <div>
-                <label
-                  htmlFor={`rec-date-${student.ogrenciUserId}`}
-                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
-                >
-                  Tarih
-                </label>
-                <input
-                  id={`rec-date-${student.ogrenciUserId}`}
-                  type="date"
-                  value={recDate}
-                  onChange={(e) => setRecDate(e.target.value)}
-                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor={`rec-time-${student.ogrenciUserId}`}
-                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
-                >
-                  Saat (24 Saat)
-                </label>
-                <input
-                  id={`rec-time-${student.ogrenciUserId}`}
-                  type="time"
-                  value={recTime}
-                  onChange={(e) => setRecTime(e.target.value)}
-                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor={`rec-sure-${student.ogrenciUserId}`}
-                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
-                >
-                  Süre (dk)
-                </label>
-                <input
-                  id={`rec-sure-${student.ogrenciUserId}`}
-                  type="number"
-                  min={15}
-                  max={120}
-                  value={recSureDk}
-                  onChange={(e) => setRecSureDk(Number(e.target.value))}
-                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
-                />
-              </div>
-              <div className="flex items-center justify-end gap-2">
-                <GlassActionButton
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  disabled={isApprovingRecovery}
-                  onClick={() => {
-                    setIsEditingRecovery(false);
-                    setRecoveryError(null);
-                  }}
-                >
-                  Vazgeç
-                </GlassActionButton>
-                <GlassActionButton
-                  type="button"
-                  variant="emerald"
-                  size="md"
-                  disabled={isApprovingRecovery}
-                  onClick={() => void handleApproveRecovery(true)}
-                >
-                  {isApprovingRecovery && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-                  Güncelleyip Onayla
-                </GlassActionButton>
-              </div>
-            </div>
-          )}
-
-          {recoveryError && (
-            <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
-              {recoveryError}
-            </p>
-          )}
-          {recoveryNotice && (
-            <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-              {recoveryNotice}
-            </p>
-          )}
-        </section>
-      )}
 
       {/* Madde 10: Haftalık Hedef İlerlemesi ve Dikkat Trendi */}
       <div className="grid gap-4 md:grid-cols-2">
@@ -1562,167 +1611,351 @@ function ParentStudentCard({
         );
       })()}
 
-      {/* Son Deneme Özeti (varsa) */}
-      {student.sonDenemeOzeti && (
-        <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-4 space-y-2 dark:border-sky-500/30 dark:bg-[#0f1b2b]">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900 dark:text-sky-200">
-              <BookOpen className="h-4 w-4" aria-hidden="true" />
-              Son Deneme Sınavı Özeti
-            </span>
-            <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-              {student.sonDenemeOzeti.tarih}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-baseline gap-3">
-            <strong className="text-sm text-slate-900 dark:text-white">
-              {student.sonDenemeOzeti.sinavAdi} ({student.sonDenemeOzeti.sinavTipi})
-            </strong>
-            <span className="rounded bg-sky-100 px-2 py-0.5 font-mono-tabular text-xs font-bold text-sky-900 dark:bg-sky-900/60 dark:text-sky-200">
-              Toplam Net: {student.sonDenemeOzeti.toplamNet}
-            </span>
-            {student.sonDenemeOzeti.hedefNet && (
-              <span className="font-mono-tabular text-xs text-slate-600 dark:text-slate-300">
-                Hedef: {student.sonDenemeOzeti.hedefNet} Net
-              </span>
-            )}
-          </div>
-          {student.sonDenemeOzeti.zayifDers && (
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Geliştirme alanı:{' '}
-              <span className="font-semibold text-amber-800 dark:text-amber-300">
-                {student.sonDenemeOzeti.zayifDers}
-              </span>{' '}
-              (Haftalık programda otomatik ağırlıklandırılmıştır).
+        </>
+      )}
+
+      {section === 'academic' && (
+        <div className="space-y-6">
+          {/* Son Deneme Özeti (varsa) */}
+          {student.sonDenemeOzeti ? (
+            <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-4 space-y-2 dark:border-sky-500/30 dark:bg-[#0f1b2b]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900 dark:text-sky-200">
+                  <BookOpen className="h-4 w-4" aria-hidden="true" />
+                  Son Deneme Sınavı Özeti
+                </span>
+                <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                  {student.sonDenemeOzeti.tarih}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-baseline gap-3">
+                <strong className="text-sm text-slate-900 dark:text-white">
+                  {student.sonDenemeOzeti.sinavAdi} ({student.sonDenemeOzeti.sinavTipi})
+                </strong>
+                <span className="rounded bg-sky-100 px-2 py-0.5 font-mono-tabular text-xs font-bold text-sky-900 dark:bg-sky-900/60 dark:text-sky-200">
+                  Toplam Net: {student.sonDenemeOzeti.toplamNet}
+                </span>
+                {student.sonDenemeOzeti.hedefNet && (
+                  <span className="font-mono-tabular text-xs text-slate-600 dark:text-slate-300">
+                    Hedef: {student.sonDenemeOzeti.hedefNet} Net
+                  </span>
+                )}
+              </div>
+              {student.sonDenemeOzeti.zayifDers && (
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Geliştirme alanı:{' '}
+                  <span className="font-semibold text-amber-800 dark:text-amber-300">
+                    {student.sonDenemeOzeti.zayifDers}
+                  </span>{' '}
+                  (Haftalık programda otomatik ağırlıklandırılmıştır).
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
+              Henüz öğrenci tarafından kaydedilmiş bir deneme sınavı bulunmuyor.
+            </p>
+          )}
+
+          {/* Müfredat İlerlemesi (%) — Salt-Okunur */}
+          {student.mufredatOzeti ? (
+            <div
+              aria-label="Müfredat ilerlemesi özeti"
+              className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-display text-sm font-semibold text-slate-900 dark:text-white">
+                  <GraduationCap className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                  Müfredat İlerlemesi (%) · {student.mufredatOzeti.trackLabel}
+                </span>
+                <span className="font-mono-tabular text-xs font-bold text-sky-800 dark:text-sky-300">
+                  %{student.mufredatOzeti.genelYuzde} ({student.mufredatOzeti.tamamlananKonu}/
+                  {student.mufredatOzeti.toplamKonu} konu)
+                </span>
+              </div>
+
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-[#1f2633]">
+                <div
+                  className="h-full rounded-full bg-emerald-600 transition-all duration-300 dark:bg-emerald-500"
+                  style={{ width: `${student.mufredatOzeti.genelYuzde}%` }}
+                />
+              </div>
+
+              {student.mufredatOzeti.dersBazli.length > 0 && (
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  {student.mufredatOzeti.dersBazli.map((subj) => (
+                    <div
+                      key={subj.dersAdi}
+                      className="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5 dark:border-[#252d3d] dark:bg-[#11161f]"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          {subj.dersAdi}
+                        </span>
+                        <span className="font-mono-tabular font-bold text-sky-800 dark:text-sky-300">
+                          %{subj.yuzde}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#1f2633]">
+                        <div
+                          className="h-full rounded-full bg-sky-600 dark:bg-sky-500"
+                          style={{ width: `${subj.yuzde}%` }}
+                        />
+                      </div>
+                      <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                        Bitti: {subj.tamamlananKonu}/{subj.toplamKonu} · Çalışılıyor: {subj.calisilanKonu}
+                        {subj.tekrarGerekliKonu > 0 ? ` · Tekrar: ${subj.tekrarGerekliKonu}` : ''}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Salt-okunur görünüm: Öğrencinin kendi müfredat takip panelindeki konu durumu değişiklikleri anlık olarak buraya yansır.
+              </p>
+            </div>
+          ) : (
+            <p className="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
+              Müfredat konu takibi henüz oluşturulmamış.
             </p>
           )}
         </div>
       )}
 
-      {/* Müfredat İlerlemesi (%) — Salt-Okunur */}
-      {student.mufredatOzeti && (
-        <div
-          aria-label="Müfredat ilerlemesi özeti"
-          className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-display text-sm font-semibold text-slate-900 dark:text-white">
-              <GraduationCap className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
-              Müfredat İlerlemesi (%) · {student.mufredatOzeti.trackLabel}
-            </span>
-            <span className="font-mono-tabular text-xs font-bold text-sky-800 dark:text-sky-300">
-              %{student.mufredatOzeti.genelYuzde} ({student.mufredatOzeti.tamamlananKonu}/
-              {student.mufredatOzeti.toplamKonu} konu)
-            </span>
-          </div>
-
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-[#1f2633]">
-            <div
-              className="h-full rounded-full bg-emerald-600 transition-all duration-300 dark:bg-emerald-500"
-              style={{ width: `${student.mufredatOzeti.genelYuzde}%` }}
-            />
-          </div>
-
-          {student.mufredatOzeti.dersBazli.length > 0 && (
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {student.mufredatOzeti.dersBazli.map((subj) => (
-                <div
-                  key={subj.dersAdi}
-                  className="rounded-lg border border-slate-200 bg-white p-3 space-y-1.5 dark:border-[#252d3d] dark:bg-[#11161f]"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-slate-900 dark:text-white">
-                      {subj.dersAdi}
-                    </span>
-                    <span className="font-mono-tabular font-bold text-sky-800 dark:text-sky-300">
-                      %{subj.yuzde}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-[#1f2633]">
-                    <div
-                      className="h-full rounded-full bg-sky-600 dark:bg-sky-500"
-                      style={{ width: `${subj.yuzde}%` }}
-                    />
-                  </div>
-                  <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-                    Bitti: {subj.tamamlananKonu}/{subj.toplamKonu} · Çalışılıyor: {subj.calisilanKonu}
-                    {subj.tekrarGerekliKonu > 0 ? ` · Tekrar: ${subj.tekrarGerekliKonu}` : ''}
+      {section === 'schedule' && (
+        <div className="space-y-6">
+          {/* Özellik 1: Veli İçin Tek Tıkla Onaylanabilir Önerilen Telafi Planı */}
+          {recoveryProposal && (
+            <section
+              aria-label="Önerilen telafi planı"
+              className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-3 dark:border-amber-500/35 dark:bg-[#161922]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-300">
+                    <CalendarPlus className="h-4 w-4" aria-hidden="true" />
+                    Önerilen Telafi Planı (AI ROI Otopilotu)
+                  </p>
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                    {recoveryProposal.summaryText}
+                  </p>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Planlanacak içerik: {recoveryProposal.konuNotu}
                   </p>
                 </div>
-              ))}
-            </div>
+
+                {onApproveRecoveryPlan && !isEditingRecovery && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <GlassActionButton
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      disabled={isApprovingRecovery}
+                      onClick={() => setIsEditingRecovery(true)}
+                    >
+                      <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      Düzenle
+                    </GlassActionButton>
+                    <GlassActionButton
+                      type="button"
+                      variant="emerald"
+                      size="md"
+                      disabled={isApprovingRecovery}
+                      onClick={() => void handleApproveRecovery(false)}
+                    >
+                      {isApprovingRecovery ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {isApprovingRecovery ? 'Onaylanıyor...' : 'Onayla'}
+                    </GlassActionButton>
+                  </div>
+                )}
+              </div>
+
+              {isEditingRecovery && onApproveRecoveryPlan && (
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-4 sm:items-end dark:border-[#252d3d] dark:bg-[#0d1017]">
+                  <div>
+                    <label
+                      htmlFor={`rec-date-${student.ogrenciUserId}`}
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Tarih
+                    </label>
+                    <input
+                      id={`rec-date-${student.ogrenciUserId}`}
+                      type="date"
+                      value={recDate}
+                      onChange={(e) => setRecDate(e.target.value)}
+                      className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={`rec-time-${student.ogrenciUserId}`}
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Saat (24 Saat)
+                    </label>
+                    <input
+                      id={`rec-time-${student.ogrenciUserId}`}
+                      type="time"
+                      value={recTime}
+                      onChange={(e) => setRecTime(e.target.value)}
+                      className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={`rec-sure-${student.ogrenciUserId}`}
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Süre (dk)
+                    </label>
+                    <input
+                      id={`rec-sure-${student.ogrenciUserId}`}
+                      type="number"
+                      min={15}
+                      max={120}
+                      value={recSureDk}
+                      onChange={(e) => setRecSureDk(Number(e.target.value))}
+                      className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <GlassActionButton
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      disabled={isApprovingRecovery}
+                      onClick={() => {
+                        setIsEditingRecovery(false);
+                        setRecoveryError(null);
+                      }}
+                    >
+                      Vazgeç
+                    </GlassActionButton>
+                    <GlassActionButton
+                      type="button"
+                      variant="emerald"
+                      size="md"
+                      disabled={isApprovingRecovery}
+                      onClick={() => void handleApproveRecovery(true)}
+                    >
+                      {isApprovingRecovery && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                      Güncelleyip Onayla
+                    </GlassActionButton>
+                  </div>
+                </div>
+              )}
+
+              {recoveryError && (
+                <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+                  {recoveryError}
+                </p>
+              )}
+              {recoveryNotice && (
+                <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                  {recoveryNotice}
+                </p>
+              )}
+            </section>
           )}
 
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Salt-okunur görünüm: Öğrencinin kendi müfredat takip panelindeki konu durumu değişiklikleri anlık olarak buraya yansır.
-          </p>
+          {/* Haftalık blok özet listesi ve durum filtresi */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                Haftalık Program Durumu ({student.haftalikBloklar.length} Blok)
+              </h3>
+              <GlassSegmentedControl<'all' | 'completed' | 'missed' | 'pending'>
+                ariaLabel="Haftalık program blok filtresi"
+                roleMode="group"
+                layout="wrap"
+                size="sm"
+                value={blockFilter}
+                onChange={setBlockFilter}
+                options={[
+                  { id: 'all', label: `Tümü (${counts.totalBlocks})` },
+                  { id: 'completed', label: `Tamamlanan (${counts.completed})` },
+                  { id: 'missed', label: `Kaçırılan / Geciken (${counts.missedOrDelayed})` },
+                  { id: 'pending', label: `Planlanan (${counts.pending})` },
+                ]}
+              />
+            </div>
+            {(() => {
+              const filtered = student.haftalikBloklar.filter((blk) => {
+                if (blockFilter === 'all') return true;
+                const bucket = classifyParentBlockStatus(blk);
+                if (blockFilter === 'completed') return bucket === 'completed';
+                if (blockFilter === 'missed') return bucket === 'missedOrDelayed';
+                return bucket === 'pending';
+              });
+              if (filtered.length === 0) {
+                return (
+                  <p className="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-500 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
+                    Seçili filtrede çalışma bloğu bulunmuyor.
+                  </p>
+                );
+              }
+              return (
+                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
+                  {filtered.map((blk) => {
+                    const bucket = classifyParentBlockStatus(blk);
+                    return (
+                      <div
+                        key={blk.blockId}
+                        className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm dark:bg-[#07090d]"
+                      >
+                        <div className="space-y-0.5">
+                          <div>
+                            <span className="font-semibold text-slate-900 dark:text-white">{blk.dersAdi}</span>
+                            <span className="mx-2 text-slate-300 dark:text-slate-600" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                              {TIME_FORMATTER.format(new Date(blk.baslangicZamani))}
+                            </span>
+                          </div>
+                          <p className="font-mono-tabular text-xs text-slate-600 dark:text-slate-300">
+                            Planlanan: {blk.sureDk} dk · Gerçekleşen:{' '}
+                            {blk.gerceklesenSureDk !== null && blk.gerceklesenSureDk !== undefined
+                              ? `${blk.gerceklesenSureDk} dk`
+                              : '—'}
+                          </p>
+                        </div>
+                        <span
+                          className={`text-xs font-medium ${
+                            bucket === 'completed'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : bucket === 'missedOrDelayed'
+                              ? blk.durum === 'atlandi'
+                                ? 'text-red-700 dark:text-red-400'
+                                : 'text-amber-700 dark:text-amber-400'
+                              : 'text-sky-800 dark:text-sky-400'
+                          }`}
+                        >
+                          {bucket === 'completed'
+                            ? 'Tamamlandı'
+                            : bucket === 'missedOrDelayed'
+                            ? blk.durum === 'atlandi'
+                              ? 'Kaçırıldı'
+                              : 'Gecikti'
+                            : 'Planlandı'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
         </div>
       )}
 
-      {/* Haftalık blok özet listesi */}
-      <div>
-        <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-          Haftalık Program Durumu ({student.haftalikBloklar.length} Blok)
-        </h3>
-        {student.haftalikBloklar.length === 0 ? (
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            Henüz haftalık çalışma bloğu planlanmamış.
-          </p>
-        ) : (
-          <div className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
-            {student.haftalikBloklar.map((blk) => {
-              const bucket = classifyParentBlockStatus(blk);
-              return (
-                <div
-                  key={blk.blockId}
-                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm dark:bg-[#07090d]"
-                >
-                  <div className="space-y-0.5">
-                    <div>
-                      <span className="font-semibold text-slate-900 dark:text-white">{blk.dersAdi}</span>
-                      <span className="mx-2 text-slate-300 dark:text-slate-600" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
-                        {TIME_FORMATTER.format(new Date(blk.baslangicZamani))}
-                      </span>
-                    </div>
-                    <p className="font-mono-tabular text-xs text-slate-600 dark:text-slate-300">
-                      Planlanan: {blk.sureDk} dk · Gerçekleşen:{' '}
-                      {blk.gerceklesenSureDk !== null && blk.gerceklesenSureDk !== undefined
-                        ? `${blk.gerceklesenSureDk} dk`
-                        : '—'}
-                    </p>
-                  </div>
-                  <span
-                    className={`text-xs font-medium ${
-                      bucket === 'completed'
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : bucket === 'missedOrDelayed'
-                        ? blk.durum === 'atlandi'
-                          ? 'text-red-700 dark:text-red-400'
-                          : 'text-amber-700 dark:text-amber-400'
-                        : 'text-sky-800 dark:text-sky-400'
-                    }`}
-                  >
-                    {bucket === 'completed'
-                      ? 'Tamamlandı'
-                      : bucket === 'missedOrDelayed'
-                      ? blk.durum === 'atlandi'
-                        ? 'Kaçırıldı'
-                        : 'Gecikti'
-                      : 'Planlandı'}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-        </>
-      )}
-
-      {section === 'approvals' && onSaveGoalContract && (
+      {section === 'contract' && onSaveGoalContract && (
         <form
           noValidate
           onSubmit={handleSaveContract}

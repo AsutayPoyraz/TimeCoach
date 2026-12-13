@@ -27,7 +27,14 @@ import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { RemedialPackageBuilderModal } from './RemedialPackageBuilderModal';
 import { GlassActionButton } from './GlassMotionControls';
 
-export type TeacherDashboardSection = 'classes' | 'assignments' | 'analytics' | 'profile';
+export type TeacherDashboardSection =
+  | 'classes'
+  | 'assignments'
+  | 'announcements'
+  | 'analytics'
+  | 'intervention'
+  | 'messages'
+  | 'profile';
 
 interface TeacherDashboardViewProps {
   profile: UserProfile;
@@ -320,9 +327,15 @@ export function TeacherDashboardView({
 
   const sectionTitle =
     activeSection === 'assignments'
-      ? 'Ödev & Duyurular'
+      ? 'Ödevler & Değerlendirme'
+      : activeSection === 'announcements'
+      ? 'Sınıf Duyuruları & Blok Ata'
       : activeSection === 'analytics'
       ? 'Analiz & Raporlar'
+      : activeSection === 'intervention'
+      ? 'Müdahale & Konu Hakimiyeti'
+      : activeSection === 'messages'
+      ? 'Veli Mesajlaşma & Bildirim Kutusu'
       : activeSection === 'profile'
       ? 'Profilim & KVKK Veri Yönetimi'
       : 'Sınıflar & Öğrenciler';
@@ -339,7 +352,7 @@ export function TeacherDashboardView({
           </h1>
         </div>
 
-        {activeSection === 'analytics' && (
+        {(activeSection === 'analytics' || activeSection === 'intervention') && (
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <div className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 dark:border-[#252d3d] dark:bg-[#11161f] min-h-[40px]">
               <Filter className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400 shrink-0" aria-hidden="true" />
@@ -368,24 +381,28 @@ export function TeacherDashboardView({
               </select>
             </div>
 
-            <GlassActionButton
-              type="button"
-              variant="secondary"
-              size="md"
-              onClick={handleDownloadClassReport}
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              Sınıf Raporu İndir
-            </GlassActionButton>
-            <GlassActionButton
-              type="button"
-              variant="primary"
-              size="md"
-              onClick={() => window.print()}
-            >
-              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-              Yazdır
-            </GlassActionButton>
+            {activeSection === 'analytics' && (
+              <>
+                <GlassActionButton
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  onClick={handleDownloadClassReport}
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  Sınıf Raporu İndir
+                </GlassActionButton>
+                <GlassActionButton
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  onClick={() => window.print()}
+                >
+                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                  Yazdır
+                </GlassActionButton>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -472,153 +489,169 @@ export function TeacherDashboardView({
             )}
           </section>
         </>
-      )}
-
-      <ClassMasteryHeatmap
-        students={uniqueStudents}
-        onOpenRemedialBuilder={(target) => {
-          setRemedialDefaultGroupId(selectedGroupId === 'all' ? undefined : selectedGroupId);
-          setRemedialTarget(target);
-        }}
-      />
-
-      {/* Özellik 1: Sınıf Yanlış Kutusu Kümeleme — Mikro Müdahale Önerisi */}
-      {visibleInterventions.length > 0 && (
-        <section
-          aria-label="Sınıf mikro müdahale önerileri"
-          className="rounded-xl border border-amber-300 bg-amber-50/50 p-6 space-y-4 dark:border-amber-500/35 dark:bg-[#14171f]"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-amber-700 dark:text-amber-400" aria-hidden="true" />
-              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-                Mikro Müdahale Önerisi (Ortak Yanlış Kutusu Kümeleri)
-              </h2>
-            </div>
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              Aynı konuda zorlanan öğrenciler otomatik gruplanır
-            </span>
-          </div>
-
-          {interventionError && (
-            <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
-              {interventionError}
-            </p>
           )}
-          {interventionNotice && (
-            <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-              {interventionNotice}
-            </p>
-          )}
-
-          <div className="grid gap-3 md:grid-cols-2">
-            {visibleInterventions.map((item) => {
-              const isAssigning = assigningInterventionId === item.id;
-              return (
-                <article
-                  key={item.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-[#252d3d] dark:bg-[#0d1017]"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-sky-800 dark:text-sky-300">
-                        {item.grupAdi} · {item.dersAdi}
-                      </span>
-                      <span className="rounded bg-amber-100 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-                        {item.studentCount} öğrenci
-                      </span>
-                    </div>
-                    <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                      {item.konu}
-                    </h3>
-                    <p className="text-xs text-slate-600 dark:text-slate-300">
-                      Öğrenciler: {item.studentNames.join(', ')}
-                    </p>
-                    {item.reason && (
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {item.reason}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap justify-end gap-2 pt-1">
-                    <GlassActionButton
-                      type="button"
-                      variant="secondary"
-                      size="md"
-                      onClick={() => {
-                        const struggling = item.studentIds.map((id, idx) => ({
-                          userId: id,
-                          adSoyad: item.studentNames[idx] ?? `Öğrenci #${id}`,
-                        }));
-                        setRemedialDefaultGroupId(item.grupId);
-                        setRemedialTarget({
-                          subject: item.dersAdi,
-                          topicId: `micro-${item.id}`,
-                          topicName: item.konu,
-                          strugglingStudents: struggling,
-                        });
-                      }}
-                    >
-                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                      Telafi Paketi Üret
-                    </GlassActionButton>
-                    <GlassActionButton
-                      type="button"
-                      variant="secondary"
-                      size="md"
-                      disabled={
-                        assigningTestInterventionId === item.id ||
-                        assigningTestInterventionId !== null ||
-                        assigningInterventionId !== null
-                      }
-                      onClick={() => void handleAssignMicroTest(item)}
-                    >
-                      {assigningTestInterventionId === item.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <BookCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      {assigningTestInterventionId === item.id
-                        ? 'Test Atanıyor...'
-                        : 'Telafi Testi / Ödevi Ata'}
-                    </GlassActionButton>
-                    {onAssignStudyBlocks && (
-                      <GlassActionButton
-                        type="button"
-                        variant="sky"
-                        size="md"
-                        disabled={
-                          isAssigning ||
-                          assigningInterventionId !== null ||
-                          assigningTestInterventionId !== null
-                        }
-                        onClick={() => void handleAssignMicroIntervention(item)}
-                      >
-                        {isAssigning ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
-                        )}
-                        {isAssigning
-                          ? 'Atanıyor...'
-                          : `Telafi Bloğu Ata (${item.recommendedDurationDk} dk)`}
-                      </GlassActionButton>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </section>
-      )}
         </div>
       )}
 
-      {/* D4: Sınıflar & Öğrenciler veya Ödev & Duyurular */}
-      {(activeSection === 'classes' || activeSection === 'assignments') && (
+      {activeSection === 'intervention' && (
+        <div className="space-y-6">
+          <ClassMasteryHeatmap
+            students={uniqueStudents}
+            onOpenRemedialBuilder={(target) => {
+              setRemedialDefaultGroupId(selectedGroupId === 'all' ? undefined : selectedGroupId);
+              setRemedialTarget(target);
+            }}
+          />
+
+          {/* Özellik 1: Sınıf Yanlış Kutusu Kümeleme — Mikro Müdahale Önerisi */}
+          {visibleInterventions.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-400">
+              Seçili sınıf kapsamında ortak yanlış kutusu kümesi tespit edilmedi. Yukarıdaki ısı haritasından herhangi bir hücreye tıklayarak konu bazlı telafi paketi üretebilirsiniz.
+            </div>
+          ) : (
+            <section
+              aria-label="Sınıf mikro müdahale önerileri"
+              className="rounded-xl border border-amber-300 bg-amber-50/50 p-6 space-y-4 dark:border-amber-500/35 dark:bg-[#14171f]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    Mikro Müdahale Önerisi (Ortak Yanlış Kutusu Kümeleri)
+                  </h2>
+                </div>
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Aynı konuda zorlanan öğrenciler otomatik gruplanır
+                </span>
+              </div>
+
+              {interventionError && (
+                <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+                  {interventionError}
+                </p>
+              )}
+              {interventionNotice && (
+                <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                  {interventionNotice}
+                </p>
+              )}
+
+              <div className="grid gap-3 md:grid-cols-2">
+                {visibleInterventions.map((item) => {
+                  const isAssigning = assigningInterventionId === item.id;
+                  return (
+                    <article
+                      key={item.id}
+                      className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-[#252d3d] dark:bg-[#0d1017]"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-sky-800 dark:text-sky-300">
+                            {item.grupAdi} · {item.dersAdi}
+                          </span>
+                          <span className="rounded bg-amber-100 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                            {item.studentCount} öğrenci
+                          </span>
+                        </div>
+                        <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                          {item.konu}
+                        </h3>
+                        <p className="text-xs text-slate-600 dark:text-slate-300">
+                          Öğrenciler: {item.studentNames.join(', ')}
+                        </p>
+                        {item.reason && (
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {item.reason}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap justify-end gap-2 pt-1">
+                        <GlassActionButton
+                          type="button"
+                          variant="secondary"
+                          size="md"
+                          onClick={() => {
+                            const struggling = item.studentIds.map((id, idx) => ({
+                              userId: id,
+                              adSoyad: item.studentNames[idx] ?? `Öğrenci #${id}`,
+                            }));
+                            setRemedialDefaultGroupId(item.grupId);
+                            setRemedialTarget({
+                              subject: item.dersAdi,
+                              topicId: `micro-${item.id}`,
+                              topicName: item.konu,
+                              strugglingStudents: struggling,
+                            });
+                          }}
+                        >
+                          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                          Telafi Paketi Üret
+                        </GlassActionButton>
+                        <GlassActionButton
+                          type="button"
+                          variant="secondary"
+                          size="md"
+                          disabled={
+                            assigningTestInterventionId === item.id ||
+                            assigningTestInterventionId !== null ||
+                            assigningInterventionId !== null
+                          }
+                          onClick={() => void handleAssignMicroTest(item)}
+                        >
+                          {assigningTestInterventionId === item.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <BookCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          {assigningTestInterventionId === item.id
+                            ? 'Test Atanıyor...'
+                            : 'Telafi Testi / Ödevi Ata'}
+                        </GlassActionButton>
+                        {onAssignStudyBlocks && (
+                          <GlassActionButton
+                            type="button"
+                            variant="sky"
+                            size="md"
+                            disabled={
+                              isAssigning ||
+                              assigningInterventionId !== null ||
+                              assigningTestInterventionId !== null
+                            }
+                            onClick={() => void handleAssignMicroIntervention(item)}
+                          >
+                            {isAssigning ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            {isAssigning
+                              ? 'Atanıyor...'
+                              : `Telafi Bloğu Ata (${item.recommendedDurationDk} dk)`}
+                          </GlassActionButton>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {/* D4: Sınıflar, Ödevler veya Duyuru & Blok Ata */}
+      {(activeSection === 'classes' ||
+        activeSection === 'assignments' ||
+        activeSection === 'announcements') && (
         <ClassGroupsView
           role="ogretmen"
-          teacherSection={activeSection === 'assignments' ? 'assignments' : 'classes'}
+          teacherSection={
+            activeSection === 'assignments'
+              ? 'assignments'
+              : activeSection === 'announcements'
+              ? 'announcements'
+              : 'classes'
+          }
           groups={classGroups}
           onCreateGroup={onCreateGroup}
           onUpdateGroup={onUpdateGroup}
@@ -640,7 +673,7 @@ export function TeacherDashboardView({
       )}
 
       {/* Veli ↔ Öğretmen Mesajlaşma / Bildirim Kutusu */}
-      {activeSection === 'assignments' && (
+      {activeSection === 'messages' && (
       <section
         aria-label="Veli mesajlaşma ve bildirim kutusu"
         className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"

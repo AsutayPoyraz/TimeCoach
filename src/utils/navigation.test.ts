@@ -51,15 +51,30 @@ test('resolveScreenForPathAndRole maps student routes and isolates parent/teache
   });
 });
 
-test('resolveScreenForPathAndRole maps parent 3 screens + profile and blocks cross-role paths', () => {
+test('resolveScreenForPathAndRole maps parent 6 screens + profile and blocks cross-role paths', () => {
   assert.deepEqual(resolveScreenForPathAndRole('/program', 'veli'), {
     screen: 'parent_overview',
     canonicalPath: '/program',
     redirected: false,
   });
+  assert.deepEqual(resolveScreenForPathAndRole('/veli-program', 'veli'), {
+    screen: 'parent_schedule',
+    canonicalPath: '/veli-program',
+    redirected: false,
+  });
+  assert.deepEqual(resolveScreenForPathAndRole('/veli-akademik', 'veli'), {
+    screen: 'parent_academic',
+    canonicalPath: '/veli-akademik',
+    redirected: false,
+  });
   assert.deepEqual(resolveScreenForPathAndRole('/onaylar', 'veli'), {
     screen: 'parent_approvals',
     canonicalPath: '/onaylar',
+    redirected: false,
+  });
+  assert.deepEqual(resolveScreenForPathAndRole('/sozlesme', 'veli'), {
+    screen: 'parent_contract',
+    canonicalPath: '/sozlesme',
     redirected: false,
   });
   assert.deepEqual(resolveScreenForPathAndRole('/duyurular', 'veli'), {
@@ -77,9 +92,14 @@ test('resolveScreenForPathAndRole maps parent 3 screens + profile and blocks cro
     canonicalPath: '/program',
     redirected: true,
   });
+  assert.deepEqual(resolveScreenForPathAndRole('/mudahale', 'veli'), {
+    screen: 'parent_overview',
+    canonicalPath: '/program',
+    redirected: true,
+  });
 });
 
-test('resolveScreenForPathAndRole maps teacher 3 screens + profile and blocks cross-role paths', () => {
+test('resolveScreenForPathAndRole maps teacher 6 screens + profile and blocks cross-role paths', () => {
   assert.deepEqual(resolveScreenForPathAndRole('/program', 'ogretmen'), {
     screen: 'teacher_classes',
     canonicalPath: '/program',
@@ -90,12 +110,32 @@ test('resolveScreenForPathAndRole maps teacher 3 screens + profile and blocks cr
     canonicalPath: '/odevler',
     redirected: false,
   });
+  assert.deepEqual(resolveScreenForPathAndRole('/sinif-duyuru', 'ogretmen'), {
+    screen: 'teacher_announcements',
+    canonicalPath: '/sinif-duyuru',
+    redirected: false,
+  });
   assert.deepEqual(resolveScreenForPathAndRole('/analiz', 'ogretmen'), {
     screen: 'teacher_analytics',
     canonicalPath: '/analiz',
     redirected: false,
   });
+  assert.deepEqual(resolveScreenForPathAndRole('/mudahale', 'ogretmen'), {
+    screen: 'teacher_intervention',
+    canonicalPath: '/mudahale',
+    redirected: false,
+  });
+  assert.deepEqual(resolveScreenForPathAndRole('/mesajlar', 'ogretmen'), {
+    screen: 'teacher_messages',
+    canonicalPath: '/mesajlar',
+    redirected: false,
+  });
   assert.deepEqual(resolveScreenForPathAndRole('/denemeler', 'ogretmen'), {
+    screen: 'teacher_classes',
+    canonicalPath: '/program',
+    redirected: true,
+  });
+  assert.deepEqual(resolveScreenForPathAndRole('/sozlesme', 'ogretmen'), {
     screen: 'teacher_classes',
     canonicalPath: '/program',
     redirected: true,
@@ -107,7 +147,13 @@ test('getRouteForScreen, getDefaultScreenForRole, and getRoleLabel stay consiste
   assert.equal(getDefaultScreenForRole('veli'), 'parent_overview');
   assert.equal(getDefaultScreenForRole('ogretmen'), 'teacher_classes');
   assert.equal(getRouteForScreen('exams'), '/denemeler');
+  assert.equal(getRouteForScreen('parent_schedule'), '/veli-program');
+  assert.equal(getRouteForScreen('parent_academic'), '/veli-akademik');
   assert.equal(getRouteForScreen('parent_approvals'), '/onaylar');
+  assert.equal(getRouteForScreen('parent_contract'), '/sozlesme');
+  assert.equal(getRouteForScreen('teacher_announcements'), '/sinif-duyuru');
   assert.equal(getRouteForScreen('teacher_analytics'), '/analiz');
+  assert.equal(getRouteForScreen('teacher_intervention'), '/mudahale');
+  assert.equal(getRouteForScreen('teacher_messages'), '/mesajlar');
   assert.equal(getRoleLabel('ogretmen'), 'Öğretmen');
 });

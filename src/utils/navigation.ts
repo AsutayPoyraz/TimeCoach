@@ -11,11 +11,17 @@ export type AppScreen =
   | 'coach'
   | 'community'
   | 'parent_overview'
+  | 'parent_schedule'
+  | 'parent_academic'
   | 'parent_approvals'
+  | 'parent_contract'
   | 'parent_announcements'
   | 'teacher_classes'
   | 'teacher_assignments'
+  | 'teacher_announcements'
   | 'teacher_analytics'
+  | 'teacher_intervention'
+  | 'teacher_messages'
   | 'profile';
 
 export type ParsedAppRoute =
@@ -31,10 +37,16 @@ const KNOWN_PATHS = new Set<string>([
   '/odak',
   '/ai-koc',
   '/odalar',
+  '/veli-program',
+  '/veli-akademik',
   '/onaylar',
+  '/sozlesme',
   '/duyurular',
   '/odevler',
+  '/sinif-duyuru',
   '/analiz',
+  '/mudahale',
+  '/mesajlar',
   '/profil',
 ]);
 
@@ -76,14 +88,26 @@ export function getRouteForScreen(screen: AppScreen): string {
       return '/ai-koc';
     case 'community':
       return '/odalar';
+    case 'parent_schedule':
+      return '/veli-program';
+    case 'parent_academic':
+      return '/veli-akademik';
     case 'parent_approvals':
       return '/onaylar';
+    case 'parent_contract':
+      return '/sozlesme';
     case 'parent_announcements':
       return '/duyurular';
     case 'teacher_assignments':
       return '/odevler';
+    case 'teacher_announcements':
+      return '/sinif-duyuru';
     case 'teacher_analytics':
       return '/analiz';
+    case 'teacher_intervention':
+      return '/mudahale';
+    case 'teacher_messages':
+      return '/mesajlar';
     case 'profile':
       return '/profil';
   }
@@ -118,7 +142,10 @@ export function resolveScreenForPathAndRole(
   if (role === 'veli') {
     const map: Record<string, AppScreen> = {
       '/program': 'parent_overview',
+      '/veli-program': 'parent_schedule',
+      '/veli-akademik': 'parent_academic',
       '/onaylar': 'parent_approvals',
+      '/sozlesme': 'parent_contract',
       '/duyurular': 'parent_announcements',
     };
     const matched = map[norm];
@@ -131,7 +158,10 @@ export function resolveScreenForPathAndRole(
   const teacherMap: Record<string, AppScreen> = {
     '/program': 'teacher_classes',
     '/odevler': 'teacher_assignments',
+    '/sinif-duyuru': 'teacher_announcements',
     '/analiz': 'teacher_analytics',
+    '/mudahale': 'teacher_intervention',
+    '/mesajlar': 'teacher_messages',
   };
   const matched = teacherMap[norm];
   if (matched) {

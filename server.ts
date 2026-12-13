@@ -54,6 +54,7 @@ import {
   deleteClassAssignment,
   deleteClassGroup,
   ensureAndListPresetMessages,
+  expireFocusApprovalRequestOnTimeout,
   getAssignmentWithSubmissionsForTeacher,
   getFocusRoomDetail,
   getLinkedParentIdsForStudent,
@@ -65,6 +66,7 @@ import {
   listMyFocusRooms,
   listPendingFocusApprovalsForParent,
   listPendingFocusApprovalsForStudent,
+  listRecentFocusApprovalHistoryForStudent,
   moderateRoomMember,
   postRoomMessage,
   removeClassGroupMember,
@@ -313,16 +315,25 @@ async function startServer() {
         telefon: body.telefon,
       });
 
-      const [workspace, linkedParentIds, pendingApprovals, academicState, goalContract] =
-        await Promise.all([
-          getUserWorkspaceData(user.id),
-          user.rol === 'ogrenci' ? getLinkedParentIdsForStudent(user.id) : Promise.resolve([]),
-          user.rol === 'ogrenci'
-            ? listPendingFocusApprovalsForStudent(user.id)
-            : Promise.resolve([]),
-          user.rol === 'ogrenci' ? getUserAcademicToolkit(user.id) : Promise.resolve(null),
-          user.rol === 'ogrenci' ? getGoalContractByStudent(user.id) : Promise.resolve(null),
-        ]);
+      const [
+        workspace,
+        linkedParentIds,
+        pendingApprovals,
+        studentApprovalHistory,
+        academicState,
+        goalContract,
+      ] = await Promise.all([
+        getUserWorkspaceData(user.id),
+        user.rol === 'ogrenci' ? getLinkedParentIdsForStudent(user.id) : Promise.resolve([]),
+        user.rol === 'ogrenci'
+          ? listPendingFocusApprovalsForStudent(user.id)
+          : Promise.resolve([]),
+        user.rol === 'ogrenci'
+          ? listRecentFocusApprovalHistoryForStudent(user.id)
+          : Promise.resolve([]),
+        user.rol === 'ogrenci' ? getUserAcademicToolkit(user.id) : Promise.resolve(null),
+        user.rol === 'ogrenci' ? getGoalContractByStudent(user.id) : Promise.resolve(null),
+      ]);
 
       const blocks = workspace.blocks.map(serializeBlock);
       const sessions = workspace.sessions.map(serializeSession);
@@ -351,6 +362,7 @@ async function startServer() {
         analysis,
         hasLinkedParent: linkedParentIds.length > 0,
         pendingFocusApprovals: pendingApprovals,
+        approvalHistory: studentApprovalHistory,
         academicState,
         goalContract,
       });
@@ -709,6 +721,7 @@ async function startServer() {
         engellenenUygulamaSayisi,
         kesintiNedeni,
         completed,
+        timeoutApprovalIstekId,
       } = req.body ?? {};
 
       if (!Number.isInteger(Number(blockId))) {
@@ -745,6 +758,14 @@ async function startServer() {
         return;
       }
 
+      let expiredApproval: Awaited<ReturnType<typeof expireFocusApprovalRequestOnTimeout>> = null;
+      if (completed && Number.isInteger(Number(timeoutApprovalIstekId))) {
+        expiredApproval = await expireFocusApprovalRequestOnTimeout({
+          studentUserId: user.id,
+          istekId: Number(timeoutApprovalIstekId),
+        });
+      }
+
       const result = await recordFocusSession({
         userId: user.id,
         blockId: Number(blockId),
@@ -754,7 +775,11 @@ async function startServer() {
         molaVerilenDk: Math.max(0, Number(molaVerilenDk || 0)),
         engellenenUygulamaSayisi: Math.max(0, Number(engellenenUygulamaSayisi || 0)),
         kesintiNedeni: typeof kesintiNedeni === 'string' ? kesintiNedeni : null,
-        veliOnayDurumu: linkedParents.length > 0 ? 'onaylandi' : 'onay_gerekmiyor',
+        veliOnayDurumu: expiredApproval
+          ? 'onay_gerekmiyor'
+          : linkedParents.length > 0
+          ? 'onaylandi'
+          : 'onay_gerekmiyor',
         markCompleted: Boolean(completed),
       });
 
@@ -763,9 +788,17 @@ async function startServer() {
         return;
       }
 
+      if (expiredApproval && linkedParents.length > 0) {
+        emitToUsers(linkedParents, {
+          type: 'focus:approval-expired',
+          payload: { istekId: expiredApproval.istekId, expiredApproval },
+        });
+      }
+
       res.status(201).json({
         session: serializeSession(result.session),
         block: serializeBlock(result.block),
+        expiredApproval,
       });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Odak oturumu kaydedilemedi';
@@ -836,8 +869,11 @@ async function startServer() {
     try {
       const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogrenci@timecoach.app');
       if (!enforceRole(user.rol, ['ogrenci'], res)) return;
-      const requests = await listPendingFocusApprovalsForStudent(user.id);
-      res.json({ requests });
+      const [requests, history] = await Promise.all([
+        listPendingFocusApprovalsForStudent(user.id),
+        listRecentFocusApprovalHistoryForStudent(user.id),
+      ]);
+      res.json({ requests, history });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Onay istekleri okunamadı.';
       res.status(500).json({ error: msg });
@@ -896,8 +932,13 @@ async function startServer() {
         type: 'focus:approval-resolved',
         payload: {
           istekId: outcome.request.istekId,
+          blockId: outcome.request.blockId,
+          dersAdi: outcome.recorded?.block?.dersAdi ?? undefined,
           decision,
           veliNotu: outcome.request.veliNotu,
+          yanitlanmaZamani: outcome.request.yanitlanmaZamani
+            ? outcome.request.yanitlanmaZamani.toISOString()
+            : new Date().toISOString(),
           session: outcome.recorded ? serializeSession(outcome.recorded.session) : null,
           block: outcome.recorded ? serializeBlock(outcome.recorded.block) : null,
         },

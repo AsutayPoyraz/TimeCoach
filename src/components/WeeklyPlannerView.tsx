@@ -56,7 +56,6 @@ import { DEFAULT_AVAILABILITY } from '../utils/demoSeed';
 import { formatTime24h } from '../utils/timeFormat';
 import { AutopilotModal } from './AutopilotModal';
 import { ContractRewardBar } from './ContractRewardBar';
-import { DailyCheckinModal } from './DailyCheckinModal';
 import { FocusXrayCard } from './FocusXrayCard';
 import {
   GLASS_SPRING,
@@ -74,15 +73,7 @@ import { MicroStartDrawer } from './MicroStartDrawer';
 import { RewardProgressWallet } from './RewardProgressWallet';
 import { callRescueWeekAi } from '../lib/v2Service';
 import type { RescuedBlockSuggestion } from '../types/timecoach';
-import {
-  evaluateWellnessScheduleAdaptation,
-  markDailyCheckinHandledToday,
-  readTodayWellnessCheckin,
-  saveTodayWellnessCheckin,
-  shouldAutoOpenDailyCheckin,
-  type DailyWellnessCheckin,
-  type NudgeCopyResult,
-} from '../utils/phase4Features';
+import type { NudgeCopyResult } from '../utils/phase4Features';
 
 interface WeeklyPlannerViewProps {
   profile: UserProfile;
@@ -217,13 +208,6 @@ export function WeeklyPlannerView({
   const [showAutopilotModal, setShowAutopilotModal] = useState(false);
   const [isApplyingAutopilot, setIsApplyingAutopilot] = useState(false);
   const [recommendedMolaDk, setRecommendedMolaDk] = useState<number | null>(null);
-  const [todayCheckin, setTodayCheckin] = useState<DailyWellnessCheckin | null>(() =>
-    readTodayWellnessCheckin()
-  );
-  const [showDailyCheckinModal, setShowDailyCheckinModal] = useState<boolean>(() =>
-    shouldAutoOpenDailyCheckin()
-  );
-  const [checkinAdaptationNote, setCheckinAdaptationNote] = useState<string | null>(null);
   const [showExamScannerModal, setShowExamScannerModal] = useState(false);
   const [microStartBlock, setMicroStartBlock] = useState<StudyBlock | null>(null);
   const [rescueDismissed, setRescueDismissed] = useState(false);
@@ -492,7 +476,7 @@ export function WeeklyPlannerView({
       const res = await callRescueWeekAi({
         missedBlocks: overdueBlocks,
         existingBlocks: blocks,
-        energyScore: todayCheckin?.energyScore ?? 3,
+        energyScore: 3,
       });
       setRescueSuggestions(res.rescuedBlocks);
       setRescueSummary(res.summary);
@@ -546,38 +530,6 @@ export function WeeklyPlannerView({
     const track = getCurriculumCatalogForProfile(profile.sinifDuzeyi, profile.hedefSinav);
     return computeCurriculumProgress(track.topics, academicState.curriculumStatus);
   }, [academicState.curriculumStatus, profile.hedefSinav, profile.sinifDuzeyi]);
-
-  const handleDismissDailyCheckin = () => {
-    markDailyCheckinHandledToday();
-    setShowDailyCheckinModal(false);
-  };
-
-  const handleSaveDailyCheckin = async (input: {
-    sleepHours: number;
-    energyScore: 1 | 2 | 3 | 4 | 5;
-  }) => {
-    const saved = saveTodayWellnessCheckin(input);
-    setTodayCheckin(saved);
-    const adapted = evaluateWellnessScheduleAdaptation({
-      checkin: saved,
-      blocks,
-      baseSessionDk: profile.oturumSuresiDk || 50,
-      baseBreakDk: profile.molaSuresiDk || 10,
-    });
-    if (adapted.flexedBlockCount > 0 && onUpdateBlock) {
-      for (const nextBlk of adapted.nextBlocks) {
-        const orig = blocks.find((b) => b.blockId === nextBlk.blockId);
-        if (orig && (orig.sureDk !== nextBlk.sureDk || orig.molaDk !== nextBlk.molaDk)) {
-          await onUpdateBlock(nextBlk.blockId, {
-            sureDk: nextBlk.sureDk,
-            molaDk: nextBlk.molaDk,
-          });
-        }
-      }
-    }
-    setCheckinAdaptationNote(adapted.reasonSummary);
-    setShowDailyCheckinModal(false);
-  };
 
   const groupedByDay = useMemo(() => {
     const groups = new Map<string, { label: string; items: StudyBlock[] }>();
@@ -1082,7 +1034,7 @@ export function WeeklyPlannerView({
       <section
         role="region"
         aria-label="Özet durum şeridi"
-        className="tc-glass-summary-card rounded-2xl px-4 py-3.5 sm:px-5 sm:py-4 space-y-3 print:hidden"
+        className="tc-glass-summary-card rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 print:hidden"
       >
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-slate-700 dark:text-slate-300">
           <GlassInteractiveButton
@@ -1124,47 +1076,13 @@ export function WeeklyPlannerView({
           >
             {examCountdown.items.length} Sınav Takvimi
           </GlassInteractiveButton>
-          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
-          <GlassInteractiveButton
-            onClick={() => setShowDailyCheckinModal(true)}
-            contentClassName="relative z-10 inline-flex items-center"
-            className="rounded-lg px-2 py-1 font-semibold text-sky-700 hover:bg-sky-50 hover:text-sky-900 dark:text-sky-400 dark:hover:bg-sky-950/40 dark:hover:text-sky-200 min-h-[28px]"
-          >
-            {todayCheckin ? `Check-In: ${todayCheckin.energyScore}/5` : 'Günlük Check-in'}
-          </GlassInteractiveButton>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-2 rounded-full border border-sky-200/90 bg-sky-50/90 px-3 py-1 text-[11px] font-semibold text-sky-900 dark:border-sky-500/30 dark:bg-[#091c34] dark:text-sky-100">
-            <span
-              className="h-2 w-2 rounded-full bg-sky-500 shadow-[0_0_8px_rgba(56,189,248,0.85)]"
-              aria-hidden="true"
-            />
-            Programım
-          </span>
         </div>
       </section>
-
-      {checkinAdaptationNote && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/80 px-4 py-3 text-xs text-sky-950 dark:border-sky-500/30 dark:bg-[#0d2239]/85 dark:text-sky-100 print:hidden"
-        >
-          <span>{checkinAdaptationNote}</span>
-          <GlassInteractiveButton
-            onClick={() => setCheckinAdaptationNote(null)}
-            contentClassName="relative z-10 inline-flex items-center"
-            className="rounded-lg px-2 py-1 font-semibold underline underline-offset-2 shrink-0 hover:bg-sky-100/70 dark:hover:bg-sky-900/40"
-          >
-            Kapat
-          </GlassInteractiveButton>
-        </div>
-      )}
 
       {showRescueBanner && (
         <RescueWeekBanner
           overdueBlocks={overdueBlocks}
-          energyScore={todayCheckin?.energyScore ?? 3}
+          energyScore={3}
           isLoading={isLoadingRescue}
           onOpenRescuePreview={() => void handleOpenRescuePreview()}
           onDismiss={() => setRescueDismissed(true)}
@@ -2373,13 +2291,6 @@ export function WeeklyPlannerView({
         </div>
       )}
 
-      <DailyCheckinModal
-        isOpen={showDailyCheckinModal}
-        existingCheckin={todayCheckin}
-        onDismissToday={handleDismissDailyCheckin}
-        onSaveCheckin={handleSaveDailyCheckin}
-      />
-
       <ExamScheduleScannerModal
         isOpen={showExamScannerModal}
         onClose={() => setShowExamScannerModal(false)}
@@ -2408,7 +2319,7 @@ export function WeeklyPlannerView({
 
       <MicroStartDrawer
         block={microStartBlock}
-        energyScore={todayCheckin?.energyScore ?? 3}
+        energyScore={3}
         onClose={() => setMicroStartBlock(null)}
         onLaunchFullFocus={(blk, customMin) => {
           setMicroStartBlock(null);

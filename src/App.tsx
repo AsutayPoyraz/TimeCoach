@@ -507,8 +507,14 @@ function AppContent() {
   const pendingApprovalsCount = pendingFocusApprovals.filter((r) => r.durum === 'bekliyor').length;
 
   const parentSection: ParentDashboardSection =
-    currentScreen === 'parent_approvals'
+    currentScreen === 'parent_schedule'
+      ? 'schedule'
+      : currentScreen === 'parent_academic'
+      ? 'academic'
+      : currentScreen === 'parent_approvals'
       ? 'approvals'
+      : currentScreen === 'parent_contract'
+      ? 'contract'
       : currentScreen === 'parent_announcements'
       ? 'announcements'
       : currentScreen === 'profile'
@@ -518,8 +524,14 @@ function AppContent() {
   const teacherSection: TeacherDashboardSection =
     currentScreen === 'teacher_assignments'
       ? 'assignments'
+      : currentScreen === 'teacher_announcements'
+      ? 'announcements'
       : currentScreen === 'teacher_analytics'
       ? 'analytics'
+      : currentScreen === 'teacher_intervention'
+      ? 'intervention'
+      : currentScreen === 'teacher_messages'
+      ? 'messages'
       : currentScreen === 'profile'
       ? 'profile'
       : 'classes';
@@ -732,10 +744,18 @@ function AppContent() {
                   blocks={blocks}
                   sessions={sessions}
                   blockedSites={blockedSites}
-                  activeBlock={activeFocusBlock}
+                  activeBlock={
+                    activeFocusBlock
+                      ? blocks.find(
+                          (b) =>
+                            b.blockId === activeFocusBlock.blockId && b.durum === 'bekliyor'
+                        ) ?? null
+                      : null
+                  }
                   hasLinkedParent={hasLinkedParent}
                   requireParentFocusApproval={requireParentFocusApproval}
                   pendingFocusApprovals={pendingFocusApprovals}
+                  approvalHistory={approvalHistory}
                   onSelectBlock={setActiveFocusBlock}
                   onSessionSaved={async (payload) => {
                     const res = await completeFocusSession(payload);

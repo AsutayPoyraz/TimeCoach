@@ -2,7 +2,7 @@
 // Özellik 11: Öğrenci XP Cüzdanı ve Ödül Havuzu ilerleme kartı (/program & /profil).
 
 import { useState } from 'react';
-import { Award, CheckCircle2, Gift, Sparkles } from 'lucide-react';
+import { Award, CheckCircle2, ChevronDown, ChevronUp, Gift, Sparkles } from 'lucide-react';
 import type { FamilyRewardItem } from '../types/timecoach';
 import { listFamilyRewards, updateFamilyRewardStatus } from '../lib/v2Service';
 import { GlassActionButton } from './GlassMotionControls';
@@ -17,39 +17,90 @@ export function RewardProgressWallet({
   compact = false,
 }: RewardProgressWalletProps) {
   const [rewards, setRewards] = useState<FamilyRewardItem[]>(() => listFamilyRewards());
+  const [expanded, setExpanded] = useState(!compact);
 
   const handleClaim = (rewardId: string) => {
     const updated = updateFamilyRewardStatus(rewardId, 'claimed');
     setRewards(updated);
   };
 
+  const nextReward =
+    rewards.find((r) => r.status === 'active') ?? rewards[0] ?? null;
+  const nextPct = nextReward
+    ? Math.min(100, Math.round((xpTotal / Math.max(1, nextReward.requiredXp)) * 100))
+    : 0;
+  const canClaimNext =
+    Boolean(nextReward) &&
+    nextReward?.status === 'active' &&
+    xpTotal >= (nextReward?.requiredXp ?? 0);
+
   return (
     <section
       aria-label="XP ve Ödül Cüzdanım"
-      className="tc-glass-panel rounded-2xl p-5 space-y-4"
+      className="tc-glass-panel rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 space-y-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Gift className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-          <div>
-            <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-              XP &amp; Aile Ödül Cüzdanı
-            </h2>
-            {!compact && (
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Kanıtlı odak oturumları ve SM-2 tekrarlarıyla XP kazan, veli ödüllerini aç.
-              </p>
-            )}
-          </div>
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <Gift className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+          <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+            XP &amp; Aile Ödül Cüzdanı
+          </h2>
+          <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono-tabular text-xs font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200">
+            <Sparkles className="h-3 w-3" aria-hidden="true" />
+            {xpTotal} XP
+          </span>
+          {compact && nextReward && !expanded && (
+            <span className="text-xs text-slate-600 dark:text-slate-300 truncate">
+              Sonraki: <strong className="font-semibold text-slate-900 dark:text-white">{nextReward.title}</strong> ({nextPct}%)
+            </span>
+          )}
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1 font-mono-tabular text-xs font-bold text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/35 dark:text-amber-200">
-          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-          {xpTotal} XP
-        </span>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {compact && nextReward && !expanded && canClaimNext && (
+            <GlassActionButton
+              type="button"
+              variant="emerald"
+              size="xs"
+              onClick={() => handleClaim(nextReward.id)}
+            >
+              <Award className="h-3 w-3" aria-hidden="true" />
+              Ödülü Talep Et
+            </GlassActionButton>
+          )}
+          {compact && (
+            <GlassActionButton
+              type="button"
+              variant="secondary"
+              size="xs"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded ? (
+                <>
+                  <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                  Daralt
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                  Ödülleri Gör ({rewards.length})
+                </>
+              )}
+            </GlassActionButton>
+          )}
+        </div>
       </div>
 
+      {!compact && (
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          Kanıtlı odak oturumları ve SM-2 tekrarlarıyla XP kazan, veli ödüllerini aç.
+        </p>
+      )}
+
+      {expanded && (
       <div className="grid gap-3 sm:grid-cols-2">
-        {rewards.slice(0, compact ? 2 : 6).map((reward) => {
+        {rewards.slice(0, compact ? 4 : 6).map((reward) => {
           const pct = Math.min(100, Math.round((xpTotal / Math.max(1, reward.requiredXp)) * 100));
           const canClaim = reward.status === 'active' && xpTotal >= reward.requiredXp;
           return (
@@ -107,6 +158,7 @@ export function RewardProgressWallet({
           );
         })}
       </div>
+      )}
     </section>
   );
 }

@@ -116,7 +116,7 @@ export interface FocusApprovalRequest {
   engellenenUygulamaSayisi: number;
   kesintiNedeni: string | null;
   markCompleted: boolean;
-  durum: 'bekliyor' | 'onaylandi' | 'reddedildi';
+  durum: 'bekliyor' | 'onaylandi' | 'reddedildi' | 'zaman_asimi';
   veliNotu: string | null;
   createdAt: string;
   yanitlanmaZamani?: string | null;

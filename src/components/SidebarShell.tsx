@@ -16,13 +16,18 @@ import {
   BellRing,
   BookCheck,
   Calendar,
+  CalendarCheck2,
+  CalendarPlus,
   Cloud,
   Download,
+  FileSignature,
+  GraduationCap,
   Layers,
   LayoutDashboard,
   LogOut,
   Megaphone,
   Menu,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   SlidersHorizontal,
@@ -179,19 +184,25 @@ export function SidebarShell({
     role === 'veli'
       ? [
           { id: 'parent_overview', label: 'Genel Bakış', Icon: LayoutDashboard },
+          { id: 'parent_schedule', label: 'Program & Telafi', Icon: CalendarCheck2 },
+          { id: 'parent_academic', label: 'Deneme & Müfredat', Icon: GraduationCap },
           {
             id: 'parent_approvals',
-            label: 'Onaylar & Sözleşme',
+            label: 'Odak Onayları',
             badgeText: pendingApprovalsCount > 0 ? String(pendingApprovalsCount) : undefined,
             Icon: BellRing,
           },
-          { id: 'parent_announcements', label: 'Sınıf Duyuruları', Icon: Megaphone },
+          { id: 'parent_contract', label: 'Sözleşme & Ödül', Icon: FileSignature },
+          { id: 'parent_announcements', label: 'Duyuru & Mesajlar', Icon: Megaphone },
         ]
       : role === 'ogretmen'
         ? [
             { id: 'teacher_classes', label: 'Sınıflar & Öğrenciler', Icon: Users },
-            { id: 'teacher_assignments', label: 'Ödev & Duyurular', Icon: BookCheck },
+            { id: 'teacher_assignments', label: 'Ödevler', Icon: BookCheck },
+            { id: 'teacher_announcements', label: 'Duyuru & Blok Ata', Icon: CalendarPlus },
             { id: 'teacher_analytics', label: 'Analiz & Raporlar', Icon: BarChart3 },
+            { id: 'teacher_intervention', label: 'Müdahale & Harita', Icon: Sparkles },
+            { id: 'teacher_messages', label: 'Veli Mesajları', Icon: MessageSquare },
           ]
         : [
             { id: 'planner', label: 'Programım', Icon: Calendar },
