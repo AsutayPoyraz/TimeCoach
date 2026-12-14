@@ -806,12 +806,6 @@ export function TrialExamsSection({
         </div>
 
         {/* Ders Bazlı Kaydırma Çubukları */}
-        {topicActionError && (
-        <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
-          {topicActionError}
-        </p>
-      )}
-
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {whatIfOutcome.subjects.map((sub) => {
             const sliderId = `sim-slider-${sub.dersAdi.replace(/\s+/g, '-').toLowerCase()}`;
@@ -1986,6 +1980,12 @@ export function CurriculumProgressSection({
           />
         </div>
       </div>
+
+      {topicActionError && (
+        <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+          {topicActionError}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         {visibleTopics.map((topic) => {

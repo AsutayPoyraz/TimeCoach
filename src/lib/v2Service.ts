@@ -664,11 +664,64 @@ export async function syncExamScheduleToSupabase(ev: {
 }
 
 // ---------------------------------------------------------------------------
-// LocalStorage + Supabase Senkronize V2 Veri Depoları
+// LocalStorage + Sunucu Senkronize V2 Veri Depoları
 // ---------------------------------------------------------------------------
+export interface V2SyncedState {
+  requireParentFocusApproval?: boolean;
+  rewards?: FamilyRewardItem[];
+  cheers?: ParentCheerBadge[];
+  xpLedger?: Record<string, number>;
+  distractions?: DistractionTelemetryEvent[];
+  parentDigest?: WeeklyParentDigest | null;
+  updatedAt?: string;
+}
+
+const memoryFallbackStore = new Map<string, string>();
+let v2MutationListener: ((snapshot: V2SyncedState) => void) | null = null;
+
+export function registerV2MutationListener(
+  listener: ((snapshot: V2SyncedState) => void) | null
+): () => void {
+  v2MutationListener = listener;
+  return () => {
+    if (v2MutationListener === listener) {
+      v2MutationListener = null;
+    }
+  };
+}
+
+function getRawV2Item(key: string): string | null {
+  if (typeof window === 'undefined') {
+    return memoryFallbackStore.get(key) ?? null;
+  }
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return memoryFallbackStore.get(key) ?? null;
+  }
+}
+
+function setRawV2Item(key: string, serialized: string, dispatchEvent = true): boolean {
+  const prev = getRawV2Item(key);
+  const changed = prev !== serialized;
+  if (typeof window === 'undefined') {
+    memoryFallbackStore.set(key, serialized);
+    return changed;
+  }
+  try {
+    window.localStorage.setItem(key, serialized);
+    if (dispatchEvent && changed) {
+      window.dispatchEvent(new CustomEvent(V2_DATA_UPDATED_EVENT, { detail: { key } }));
+    }
+  } catch {
+    memoryFallbackStore.set(key, serialized);
+  }
+  return changed;
+}
+
 function readJson<T>(key: string, fallback: T): T {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = getRawV2Item(key);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -676,16 +729,95 @@ function readJson<T>(key: string, fallback: T): T {
   }
 }
 
-function writeJson<T>(key: string, value: T): T {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-    window.dispatchEvent(
-      new CustomEvent(V2_DATA_UPDATED_EVENT, { detail: { key } })
-    );
-  } catch {
-    // yoksay
+function writeJson<T>(key: string, value: T, notifyServer = false): T {
+  const serialized = JSON.stringify(value);
+  setRawV2Item(key, serialized, true);
+  if (notifyServer && v2MutationListener) {
+    try {
+      v2MutationListener(extractV2Snapshot());
+    } catch {
+      // yoksay
+    }
   }
   return value;
+}
+
+export function extractV2Snapshot(): V2SyncedState {
+  return {
+    rewards: readJson<FamilyRewardItem[] | null>(V2_STORAGE_KEYS.rewards, null) ?? DEFAULT_REWARDS,
+    cheers: readJson<ParentCheerBadge[]>(V2_STORAGE_KEYS.cheers, []),
+    xpLedger: readJson<Record<string, number>>(V2_STORAGE_KEYS.xpLedger, {}),
+    distractions: readJson<DistractionTelemetryEvent[]>(V2_STORAGE_KEYS.distractions, []),
+    parentDigest: readJson<WeeklyParentDigest | null>(V2_STORAGE_KEYS.digest, null),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function hydrateV2FromServer(snapshot: Partial<V2SyncedState> | null | undefined): boolean {
+  if (!snapshot || typeof snapshot !== 'object') return false;
+  let anyChanged = false;
+  if (Array.isArray(snapshot.rewards)) {
+    if (setRawV2Item(V2_STORAGE_KEYS.rewards, JSON.stringify(snapshot.rewards), false)) {
+      anyChanged = true;
+    }
+  }
+  if (Array.isArray(snapshot.cheers)) {
+    if (setRawV2Item(V2_STORAGE_KEYS.cheers, JSON.stringify(snapshot.cheers), false)) {
+      anyChanged = true;
+    }
+  }
+  if (snapshot.xpLedger && typeof snapshot.xpLedger === 'object' && !Array.isArray(snapshot.xpLedger)) {
+    if (setRawV2Item(V2_STORAGE_KEYS.xpLedger, JSON.stringify(snapshot.xpLedger), false)) {
+      anyChanged = true;
+    }
+  }
+  if (Array.isArray(snapshot.distractions)) {
+    if (setRawV2Item(V2_STORAGE_KEYS.distractions, JSON.stringify(snapshot.distractions), false)) {
+      anyChanged = true;
+    }
+  }
+  if (snapshot.parentDigest !== undefined) {
+    if (setRawV2Item(V2_STORAGE_KEYS.digest, JSON.stringify(snapshot.parentDigest), false)) {
+      anyChanged = true;
+    }
+  }
+  if (anyChanged && typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent(V2_DATA_UPDATED_EVENT, { detail: { key: 'hydrated' } }));
+    } catch {
+      // yoksay
+    }
+  }
+  return anyChanged;
+}
+
+export function clearV2LocalStorage(): void {
+  const keys = [
+    V2_STORAGE_KEYS.distractions,
+    V2_STORAGE_KEYS.rewards,
+    V2_STORAGE_KEYS.cheers,
+    V2_STORAGE_KEYS.digest,
+    V2_STORAGE_KEYS.xpLedger,
+    V2_STORAGE_KEYS.microLogs,
+    V2_STORAGE_KEYS.demoInvitesV2,
+  ];
+  for (const key of keys) {
+    memoryFallbackStore.delete(key);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(key);
+      } catch {
+        // yoksay
+      }
+    }
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.dispatchEvent(new CustomEvent(V2_DATA_UPDATED_EVENT, { detail: { key: 'cleared' } }));
+    } catch {
+      // yoksay
+    }
+  }
 }
 
 // Distraction Events
@@ -703,7 +835,7 @@ export async function recordDistractionEvent(
     createdAt: new Date().toISOString(),
   };
   const current = listDistractionEvents();
-  writeJson(V2_STORAGE_KEYS.distractions, [next, ...current].slice(0, 100));
+  writeJson(V2_STORAGE_KEYS.distractions, [next, ...current].slice(0, 100), true);
 
   if (syncSupabase && supabase) {
     try {
@@ -764,7 +896,7 @@ const DEFAULT_REWARDS: FamilyRewardItem[] = [
 export function listFamilyRewards(): FamilyRewardItem[] {
   const items = readJson<FamilyRewardItem[] | null>(V2_STORAGE_KEYS.rewards, null);
   if (!items) {
-    return writeJson(V2_STORAGE_KEYS.rewards, DEFAULT_REWARDS);
+    return writeJson(V2_STORAGE_KEYS.rewards, DEFAULT_REWARDS, false);
   }
   return items;
 }
@@ -785,7 +917,7 @@ export function createFamilyReward(input: {
     status: 'active',
     createdAt: new Date().toISOString(),
   };
-  return writeJson(V2_STORAGE_KEYS.rewards, [next, ...current]);
+  return writeJson(V2_STORAGE_KEYS.rewards, [next, ...current], true);
 }
 
 export function updateFamilyRewardStatus(
@@ -794,7 +926,7 @@ export function updateFamilyRewardStatus(
 ): FamilyRewardItem[] {
   const current = listFamilyRewards();
   const next = current.map((item) => (item.id === rewardId ? { ...item, status } : item));
-  return writeJson(V2_STORAGE_KEYS.rewards, next);
+  return writeJson(V2_STORAGE_KEYS.rewards, next, true);
 }
 
 // Parent Cheers
@@ -818,14 +950,14 @@ export function sendParentCheer(input: {
     seenAt: null,
     createdAt: new Date().toISOString(),
   };
-  return writeJson(V2_STORAGE_KEYS.cheers, [next, ...current].slice(0, 30));
+  return writeJson(V2_STORAGE_KEYS.cheers, [next, ...current].slice(0, 30), true);
 }
 
 export function markParentCheerSeen(cheerId: string): ParentCheerBadge[] {
   const current = listParentCheers();
   const now = new Date().toISOString();
   const next = current.map((c) => (c.id === cheerId && !c.seenAt ? { ...c, seenAt: now } : c));
-  return writeJson(V2_STORAGE_KEYS.cheers, next);
+  return writeJson(V2_STORAGE_KEYS.cheers, next, true);
 }
 
 // Weekly Parent Digest Cache
@@ -834,7 +966,7 @@ export function getCachedParentDigest(): WeeklyParentDigest | null {
 }
 
 export function saveCachedParentDigest(digest: WeeklyParentDigest): WeeklyParentDigest {
-  return writeJson(V2_STORAGE_KEYS.digest, digest);
+  return writeJson(V2_STORAGE_KEYS.digest, digest, true);
 }
 
 // XP & Haftalık Lig (user_xp_ledger)
@@ -879,7 +1011,7 @@ export function awardUserXp(uid: string, deltaXp: number): number {
   const prev = stored[uid] ?? 140;
   const next = Math.max(0, prev + Math.round(deltaXp));
   stored[uid] = next;
-  writeJson(V2_STORAGE_KEYS.xpLedger, stored);
+  writeJson(V2_STORAGE_KEYS.xpLedger, stored, true);
   return next;
 }
 

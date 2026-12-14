@@ -7,11 +7,16 @@ import type {
   AcademicToolkitState,
   BlockSource,
   ClassGroupSummary,
+  CoachLog,
   CurriculumProgressSummary,
   CurriculumSubjectProgress,
   CurriculumTopicStatus,
+  DistractionTelemetryEvent,
+  FamilyRewardItem,
   FocusApprovalRequest,
+  FocusRoomDetail,
   FocusSession,
+  ParentCheerBadge,
   ParentGoalContract,
   ParentStudentSummary,
   ParentTeacherMessage,
@@ -21,7 +26,9 @@ import type {
   TeacherStudentDetail,
   UserProfile,
   UserRole,
+  WeeklyParentDigest,
 } from '../types/timecoach.ts';
+import type { DemoParentInviteRecord } from './parentLinkCodes.ts';
 import {
   getCurriculumCatalogForProfile,
   isMistakeReviewDue,
@@ -62,6 +69,15 @@ export interface SharedDemoWorld {
   classGroups: ClassGroupSummary[];
   peerProfiles: Record<number, PeerStudentRecord>;
   parentTeacherMessages: ParentTeacherMessage[];
+  requireParentFocusApproval?: boolean;
+  focusRooms?: FocusRoomDetail[];
+  coachLogs?: CoachLog[];
+  demoParentInvites?: DemoParentInviteRecord[];
+  v2FamilyRewards?: FamilyRewardItem[];
+  v2ParentCheers?: ParentCheerBadge[];
+  v2XpLedger?: Record<string, number>;
+  v2DistractionEvents?: DistractionTelemetryEvent[];
+  v2ParentDigest?: WeeklyParentDigest | null;
   updatedAt: string;
 }
 
@@ -505,6 +521,10 @@ export function createInitialSharedDemoWorld(referenceDate: Date = new Date()): 
         createdAt: new Date(referenceDate.getTime() - 6 * 3600000).toISOString(),
       },
     ],
+    requireParentFocusApproval: true,
+    focusRooms: studentSnap.focusRooms,
+    coachLogs: studentSnap.coachLogs,
+    demoParentInvites: [],
     updatedAt: referenceDate.toISOString(),
   };
 }
@@ -534,6 +554,19 @@ export function readSharedDemoWorld(
             parentTeacherMessages: Array.isArray(parsed.parentTeacherMessages)
               ? parsed.parentTeacherMessages
               : fallback.parentTeacherMessages,
+            requireParentFocusApproval:
+              typeof parsed.requireParentFocusApproval === 'boolean'
+                ? parsed.requireParentFocusApproval
+                : fallback.requireParentFocusApproval,
+            focusRooms: Array.isArray(parsed.focusRooms)
+              ? parsed.focusRooms
+              : fallback.focusRooms,
+            coachLogs: Array.isArray(parsed.coachLogs)
+              ? parsed.coachLogs
+              : fallback.coachLogs,
+            demoParentInvites: Array.isArray(parsed.demoParentInvites)
+              ? parsed.demoParentInvites
+              : fallback.demoParentInvites,
           };
         }
       }

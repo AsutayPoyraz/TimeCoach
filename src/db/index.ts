@@ -3,6 +3,8 @@
 // SUPABASE_DB_* veya platform SQL_* değişkenleriyle çalışır; veritabanı yapılandırılmamışsa
 // AI Studio ortamında uygulamanın çökmemesi için bellek içi (in-memory) Drizzle yedek katmanına geçer.
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { getTableName, isTable, type SQL } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
@@ -121,6 +123,70 @@ function createInMemoryDrizzleMock(): NodePgDatabase<typeof schema> {
 
     tables.set(tableName, meta);
   }
+
+  const isUnitTestRun =
+    Boolean(process.env.NODE_TEST_CONTEXT) ||
+    process.argv.some((arg) => arg === '--test');
+  const dbFilePath = path.resolve(process.cwd(), '.data', 'timecoach-local-db.json');
+
+  const hydrateFromDisk = () => {
+    if (isUnitTestRun) return;
+    try {
+      if (!fs.existsSync(dbFilePath)) return;
+      const raw = fs.readFileSync(dbFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as Record<
+        string,
+        { nextId?: number; rows?: Array<Record<string, unknown>> }
+      >;
+      for (const [tableName, snapshot] of Object.entries(parsed)) {
+        const meta = tables.get(tableName);
+        if (!meta || !snapshot) continue;
+        if (typeof snapshot.nextId === 'number' && Number.isFinite(snapshot.nextId)) {
+          meta.nextId = snapshot.nextId;
+        }
+        if (Array.isArray(snapshot.rows)) {
+          meta.rows = snapshot.rows.map((row) => {
+            const hydrated: Record<string, unknown> = { ...row };
+            for (const [colKey, colMeta] of meta.columnsByKey.entries()) {
+              if (colMeta.isDate && typeof hydrated[colKey] === 'string') {
+                const d = new Date(hydrated[colKey] as string);
+                if (!Number.isNaN(d.getTime())) {
+                  hydrated[colKey] = d;
+                }
+              }
+            }
+            return hydrated;
+          });
+        }
+      }
+    } catch {
+      // Bozuk veya okunamayan yerel veritabanı dosyası varsa temiz başla
+    }
+  };
+
+  const persistToDisk = () => {
+    if (isUnitTestRun) return;
+    try {
+      const dir = path.dirname(dbFilePath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const snapshot: Record<string, { nextId: number; rows: Array<Record<string, unknown>> }> = {};
+      for (const [tableName, meta] of tables.entries()) {
+        snapshot[tableName] = {
+          nextId: meta.nextId,
+          rows: meta.rows,
+        };
+      }
+      const tmpPath = `${dbFilePath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(snapshot), 'utf8');
+      fs.renameSync(tmpPath, dbFilePath);
+    } catch {
+      // Disk yazma hatasında sunucuyu durdurma
+    }
+  };
+
+  hydrateFromDisk();
 
   const getMeta = (table: unknown): TableMeta => {
     const name = isTable(table) ? getTableName(table) : String(table);
@@ -362,6 +428,7 @@ function createInMemoryDrizzleMock(): NodePgDatabase<typeof schema> {
                   meta.rows.push(created);
                   affected.push({ ...created });
                 }
+                persistToDisk();
                 return affected;
               });
             }
@@ -409,6 +476,9 @@ function createInMemoryDrizzleMock(): NodePgDatabase<typeof schema> {
                     updatedRows.push({ ...row });
                   }
                 }
+                if (updatedRows.length > 0) {
+                  persistToDisk();
+                }
                 return updatedRows;
               });
             }
@@ -453,6 +523,9 @@ function createInMemoryDrizzleMock(): NodePgDatabase<typeof schema> {
               }
             }
             meta.rows = remaining;
+            if (deleted.length > 0) {
+              persistToDisk();
+            }
             return deleted;
           });
         }

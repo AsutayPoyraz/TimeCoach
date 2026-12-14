@@ -5,6 +5,7 @@
 
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import express from 'express';
 import path from 'path';
@@ -28,7 +29,9 @@ import {
   getActiveDecryptedApiConnection,
   getGoalContractByStudent,
   getLinkedStudentsForParent,
+  getPrimaryStudentIdForParent,
   getStudentParentLinks,
+  getStudentV2FamilyState,
   getTeacherPilotStats,
   getTeacherStudentDetail,
   getUserAcademicToolkit,
@@ -44,6 +47,7 @@ import {
   updateCoachLogFeedback,
   updateStudyBlock,
   upsertGoalContract,
+  upsertStudentV2FamilyState,
   upsertUserAcademicToolkit,
 } from './src/db/studyRepository.ts';
 import {
@@ -295,6 +299,103 @@ async function startServer() {
     }
   });
 
+  // Demo modu (test@test.com) cihazlar arası senkronizasyon ve disk kalıcılığı
+  const demoWorldFilePath = path.resolve(process.cwd(), '.data', 'timecoach-demo-world.json');
+  const readServerDemoWorld = (): { updatedAt?: string; [k: string]: unknown } | null => {
+    try {
+      if (!fs.existsSync(demoWorldFilePath)) return null;
+      const raw = fs.readFileSync(demoWorldFilePath, 'utf8');
+      const parsed = JSON.parse(raw) as {
+        version?: number;
+        studentProfile?: unknown;
+        studentBlocks?: unknown;
+        updatedAt?: string;
+      };
+      if (
+        parsed &&
+        parsed.version === 1 &&
+        parsed.studentProfile &&
+        Array.isArray(parsed.studentBlocks)
+      ) {
+        return parsed;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const writeServerDemoWorld = (world: Record<string, unknown>) => {
+    const dir = path.dirname(demoWorldFilePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const tmpPath = `${demoWorldFilePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(world), 'utf8');
+    fs.renameSync(tmpPath, demoWorldFilePath);
+  };
+
+  app.get('/api/demo-world', (_req, res) => {
+    const world = readServerDemoWorld();
+    res.json({ world });
+  });
+
+  app.put('/api/demo-world', (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        world?: {
+          version?: number;
+          studentProfile?: unknown;
+          studentBlocks?: unknown;
+          updatedAt?: string;
+        };
+        force?: boolean;
+      };
+      const incoming = body.world;
+      if (
+        !incoming ||
+        incoming.version !== 1 ||
+        !incoming.studentProfile ||
+        typeof incoming.studentProfile !== 'object' ||
+        !Array.isArray(incoming.studentBlocks) ||
+        typeof incoming.updatedAt !== 'string'
+      ) {
+        res.status(400).json({ error: 'Geçersiz demo veri paketi.' });
+        return;
+      }
+
+      const existing = readServerDemoWorld();
+      if (!body.force && existing?.updatedAt) {
+        const existingMs = Date.parse(existing.updatedAt);
+        const incomingMs = Date.parse(incoming.updatedAt);
+        if (Number.isFinite(existingMs) && Number.isFinite(incomingMs) && existingMs > incomingMs) {
+          res.json({ world: existing, accepted: false });
+          return;
+        }
+      }
+
+      writeServerDemoWorld(incoming as Record<string, unknown>);
+      res.json({ world: incoming, accepted: true });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Demo senkronizasyon verisi kaydedilemedi.'),
+      });
+    }
+  });
+
+  app.delete('/api/demo-world', (_req, res) => {
+    try {
+      if (fs.existsSync(demoWorldFilePath)) {
+        fs.unlinkSync(demoWorldFilePath);
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Demo verisi temizlenemedi.'),
+      });
+    }
+  });
+
   // 1. Kullanıcı oturumu senkronizasyonu
   const handleSyncProfile = async (req: AuthRequest, res: express.Response) => {
     try {
@@ -315,6 +416,11 @@ async function startServer() {
         telefon: body.telefon,
       });
 
+      const primaryStudentIdForParent =
+        user.rol === 'veli' ? await getPrimaryStudentIdForParent(user.id) : null;
+      const v2StudentId =
+        user.rol === 'ogrenci' ? user.id : primaryStudentIdForParent;
+
       const [
         workspace,
         linkedParentIds,
@@ -322,6 +428,7 @@ async function startServer() {
         studentApprovalHistory,
         academicState,
         goalContract,
+        v2FamilyState,
       ] = await Promise.all([
         getUserWorkspaceData(user.id),
         user.rol === 'ogrenci' ? getLinkedParentIdsForStudent(user.id) : Promise.resolve([]),
@@ -333,6 +440,7 @@ async function startServer() {
           : Promise.resolve([]),
         user.rol === 'ogrenci' ? getUserAcademicToolkit(user.id) : Promise.resolve(null),
         user.rol === 'ogrenci' ? getGoalContractByStudent(user.id) : Promise.resolve(null),
+        v2StudentId ? getStudentV2FamilyState(v2StudentId) : Promise.resolve(null),
       ]);
 
       const blocks = workspace.blocks.map(serializeBlock);
@@ -365,6 +473,7 @@ async function startServer() {
         approvalHistory: studentApprovalHistory,
         academicState,
         goalContract,
+        v2FamilyState,
       });
     } catch (error) {
       res.status(500).json({
@@ -400,6 +509,93 @@ async function startServer() {
     } catch (error) {
       res.status(500).json({
         error: sanitizePublicErrorMessage(error, 'Akademik veriler kaydedilemedi.'),
+      });
+    }
+  });
+
+  // Aile Ödül Havuzu, Veli Tebrikleri, XP Liderliği, Dikkat Telemetrisi & Onay Tercihi Senkronizasyonu
+  app.get('/api/v2/family-state', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogrenci', 'veli'], res)) return;
+
+      let targetStudentId: number | null = user.rol === 'ogrenci' ? user.id : null;
+      if (user.rol === 'veli') {
+        const requested = Number(req.query.ogrenciUserId);
+        if (Number.isInteger(requested) && requested > 0) {
+          const linked = await isParentLinkedToStudent(user.id, requested);
+          if (!linked) {
+            res.status(403).json({ error: 'Yalnızca bağlı olduğunuz öğrencinin verilerini görebilirsiniz.' });
+            return;
+          }
+          targetStudentId = requested;
+        } else {
+          targetStudentId = await getPrimaryStudentIdForParent(user.id);
+        }
+      }
+
+      if (!targetStudentId) {
+        res.json({ state: { requireParentFocusApproval: true } });
+        return;
+      }
+
+      const state = await getStudentV2FamilyState(targetStudentId);
+      res.json({ studentUserId: targetStudentId, state });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Aile verileri okunamadı.'),
+      });
+    }
+  });
+
+  app.put('/api/v2/family-state', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogrenci', 'veli'], res)) return;
+
+      const body = (req.body ?? {}) as {
+        ogrenciUserId?: number;
+        state?: Record<string, unknown>;
+      };
+      let targetStudentId: number | null = user.rol === 'ogrenci' ? user.id : null;
+      if (user.rol === 'veli') {
+        const requested = Number(body.ogrenciUserId);
+        if (Number.isInteger(requested) && requested > 0) {
+          const linked = await isParentLinkedToStudent(user.id, requested);
+          if (!linked) {
+            res.status(403).json({ error: 'Yalnızca bağlı olduğunuz öğrencinin verilerini güncelleyebilirsiniz.' });
+            return;
+          }
+          targetStudentId = requested;
+        } else {
+          targetStudentId = await getPrimaryStudentIdForParent(user.id);
+        }
+      }
+
+      if (!targetStudentId) {
+        res.status(400).json({ error: 'Bağlı öğrenci hesabı bulunamadı.' });
+        return;
+      }
+
+      const patchSource =
+        body.state && typeof body.state === 'object'
+          ? body.state
+          : (body as Record<string, unknown>);
+      const saved = await upsertStudentV2FamilyState(targetStudentId, patchSource);
+
+      const linkedParents = await getLinkedParentIdsForStudent(targetStudentId);
+      const notifyIds = [targetStudentId, ...linkedParents].filter((id) => id !== user.id);
+      if (notifyIds.length > 0) {
+        emitToUsers(notifyIds, {
+          type: 'v2:updated',
+          payload: { studentUserId: targetStudentId, state: saved },
+        });
+      }
+
+      res.json({ studentUserId: targetStudentId, state: saved });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Aile verileri kaydedilemedi.'),
       });
     }
   });
@@ -729,8 +925,14 @@ async function startServer() {
         return;
       }
 
-      const linkedParents = await getLinkedParentIdsForStudent(user.id);
-      if (linkedParents.length > 0 && !completed) {
+      const [linkedParents, v2State] = await Promise.all([
+        getLinkedParentIdsForStudent(user.id),
+        getStudentV2FamilyState(user.id),
+      ]);
+      const requireApprovalOnServer =
+        v2State.requireParentFocusApproval !== false &&
+        req.body?.requireParentApproval !== false;
+      if (linkedParents.length > 0 && !completed && requireApprovalOnServer) {
         // Veli bağlıyken erken kapatma doğrudan veli onayına düşer
         const request = await createFocusApprovalRequest({
           ogrenciUserId: user.id,

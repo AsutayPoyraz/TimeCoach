@@ -18,7 +18,6 @@ import {
   Calendar,
   CalendarCheck2,
   CalendarPlus,
-  Cloud,
   Download,
   FileSignature,
   GraduationCap,
@@ -511,23 +510,14 @@ export function SidebarShell({
                 {roleLabel}
               </p>
             </div>
-            {authMode === 'supabase' && isOnline ? (
+            {!isOnline && (
               <div
                 role="status"
-                aria-label="Bulut Senkronize"
-                className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
-              >
-                <Cloud className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span className="whitespace-nowrap">Bulut</span>
-              </div>
-            ) : (
-              <div
-                role="status"
-                aria-label="Yerel Mod"
+                aria-label="Çevrimdışı"
                 className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300"
               >
                 <WifiOff className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span className="whitespace-nowrap">Yerel Mod</span>
+                <span className="whitespace-nowrap">Çevrimdışı</span>
               </div>
             )}
           </div>
@@ -764,23 +754,14 @@ export function SidebarShell({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 text-xs">
-          {authMode === 'supabase' && isOnline ? (
+          {!isOnline && (
             <span
               role="status"
-              aria-label="Bulut Senkronize"
-              className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300"
-            >
-              <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Bulut Senkronize</span>
-            </span>
-          ) : (
-            <span
-              role="status"
-              aria-label="Yerel Mod"
+              aria-label="Çevrimdışı"
               className="inline-flex items-center gap-1 font-semibold text-amber-800 dark:text-amber-300"
             >
               <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Yerel Mod</span>
+              <span>Çevrimdışı</span>
             </span>
           )}
           <span className="font-semibold text-sky-800 dark:text-sky-300 whitespace-nowrap">

@@ -27,6 +27,61 @@ export function computeGridAlpha(opacityPct: number): {
   };
 }
 
+export const DEFAULT_BOX_GLASS_PCT = 45;
+
+export function clampBoxGlassPct(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_BOX_GLASS_PCT;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+export function computeBoxGlassStyle(glassPct: number): {
+  pct: number;
+  darkAlpha: number;
+  darkInnerAlpha: number;
+  darkModalAlpha: number;
+  lightAlpha: number;
+  lightInnerAlpha: number;
+  lightModalAlpha: number;
+  oledAlpha: number;
+  oledModalAlpha: number;
+  blurPx: number;
+} {
+  const pct = clampBoxGlassPct(glassPct);
+  const tLow = pct <= 50 ? pct / 50 : 1;
+  const tHigh = pct > 50 ? (pct - 50) / 50 : 0;
+
+  // %0 = Opak (katı), %50 = Buğulu Cam (arka plan hafif görünür), %100 = Cam (en şeffaf)
+  const darkAlpha = Number((0.97 - 0.45 * tLow - 0.28 * tHigh).toFixed(4));
+  const darkInnerAlpha = Number((0.95 - 0.39 * tLow - 0.24 * tHigh).toFixed(4));
+  const lightAlpha = Number((0.98 - 0.34 * tLow - 0.28 * tHigh).toFixed(4));
+  const lightInnerAlpha = Number((0.96 - 0.30 * tLow - 0.26 * tHigh).toFixed(4));
+  const oledAlpha = Number((0.98 - 0.38 * tLow - 0.28 * tHigh).toFixed(4));
+
+  const darkModalAlpha = Number(Math.max(darkAlpha, 0.88).toFixed(4));
+  const lightModalAlpha = Number(Math.max(lightAlpha, 0.90).toFixed(4));
+  const oledModalAlpha = Number(Math.max(oledAlpha, 0.92).toFixed(4));
+
+  const blurPx =
+    pct === 0
+      ? 0
+      : pct <= 50
+        ? Number((2.6 - tLow * 1.1).toFixed(1))
+        : Number((1.5 - tHigh * 1.1).toFixed(1));
+
+  return {
+    pct,
+    darkAlpha,
+    darkInnerAlpha,
+    darkModalAlpha,
+    lightAlpha,
+    lightInnerAlpha,
+    lightModalAlpha,
+    oledAlpha,
+    oledModalAlpha,
+    blurPx,
+  };
+}
+
 export interface TimelinePreviewItem {
   time: string;
   endTime: string;

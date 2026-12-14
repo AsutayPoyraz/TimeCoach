@@ -5,7 +5,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Eye, HeartHandshake, PauseCircle, Sparkles, X } from 'lucide-react';
 import type { ParentCheerBadge } from '../types/timecoach';
-import { listParentCheers, markParentCheerSeen } from '../lib/v2Service';
+import {
+  listParentCheers,
+  markParentCheerSeen,
+  V2_DATA_UPDATED_EVENT,
+} from '../lib/v2Service';
 import { formatTimerClock } from '../utils/focus';
 import {
   GlassActionButton,
@@ -41,13 +45,17 @@ export function SmartBreakOverlay({
   useEffect(() => {
     if (!isOpen) return;
     setRemainingSeconds(Math.max(1, durationMinutes) * 60);
-    const cheers = listParentCheers().filter((c) => !c.seenAt);
-    if (cheers.length > 0) {
-      setUnreadCheer(cheers[0]);
-      markParentCheerSeen(cheers[0].id);
-    } else {
-      setUnreadCheer(null);
-    }
+    const pullUnread = () => {
+      const cheers = listParentCheers().filter((c) => !c.seenAt);
+      if (cheers.length > 0) {
+        setUnreadCheer(cheers[0]);
+        markParentCheerSeen(cheers[0].id);
+      }
+    };
+    setUnreadCheer(null);
+    pullUnread();
+    window.addEventListener(V2_DATA_UPDATED_EVENT, pullUnread);
+    return () => window.removeEventListener(V2_DATA_UPDATED_EVENT, pullUnread);
   }, [durationMinutes, isOpen]);
 
   useEffect(() => {

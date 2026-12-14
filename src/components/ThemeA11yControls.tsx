@@ -2,11 +2,15 @@
 // Üst çubukta Açık/Koyu/OLED popover menüsü ve sol kenar çubuğunda satır içi (inline)
 // genişleyen Görünüm & Erişilebilirlik akordeon paneli.
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { Check, ChevronDown, Moon, SlidersHorizontal, Sun } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useThemeA11y } from '../hooks/useThemeA11y';
-import { clampGridOpacityPct } from '../utils/visionPreview';
+import {
+  clampBoxGlassPct,
+  clampGridOpacityPct,
+  DEFAULT_BOX_GLASS_PCT,
+} from '../utils/visionPreview';
 import {
   GLASS_SPRING,
   GlassActionButton,
@@ -38,7 +42,7 @@ function SidebarGlowCheckbox({
   isOled: boolean;
 }) {
   return (
-    <label className="group flex items-center justify-between gap-2.5 rounded-lg px-1.5 py-1 cursor-pointer text-[12px] transition-colors hover:bg-slate-200/60 dark:hover:bg-white/[0.04]">
+    <label className="group flex items-center justify-between gap-2 rounded-lg px-1.5 py-0.5 cursor-pointer text-[12px] transition-colors hover:bg-slate-200/60 dark:hover:bg-white/[0.04]">
       <span
         className={`font-medium transition-colors ${
           checked
@@ -98,6 +102,8 @@ export function ThemeA11yControls({
     setReduceMotion,
     gridOpacity,
     setGridOpacity,
+    boxGlassOpacity,
+    setBoxGlassOpacity,
   } = useThemeA11y();
 
   const reduceMotionPref = useReducedMotionPref();
@@ -112,6 +118,7 @@ export function ThemeA11yControls({
   };
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sliderId = useId();
+  const boxSliderId = useId();
   const inlinePanelId = useId();
   const isOled = themeMode === 'oled';
 
@@ -188,7 +195,7 @@ export function ThemeA11yControls({
               transition={reduceMotionPref ? { duration: 0.01 } : GLASS_SPRING}
               className="overflow-hidden"
             >
-              <div className="tc-sidebar-a11y-inset mt-1.5 rounded-xl p-2 space-y-1.5">
+              <div className="tc-sidebar-a11y-inset mt-1 rounded-xl p-1.5 space-y-1">
                 {/* Tema Seçimi: Açık / Koyu / OLED */}
                 <GlassSegmentedControl<'light' | 'dark' | 'oled'>
                   ariaLabel="Tema seçimi"
@@ -228,7 +235,7 @@ export function ThemeA11yControls({
                 />
 
                 {/* Arka Plan Kareleri: Aç/Kapa + İnce Slider */}
-                <div className="space-y-1.5 pt-0.5">
+                <div className="space-y-1 pt-0.5">
                   <SidebarGlowCheckbox
                     label="Arka Plan Kareleri"
                     checked={gridOpacity > 0}
@@ -236,7 +243,7 @@ export function ThemeA11yControls({
                     isDark={isDark}
                     isOled={isOled}
                   />
-                  <div className="px-1.5 space-y-1.5">
+                  <div className="px-1.5 space-y-1">
                     <div className="flex items-center justify-between gap-2 text-[11px]">
                       <label htmlFor={sliderId} className={mutedText}>
                         Izgara yoğunluğu
@@ -259,27 +266,93 @@ export function ThemeA11yControls({
                       value={gridOpacity}
                       onChange={(e) => setGridOpacity(clampGridOpacityPct(Number(e.target.value)))}
                       aria-valuetext={`Yüzde ${gridOpacity}`}
-                      className="tc-apple-slider w-full cursor-pointer !h-3.5"
+                      style={{ '--tc-slider-pct': `${gridOpacity}%` } as CSSProperties}
+                      className="tc-apple-slider w-full cursor-pointer !h-3"
                     />
                     <div className={`flex items-center justify-between text-[10px] font-medium ${mutedText}`}>
                       <GlassInteractiveButton
                         onClick={() => setGridOpacity(0)}
                         contentClassName="relative z-10 inline-flex items-center"
-                        className="rounded-md min-h-[26px] px-1.5 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300"
+                        className="rounded-md min-h-[22px] px-1.5 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300"
                       >
                         %0
                       </GlassInteractiveButton>
                       <GlassInteractiveButton
                         onClick={() => setGridOpacity(50)}
                         contentClassName="relative z-10 inline-flex items-center"
-                        className="rounded-md min-h-[26px] px-1.5 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300"
+                        className="rounded-md min-h-[22px] px-1.5 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300"
                       >
                         %50
                       </GlassInteractiveButton>
                       <GlassInteractiveButton
                         onClick={() => setGridOpacity(100)}
                         contentClassName="relative z-10 inline-flex items-center"
-                        className="rounded-md min-h-[26px] px-1.5 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300"
+                        className="rounded-md min-h-[22px] px-1.5 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300"
+                      >
+                        %100
+                      </GlassInteractiveButton>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Kutu Saydamlığı (Cam -> Buğulu Cam): Aç/Kapa + İnce Slider */}
+                <div className="space-y-1 border-t border-slate-200/70 pt-1 dark:border-sky-400/10">
+                  <SidebarGlowCheckbox
+                    label="Kutu Saydamlığı"
+                    checked={boxGlassOpacity > 0}
+                    onChange={(checked) =>
+                      setBoxGlassOpacity(
+                        checked ? (boxGlassOpacity > 0 ? boxGlassOpacity : DEFAULT_BOX_GLASS_PCT) : 0
+                      )
+                    }
+                    isDark={isDark}
+                    isOled={isOled}
+                  />
+                  <div className="px-1.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <label htmlFor={boxSliderId} className={mutedText}>
+                        Buğulu cam düzeyi
+                      </label>
+                      <span
+                        data-testid="box-glass-opacity-value"
+                        className={`font-mono-tabular rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                          isDark ? 'bg-sky-950/90 text-sky-200' : 'bg-sky-50 text-sky-900'
+                        }`}
+                      >
+                        %{boxGlassOpacity}
+                      </span>
+                    </div>
+                    <input
+                      id={boxSliderId}
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={boxGlassOpacity}
+                      onChange={(e) => setBoxGlassOpacity(clampBoxGlassPct(Number(e.target.value)))}
+                      aria-valuetext={`Yüzde ${boxGlassOpacity}`}
+                      style={{ '--tc-slider-pct': `${boxGlassOpacity}%` } as CSSProperties}
+                      className="tc-apple-slider w-full cursor-pointer !h-3"
+                    />
+                    <div className={`flex items-center justify-between text-[10px] font-medium ${mutedText}`}>
+                      <GlassInteractiveButton
+                        onClick={() => setBoxGlassOpacity(0)}
+                        contentClassName="relative z-10 inline-flex items-center"
+                        className="rounded-md min-h-[22px] px-1.5 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300"
+                      >
+                        %0
+                      </GlassInteractiveButton>
+                      <GlassInteractiveButton
+                        onClick={() => setBoxGlassOpacity(50)}
+                        contentClassName="relative z-10 inline-flex items-center"
+                        className="rounded-md min-h-[22px] px-1.5 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300"
+                      >
+                        %50
+                      </GlassInteractiveButton>
+                      <GlassInteractiveButton
+                        onClick={() => setBoxGlassOpacity(100)}
+                        contentClassName="relative z-10 inline-flex items-center"
+                        className="rounded-md min-h-[22px] px-1.5 hover:bg-sky-500/15 hover:text-sky-600 dark:hover:text-sky-300"
                       >
                         %100
                       </GlassInteractiveButton>
@@ -288,7 +361,7 @@ export function ThemeA11yControls({
                 </div>
 
                 {/* Yüksek Kontrast, Hareketi Azalt & Metin Boyutu */}
-                <div className="border-t border-slate-200/70 pt-1.5 space-y-0.5 dark:border-sky-400/10">
+                <div className="border-t border-slate-200/70 pt-1 space-y-0.5 dark:border-sky-400/10">
                   <SidebarGlowCheckbox
                     label="Yüksek Kontrast"
                     checked={highContrast}
@@ -303,7 +376,7 @@ export function ThemeA11yControls({
                     isDark={isDark}
                     isOled={isOled}
                   />
-                  <div className="flex items-center justify-between gap-2 px-1.5 pt-1 text-[12px]">
+                  <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5 text-[12px]">
                     <span className={`font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                       Metin Boyutu
                     </span>
@@ -443,6 +516,7 @@ export function ThemeA11yControls({
                 value={gridOpacity}
                 onChange={(e) => setGridOpacity(clampGridOpacityPct(Number(e.target.value)))}
                 aria-valuetext={`Yüzde ${gridOpacity}`}
+                style={{ '--tc-slider-pct': `${gridOpacity}%` } as CSSProperties}
                 className="tc-apple-slider w-full cursor-pointer"
               />
 
@@ -467,6 +541,65 @@ export function ThemeA11yControls({
                   className="rounded-lg min-h-[32px] px-2 hover:bg-sky-50 hover:text-sky-600 dark:hover:bg-sky-950/50 dark:hover:text-sky-300"
                 >
                   %100 Net
+                </GlassInteractiveButton>
+              </div>
+            </div>
+
+            <div
+              className={`rounded-xl border p-3 space-y-2 ${
+                isDark
+                  ? 'border-[#1f2633] bg-[#0a0d12]'
+                  : 'border-slate-200 bg-slate-50'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <label htmlFor={boxSliderId} className={`font-semibold ${headingText}`}>
+                  Kutu Saydamlığı
+                </label>
+                <span
+                  data-testid="box-glass-opacity-value"
+                  className={`font-mono-tabular rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
+                    isDark ? 'bg-sky-950 text-sky-200' : 'bg-sky-50 text-sky-900'
+                  }`}
+                >
+                  %{boxGlassOpacity}
+                </span>
+              </div>
+
+              <input
+                id={boxSliderId}
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={boxGlassOpacity}
+                onChange={(e) => setBoxGlassOpacity(clampBoxGlassPct(Number(e.target.value)))}
+                aria-valuetext={`Yüzde ${boxGlassOpacity}`}
+                style={{ '--tc-slider-pct': `${boxGlassOpacity}%` } as CSSProperties}
+                className="tc-apple-slider w-full cursor-pointer"
+              />
+
+              <div className={`flex items-center justify-between text-[11px] font-medium ${mutedText}`}>
+                <GlassInteractiveButton
+                  onClick={() => setBoxGlassOpacity(0)}
+                  contentClassName="relative z-10 inline-flex items-center"
+                  className="rounded-lg min-h-[32px] px-2 hover:bg-sky-50 hover:text-sky-600 dark:hover:bg-sky-950/50 dark:hover:text-sky-300"
+                >
+                  %0 Opak
+                </GlassInteractiveButton>
+                <GlassInteractiveButton
+                  onClick={() => setBoxGlassOpacity(50)}
+                  contentClassName="relative z-10 inline-flex items-center"
+                  className="rounded-lg min-h-[32px] px-2 hover:bg-sky-50 hover:text-sky-600 dark:hover:bg-sky-950/50 dark:hover:text-sky-300"
+                >
+                  %50 Buğulu
+                </GlassInteractiveButton>
+                <GlassInteractiveButton
+                  onClick={() => setBoxGlassOpacity(100)}
+                  contentClassName="relative z-10 inline-flex items-center"
+                  className="rounded-lg min-h-[32px] px-2 hover:bg-sky-50 hover:text-sky-600 dark:hover:bg-sky-950/50 dark:hover:text-sky-300"
+                >
+                  %100 Cam
                 </GlassInteractiveButton>
               </div>
             </div>

@@ -5,8 +5,11 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { ThemeMode } from '../types/timecoach';
 import {
+  clampBoxGlassPct,
   clampGridOpacityPct,
+  computeBoxGlassStyle,
   computeGridAlpha,
+  DEFAULT_BOX_GLASS_PCT,
   DEFAULT_GRID_OPACITY_PCT,
 } from '../utils/visionPreview';
 
@@ -24,6 +27,8 @@ interface ThemeA11yContextValue {
   setReduceMotion: (value: boolean) => void;
   gridOpacity: number;
   setGridOpacity: (value: number) => void;
+  boxGlassOpacity: number;
+  setBoxGlassOpacity: (value: number) => void;
 }
 
 const ThemeA11yContext = createContext<ThemeA11yContextValue | null>(null);
@@ -71,6 +76,15 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
     }
     return DEFAULT_GRID_OPACITY_PCT;
   });
+  const [boxGlassOpacity, setBoxGlassOpacity] = useState<number>(() => {
+    try {
+      const saved = window.localStorage.getItem('timecoach_box_glass_opacity');
+      if (saved !== null) return clampBoxGlassPct(Number(saved));
+    } catch {
+      // yoksay
+    }
+    return DEFAULT_BOX_GLASS_PCT;
+  });
 
   useEffect(() => {
     const root = document.documentElement;
@@ -86,14 +100,27 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
     root.style.setProperty('--tc-grid-alpha-light', String(lightAlpha));
     root.style.setProperty('--tc-grid-pct', `${pct}%`);
 
+    const boxGlass = computeBoxGlassStyle(boxGlassOpacity);
+    root.style.setProperty('--tc-box-glass-pct', `${boxGlass.pct}%`);
+    root.style.setProperty('--tc-box-alpha-dark', String(boxGlass.darkAlpha));
+    root.style.setProperty('--tc-box-alpha-dark-inner', String(boxGlass.darkInnerAlpha));
+    root.style.setProperty('--tc-box-alpha-dark-modal', String(boxGlass.darkModalAlpha));
+    root.style.setProperty('--tc-box-alpha-light', String(boxGlass.lightAlpha));
+    root.style.setProperty('--tc-box-alpha-light-inner', String(boxGlass.lightInnerAlpha));
+    root.style.setProperty('--tc-box-alpha-light-modal', String(boxGlass.lightModalAlpha));
+    root.style.setProperty('--tc-box-alpha-oled', String(boxGlass.oledAlpha));
+    root.style.setProperty('--tc-box-alpha-oled-modal', String(boxGlass.oledModalAlpha));
+    root.style.setProperty('--tc-box-blur', `${boxGlass.blurPx}px`);
+
     try {
       window.localStorage.setItem('timecoach_theme_mode', themeMode);
       window.localStorage.setItem('timecoach_theme_dark', String(isDark));
       window.localStorage.setItem('timecoach_grid_opacity', String(pct));
+      window.localStorage.setItem('timecoach_box_glass_opacity', String(boxGlass.pct));
     } catch {
       // yoksay
     }
-  }, [themeMode, isDark, isOled, highContrast, largeText, reduceMotion, gridOpacity]);
+  }, [themeMode, isDark, isOled, highContrast, largeText, reduceMotion, gridOpacity, boxGlassOpacity]);
 
   return (
     <ThemeA11yContext.Provider
@@ -111,6 +138,8 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
         setReduceMotion,
         gridOpacity,
         setGridOpacity,
+        boxGlassOpacity,
+        setBoxGlassOpacity,
       }}
     >
       {children}

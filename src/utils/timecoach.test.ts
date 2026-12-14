@@ -33,8 +33,11 @@ import {
 } from '../lib/aiProviders';
 import {
   calculateRuleSchedulePreview,
+  clampBoxGlassPct,
   clampGridOpacityPct,
+  computeBoxGlassStyle,
   computeGridAlpha,
+  DEFAULT_BOX_GLASS_PCT,
   DEFAULT_GRID_OPACITY_PCT,
   EMPATHETIC_COACH_SCENARIOS,
   ROLE_SHOWCASE_DATA,
@@ -299,6 +302,24 @@ test('clampGridOpacityPct and computeGridAlpha map 0-100% cleanly', () => {
   assert.deepEqual(computeGridAlpha(0), { pct: 0, darkAlpha: 0, lightAlpha: 0 });
   assert.deepEqual(computeGridAlpha(25), { pct: 25, darkAlpha: 0.03, lightAlpha: 0.04 });
   assert.deepEqual(computeGridAlpha(100), { pct: 100, darkAlpha: 0.12, lightAlpha: 0.16 });
+});
+
+test('clampBoxGlassPct and computeBoxGlassStyle map 0-100% from opaque to frosted to clear glass', () => {
+  assert.equal(clampBoxGlassPct(-5), 0);
+  assert.equal(clampBoxGlassPct(130), 100);
+  assert.equal(clampBoxGlassPct(Number.NaN), DEFAULT_BOX_GLASS_PCT);
+
+  const opaque = computeBoxGlassStyle(0);
+  const frosted = computeBoxGlassStyle(50);
+  const clear = computeBoxGlassStyle(100);
+
+  assert.equal(opaque.pct, 0);
+  assert.equal(opaque.blurPx, 0);
+  assert.ok(opaque.darkAlpha > frosted.darkAlpha && frosted.darkAlpha > clear.darkAlpha);
+  assert.ok(opaque.lightAlpha > frosted.lightAlpha && frosted.lightAlpha > clear.lightAlpha);
+  assert.ok(opaque.oledAlpha > frosted.oledAlpha && frosted.oledAlpha > clear.oledAlpha);
+  assert.ok(frosted.blurPx > clear.blurPx && clear.blurPx > 0);
+  assert.ok(clear.darkModalAlpha >= 0.88 && clear.lightModalAlpha >= 0.9 && clear.oledModalAlpha >= 0.92);
 });
 
 test('executeLiveToolAction generates weekly schedule, adds/deletes blocks, updates profile, and starts focus', () => {

@@ -49,13 +49,17 @@ import type {
   BlockStatus,
   CoachFeedback,
   CoachTrigger,
+  DistractionTelemetryEvent,
+  FamilyRewardItem,
   FocusSession,
+  ParentCheerBadge,
   ParentGoalContract,
   ParentStudentSummary,
   ParentTeacherMessage,
   StudyBlock,
   TeacherPilotStats,
   TeacherStudentDetail,
+  WeeklyParentDigest,
 } from '../types/timecoach.ts';
 
 export async function getUserWorkspaceData(userId: number) {
@@ -1140,23 +1144,47 @@ export async function getUserAcademicToolkit(
   }
 }
 
+export interface V2FamilyServerState {
+  requireParentFocusApproval: boolean;
+  rewards?: FamilyRewardItem[];
+  cheers?: ParentCheerBadge[];
+  xpLedger?: Record<string, number>;
+  distractions?: DistractionTelemetryEvent[];
+  parentDigest?: WeeklyParentDigest | null;
+  updatedAt: string;
+}
+
 export async function upsertUserAcademicToolkit(
   userId: number,
   payload: unknown
 ): Promise<AcademicToolkitState> {
   const normalized = normalizeAcademicToolkitPayload(payload);
   try {
+    const existingRows = await db
+      .select({ payload: academicToolkits.payload })
+      .from(academicToolkits)
+      .where(eq(academicToolkits.userId, userId))
+      .limit(1);
+    const existingObj =
+      existingRows[0]?.payload && typeof existingRows[0].payload === 'object'
+        ? (existingRows[0].payload as unknown as Record<string, unknown>)
+        : null;
+    const storedPayload =
+      existingObj && existingObj.v2FamilyState && typeof existingObj.v2FamilyState === 'object'
+        ? { ...normalized, v2FamilyState: existingObj.v2FamilyState }
+        : normalized;
+
     await db
       .insert(academicToolkits)
       .values({
         userId,
-        payload: normalized,
+        payload: storedPayload,
         updatedAt: new Date(),
       })
       .onConflictDoUpdate({
         target: academicToolkits.userId,
         set: {
-          payload: normalized,
+          payload: storedPayload,
           updatedAt: new Date(),
         },
       });
@@ -1165,6 +1193,147 @@ export async function upsertUserAcademicToolkit(
     console.error('Database error in upsertUserAcademicToolkit:', error);
     throw new Error('Akademik araç verileri kaydedilemedi.', { cause: error });
   }
+}
+
+export async function getStudentV2FamilyState(
+  studentUserId: number
+): Promise<V2FamilyServerState> {
+  try {
+    const rows = await db
+      .select({ payload: academicToolkits.payload })
+      .from(academicToolkits)
+      .where(eq(academicToolkits.userId, studentUserId))
+      .limit(1);
+    const rawPayload =
+      rows[0]?.payload && typeof rows[0].payload === 'object'
+        ? (rows[0].payload as unknown as Record<string, unknown>)
+        : null;
+    const rawV2 =
+      rawPayload?.v2FamilyState && typeof rawPayload.v2FamilyState === 'object'
+        ? (rawPayload.v2FamilyState as Partial<V2FamilyServerState>)
+        : null;
+
+    return {
+      requireParentFocusApproval:
+        typeof rawV2?.requireParentFocusApproval === 'boolean'
+          ? rawV2.requireParentFocusApproval
+          : true,
+      ...(Array.isArray(rawV2?.rewards) ? { rewards: rawV2.rewards } : {}),
+      ...(Array.isArray(rawV2?.cheers) ? { cheers: rawV2.cheers } : {}),
+      ...(rawV2?.xpLedger && typeof rawV2.xpLedger === 'object' && !Array.isArray(rawV2.xpLedger)
+        ? { xpLedger: rawV2.xpLedger }
+        : {}),
+      ...(Array.isArray(rawV2?.distractions) ? { distractions: rawV2.distractions } : {}),
+      ...(rawV2?.parentDigest !== undefined ? { parentDigest: rawV2.parentDigest } : {}),
+      updatedAt:
+        typeof rawV2?.updatedAt === 'string'
+          ? rawV2.updatedAt
+          : new Date(0).toISOString(),
+    };
+  } catch (error) {
+    console.error('Database error in getStudentV2FamilyState:', error);
+    return {
+      requireParentFocusApproval: true,
+      updatedAt: new Date(0).toISOString(),
+    };
+  }
+}
+
+export async function upsertStudentV2FamilyState(
+  studentUserId: number,
+  patch: Partial<V2FamilyServerState>
+): Promise<V2FamilyServerState> {
+  try {
+    const existingRows = await db
+      .select({ payload: academicToolkits.payload })
+      .from(academicToolkits)
+      .where(eq(academicToolkits.userId, studentUserId))
+      .limit(1);
+    const rawPayload =
+      existingRows[0]?.payload && typeof existingRows[0].payload === 'object'
+        ? (existingRows[0].payload as unknown as Record<string, unknown>)
+        : {};
+    const cleanAcademic = normalizeAcademicToolkitPayload(rawPayload);
+    const prevV2 =
+      rawPayload.v2FamilyState && typeof rawPayload.v2FamilyState === 'object'
+        ? (rawPayload.v2FamilyState as Partial<V2FamilyServerState>)
+        : {};
+
+    const mergedXpLedger =
+      patch.xpLedger && typeof patch.xpLedger === 'object' && !Array.isArray(patch.xpLedger)
+        ? { ...(prevV2.xpLedger ?? {}), ...patch.xpLedger }
+        : prevV2.xpLedger;
+
+    const nextV2: V2FamilyServerState = {
+      requireParentFocusApproval:
+        typeof patch.requireParentFocusApproval === 'boolean'
+          ? patch.requireParentFocusApproval
+          : typeof prevV2.requireParentFocusApproval === 'boolean'
+          ? prevV2.requireParentFocusApproval
+          : true,
+      ...(Array.isArray(patch.rewards)
+        ? { rewards: patch.rewards.slice(0, 60) }
+        : Array.isArray(prevV2.rewards)
+        ? { rewards: prevV2.rewards }
+        : {}),
+      ...(Array.isArray(patch.cheers)
+        ? { cheers: patch.cheers.slice(0, 40) }
+        : Array.isArray(prevV2.cheers)
+        ? { cheers: prevV2.cheers }
+        : {}),
+      ...(mergedXpLedger ? { xpLedger: mergedXpLedger } : {}),
+      ...(Array.isArray(patch.distractions)
+        ? { distractions: patch.distractions.slice(0, 100) }
+        : Array.isArray(prevV2.distractions)
+        ? { distractions: prevV2.distractions }
+        : {}),
+      ...(patch.parentDigest !== undefined
+        ? { parentDigest: patch.parentDigest }
+        : prevV2.parentDigest !== undefined
+        ? { parentDigest: prevV2.parentDigest }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const nextPayload = {
+      ...cleanAcademic,
+      v2FamilyState: nextV2,
+    };
+
+    await db
+      .insert(academicToolkits)
+      .values({
+        userId: studentUserId,
+        payload: nextPayload,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: academicToolkits.userId,
+        set: {
+          payload: nextPayload,
+          updatedAt: new Date(),
+        },
+      });
+
+    return nextV2;
+  } catch (error) {
+    console.error('Database error in upsertStudentV2FamilyState:', error);
+    throw new Error('Aile ve ödül verileri kaydedilemedi.', { cause: error });
+  }
+}
+
+export async function getPrimaryStudentIdForParent(parentUserId: number): Promise<number | null> {
+  const rows = await db
+    .select({ ogrenciUserId: veliOgrenciBaglantilari.ogrenciUserId })
+    .from(veliOgrenciBaglantilari)
+    .where(
+      and(
+        eq(veliOgrenciBaglantilari.veliUserId, parentUserId),
+        eq(veliOgrenciBaglantilari.onayDurumu, 'onaylandi')
+      )
+    )
+    .limit(1);
+  return rows[0]?.ogrenciUserId ?? null;
 }
 
 export async function isParentLinkedToStudent(

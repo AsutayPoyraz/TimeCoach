@@ -79,15 +79,20 @@ export function KvkkRightsPanel({
         </GlassActionButton>
       </div>
 
-      <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300">
+      <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300 space-y-1">
         <p className="font-semibold text-slate-900 dark:text-white">
-          Gizlilik Durumu:{' '}
+          Hesap ve Veri Durumu:{' '}
           {authMode === 'demo'
-            ? 'Yerel Demo Oturumu (sunucuya kişisel veri yazılmaz)'
+            ? 'Demo Oturumu (otomatik sunucu eşitlemesi ve çevrimdışı yedekleme aktif)'
             : profile.kvkkOnayTarihi
             ? `KVKK açık rızası onaylı (${new Date(profile.kvkkOnayTarihi).toLocaleDateString('tr-TR')})`
-            : 'Aktif hesap — KVKK Madde 11 hakları etkin'}
+            : 'Bulut Hesabı — KVKK Madde 11 hakları etkin'}
         </p>
+        {authMode === 'demo' && (
+          <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+            Kişisel özel hesabınız için E-posta veya Google ile giriş yapabilir, mevcut verilerinizi ise aşağıdan JSON olarak indirebilirsiniz.
+          </p>
+        )}
       </div>
 
       {showDisclosureDetails && (

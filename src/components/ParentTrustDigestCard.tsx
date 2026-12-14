@@ -20,6 +20,7 @@ import {
   callParentDigestAi,
   getCachedParentDigest,
   saveCachedParentDigest,
+  V2_DATA_UPDATED_EVENT,
 } from '../lib/v2Service';
 import { escapeHtml, toYmdLocal } from '../utils/academicFeatures';
 import { GlassActionButton } from './GlassMotionControls';
@@ -113,6 +114,15 @@ export function ParentTrustDigestCard({
       setDigestError(null);
       setLoading(false);
     }
+
+    const onV2Updated = () => {
+      const nextCached = getCachedParentDigest();
+      if (nextCached && String(nextCached.studentId) === String(student.ogrenciUserId)) {
+        setDigest(nextCached);
+      }
+    };
+    window.addEventListener(V2_DATA_UPDATED_EVENT, onV2Updated);
+    return () => window.removeEventListener(V2_DATA_UPDATED_EVENT, onV2Updated);
   }, [student.ogrenciUserId]);
 
   const shareText = digest
