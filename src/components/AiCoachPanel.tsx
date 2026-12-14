@@ -10,7 +10,6 @@ import {
   ChevronUp,
   Clock,
   Loader2,
-  Lock,
   Mic,
   MicOff,
   PhoneOff,

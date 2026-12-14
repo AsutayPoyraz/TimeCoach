@@ -46,10 +46,12 @@ import {
   getCurriculumCatalogForProfile,
   getMistakeStageLabel,
   isMistakeReviewDue,
+  isValidYmdDate,
   summarizeTrialExams,
   toYmdLocal,
 } from '../utils/academicFeatures';
 import { simulateWhatIfExamOutcome } from '../utils/phase4Features';
+import { computeMistakeRootCauseReport } from '../utils/coachingInsights';
 import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
 import { callTwinQuestionAi, uploadMistakeImageToStorage } from '../lib/v2Service';
 import { RecallQualityButtons, SpacedRepetitionQueue } from './SpacedRepetitionQueue';
@@ -57,6 +59,7 @@ import { TwinQuestionQuizModal } from './TwinQuestionQuizModal';
 
 interface TrialExamsSectionProps {
   exams: TrialExamRecord[];
+  mistakeCards?: MistakeCard[];
   hedefNet?: number | null;
   onUpdateTargetNet?: (hedefNet: number | null) => void;
   onAddExam: (input: {
@@ -66,7 +69,10 @@ interface TrialExamsSectionProps {
     rows: Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>;
   }) => void;
   onDeleteExam: (examId: string) => void;
-  onBoostSubjectBlock: (dersAdi: string) => Promise<void>;
+  onBoostSubjectBlock: (
+    dersAdi: string,
+    options?: { konuNotu?: string; sureDk?: number }
+  ) => Promise<void>;
 }
 
 const DEFAULT_ROWS_BY_TYPE: Record<TrialExamType, string[]> = {
@@ -78,6 +84,7 @@ const DEFAULT_ROWS_BY_TYPE: Record<TrialExamType, string[]> = {
 
 export function TrialExamsSection({
   exams,
+  mistakeCards = [],
   hedefNet,
   onUpdateTargetNet,
   onAddExam,
@@ -105,6 +112,8 @@ export function TrialExamsSection({
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmittingExam, setIsSubmittingExam] = useState(false);
   const [isBoosting, setIsBoosting] = useState(false);
+  const [radarNotice, setRadarNotice] = useState<string | null>(null);
+  const [radarError, setRadarError] = useState<string | null>(null);
   const [subView, setSubView] = useState<'chart' | 'simulator'>('chart');
   const [simDeltas, setSimDeltas] = useState<Record<string, number>>({});
   const examLockRef = useRef(false);
@@ -116,6 +125,10 @@ export function TrialExamsSection({
   }, [hedefNet]);
 
   const summary = useMemo(() => summarizeTrialExams(exams), [exams]);
+  const rootCauseReport = useMemo(
+    () => computeMistakeRootCauseReport(mistakeCards),
+    [mistakeCards]
+  );
   const trend = useMemo(
     () => computeExamTrendAndTarget(exams, hedefNet),
     [exams, hedefNet]
@@ -204,6 +217,10 @@ export function TrialExamsSection({
       setFormError('Lütfen deneme sınavı adını girin (örn. TYT Genel #3).');
       return;
     }
+    if (!isValidYmdDate(tarih)) {
+      setFormError('Lütfen geçerli bir sınav tarihi seçin.');
+      return;
+    }
     const validRows = rows.filter((r) => r.dersAdi.trim().length > 0);
     if (validRows.length === 0) {
       setFormError('En az bir ders sonucu girmelisiniz.');
@@ -245,12 +262,28 @@ export function TrialExamsSection({
     }
   };
 
-  const handleBoostSafe = async (subject: string) => {
+  const handleBoostSafe = async (
+    subject: string,
+    options?: { konuNotu?: string; sureDk?: number }
+  ) => {
     if (boostLockRef.current || isBoosting) return;
     boostLockRef.current = true;
     setIsBoosting(true);
+    setRadarError(null);
+    if (options?.konuNotu) {
+      setRadarNotice(null);
+    }
     try {
-      await onBoostSubjectBlock(subject);
+      await onBoostSubjectBlock(subject, options);
+      if (options?.konuNotu) {
+        setRadarNotice(
+          `${subject} için ${options.sureDk ?? 40} dk "${options.konuNotu}" bloğu programına eklendi.`
+        );
+      }
+    } catch (err) {
+      setRadarError(
+        err instanceof Error ? err.message : `${subject} odak bloğu eklenemedi.`
+      );
     } finally {
       boostLockRef.current = false;
       setIsBoosting(false);
@@ -337,6 +370,112 @@ export function TrialExamsSection({
           </div>
         </div>
       </div>
+
+      {/* Neden Net Kaybediyorum? — Hata Kök Neden Radarı */}
+      <section
+        aria-label="Hata kök neden radarı"
+        data-testid="mistake-root-cause-radar"
+        className="tc-glass-panel rounded-2xl p-5 space-y-4"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+              <Layers className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+              Neden Net Kaybediyorum? (Hata Kök Neden Radarı)
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              {rootCauseReport.hasData
+                ? `${rootCauseReport.totalCards} yanlış kartı analiz edildi · Baskın neden: ${rootCauseReport.dominantLabel} (%${rootCauseReport.dominantPct})${rootCauseReport.topSubject ? ` · En yoğun ders: ${rootCauseReport.topSubject}` : ''}`
+                : rootCauseReport.adviceText}
+            </p>
+          </div>
+
+          {rootCauseReport.hasData && (
+            <GlassActionButton
+              variant="sky"
+              size="sm"
+              disabled={isBoosting}
+              onClick={() =>
+                void handleBoostSafe(
+                  rootCauseReport.topSubject || summary.weakestSubject || 'Matematik',
+                  {
+                    konuNotu: rootCauseReport.recommendedBlockNote,
+                    sureDk: rootCauseReport.recommendedDurationDk,
+                  }
+                )
+              }
+            >
+              <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              +{rootCauseReport.recommendedDurationDk} dk Odak Bloğu Planla
+            </GlassActionButton>
+          )}
+        </div>
+
+        {rootCauseReport.hasData && (
+          <>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {rootCauseReport.slices.map((slice) => {
+                const isDominant = slice.reason === rootCauseReport.dominantReason;
+                return (
+                  <div
+                    key={slice.reason}
+                    className={`rounded-xl border p-3 space-y-1.5 ${
+                      isDominant
+                        ? 'border-amber-300 bg-amber-50/60 dark:border-amber-500/40 dark:bg-amber-950/20'
+                        : 'border-slate-200 bg-slate-50/70 dark:border-[#1f2633] dark:bg-[#07090d]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {slice.label}
+                      </span>
+                      <span className="font-mono-tabular font-bold text-slate-800 dark:text-slate-200">
+                        %{slice.percentage}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-[#1f2633]">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          isDominant
+                            ? 'bg-amber-600 dark:bg-amber-400'
+                            : 'bg-sky-600 dark:bg-sky-500'
+                        }`}
+                        style={{ width: `${slice.percentage}%` }}
+                      />
+                    </div>
+                    <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                      {slice.count} soru kaydı
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <p className="rounded-xl border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300">
+              <strong className="font-semibold text-slate-900 dark:text-white">Koç Stratejisi: </strong>
+              {rootCauseReport.adviceText}
+            </p>
+          </>
+        )}
+
+        {radarError && (
+          <p
+            role="alert"
+            className="text-xs font-medium text-red-700 dark:text-red-400"
+          >
+            {radarError}
+          </p>
+        )}
+
+        {radarNotice && (
+          <p
+            role="status"
+            className="text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+          >
+            {radarNotice}
+          </p>
+        )}
+      </section>
 
       {/* Alt Görünüm Sekmeleri: Net Grafiği / Net Simülatörü */}
       <GlassSegmentedControl<'chart' | 'simulator'>
@@ -667,7 +806,13 @@ export function TrialExamsSection({
         </div>
 
         {/* Ders Bazlı Kaydırma Çubukları */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {topicActionError && (
+        <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+          {topicActionError}
+        </p>
+      )}
+
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {whatIfOutcome.subjects.map((sub) => {
             const sliderId = `sim-slider-${sub.dersAdi.replace(/\s+/g, '-').toLowerCase()}`;
             const minDelta = -Math.min(10, Math.floor(sub.baseNet));
@@ -1749,6 +1894,8 @@ export function CurriculumProgressSection({
 }: CurriculumProgressSectionProps) {
   const [subjectFilter, setSubjectFilter] = useState<string>('Tümü');
   const [showAllTracks, setShowAllTracks] = useState(false);
+  const [addingTopicId, setAddingTopicId] = useState<string | null>(null);
+  const [topicActionError, setTopicActionError] = useState<string | null>(null);
 
   const track = useMemo(
     () => getCurriculumCatalogForProfile(sinifDuzeyi, hedefSinav),
@@ -1877,9 +2024,25 @@ export function CurriculumProgressSection({
                 <GlassActionButton
                   variant="secondary"
                   size="sm"
-                  onClick={() => void onAddTopicBlock(topic.dersAdi, topic.konu)}
+                  disabled={addingTopicId === topic.id}
+                  onClick={() => {
+                    if (addingTopicId) return;
+                    setTopicActionError(null);
+                    setAddingTopicId(topic.id);
+                    void onAddTopicBlock(topic.dersAdi, topic.konu)
+                      .catch((err) => {
+                        setTopicActionError(
+                          err instanceof Error ? err.message : 'Konu bloğu programa eklenemedi.'
+                        );
+                      })
+                      .finally(() => setAddingTopicId(null));
+                  }}
                 >
-                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  {addingTopicId === topic.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
                   Programa Ekle
                 </GlassActionButton>
               </div>

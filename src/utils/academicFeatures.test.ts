@@ -17,9 +17,11 @@ import {
   computeParentWeeklyMetrics,
   computeSyncedRoomRemainingSeconds,
   createMistakeCard,
+  escapeHtml,
   getCurriculumCatalogForProfile,
   getUpcomingExamsWithCountdown,
   isMistakeReviewDue,
+  isValidYmdDate,
   parseMiniQuizJsonResponse,
   summarizeTrialExams,
 } from './academicFeatures.ts';
@@ -385,4 +387,16 @@ test('generateWeeklySchedule with smartBoost prioritizes weak trial subject and 
   assert.equal(blocks[0].dersAdi, 'Kimya');
   assert.equal(blocks[0].konuNotu.includes('Zayıf deneme dersi'), true);
 });
+
+test('isValidYmdDate rejects invalid calendar dates and escapeHtml neutralizes tags', () => {
+  assert.equal(isValidYmdDate('2026-05-15'), true);
+  assert.equal(isValidYmdDate('2026-02-30'), false);
+  assert.equal(isValidYmdDate(''), false);
+  assert.equal(isValidYmdDate('15-05-2026'), false);
+
+  const escaped = escapeHtml('<img src=x onerror="alert(1)">\'&');
+  assert.equal(escaped.includes('<'), false);
+  assert.equal(escaped, '&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&amp;');
+});
+
 

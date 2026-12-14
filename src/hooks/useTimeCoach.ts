@@ -58,7 +58,6 @@ import {
 } from '../utils/academicFeatures';
 import {
   buildDemoAcademicState,
-  buildDemoClassAnnouncements,
   buildDemoRoomTimer,
 } from '../utils/academicSeed';
 import {
@@ -398,6 +397,9 @@ export function useTimeCoach() {
         setApprovalHistory(world.approvalHistory);
         setClassGroups(projectClassGroupsForRole(world, 'ogrenci', world.studentProfile.id));
       } else if (role === 'veli') {
+        setBlocks(world.studentBlocks);
+        setSessions(world.studentSessions);
+        setGoalContract(world.goalContract);
         setLinkedStudents([projectStudentSummaryForParent(world)]);
         setPendingFocusApprovals(world.pendingFocusApprovals);
         setApprovalHistory(world.approvalHistory);
@@ -448,10 +450,19 @@ export function useTimeCoach() {
           }
           if (authMode === 'demo') {
             const currentWorld = readSharedDemoWorld();
-            writeSharedDemoWorld({
+            const updatedWorld = writeSharedDemoWorld({
               ...currentWorld,
               studentAcademicState: next,
             });
+            try {
+              syncChannelRef.current?.postMessage({
+                type: 'shared-world-updated',
+                sourceRole: profile?.rol ?? null,
+                updatedAt: updatedWorld.updatedAt,
+              });
+            } catch {
+              // BroadcastChannel kapalıysa yoksay
+            }
           } else if (authMode === 'supabase') {
             if (academicSyncTimerRef.current !== null) {
               window.clearTimeout(academicSyncTimerRef.current);
@@ -2721,7 +2732,16 @@ export function useTimeCoach() {
         setIsBusy(false);
       }
     },
-    [activeAiConnection, authFetch, authMode, blocks, demoRawApiKey, profile?.id]
+    [
+      activeAiConnection,
+      authFetch,
+      authMode,
+      blocks,
+      demoRawApiKey,
+      mutateDemoWorld,
+      profile?.id,
+      profile?.rol,
+    ]
   );
 
   // C1: Odak Modu içinde canlı soru sorma (Metin / Kamera Fotoğrafı / PDF)

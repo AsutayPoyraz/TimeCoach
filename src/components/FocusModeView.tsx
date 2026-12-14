@@ -373,6 +373,21 @@ export function FocusModeView({
     onRunningChange(isRunning);
   }, [isRunning, onRunningChange]);
 
+  useEffect(() => {
+    setSelectedSound(profile.odakSesiTercihi ?? 'sessiz');
+  }, [profile.odakSesiTercihi]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement && isOledFullscreen) {
+        setIsOledFullscreen(false);
+        setThemeMode(prevThemeBeforeOledRef.current === 'oled' ? 'dark' : prevThemeBeforeOledRef.current);
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, [isOledFullscreen, setThemeMode]);
+
   // D3: Ses motorunu odak durumu veya önizleme seçimi ile senkronize et
   useEffect(() => {
     if ((isRunning || previewAudio) && selectedSound !== 'sessiz') {
@@ -536,6 +551,7 @@ export function FocusModeView({
   ) => {
     if (!selectedBlock || isSaving) return;
     const completedSubject = selectedBlock.dersAdi;
+    setPreviewAudio(false);
     setIsSaving(true);
     setIsRunning(false);
     try {
@@ -555,7 +571,7 @@ export function FocusModeView({
         ...outcome,
         completed: true,
         requireParentApproval:
-          timeoutApprovalIstekId !== undefined ? false : hasLinkedParent,
+          timeoutApprovalIstekId !== undefined ? false : needsParentApproval,
         timeoutApprovalIstekId,
       });
       if (res?.status === 'awaiting_parent' && res.approvalRequest) {
@@ -578,8 +594,9 @@ export function FocusModeView({
   const handleCompleteNow = async () => {
     if (!selectedBlock || isSaving || waitingCompletionApproval) return;
     setParentDecisionBanner(null);
+    setPreviewAudio(false);
 
-    if (hasLinkedParent) {
+    if (needsParentApproval) {
       setIsRunning(false);
       setIsSaving(true);
       try {
@@ -643,6 +660,7 @@ export function FocusModeView({
     hasAutoCompletedRef.current = false;
     pauseStartedAtRef.current = null;
     pausedSecondsRef.current = 0;
+    setPreviewAudio(false);
     setIsRunning(snap.isRunning);
     setRemainingSeconds(snap.remainingSeconds);
     setDistractionCount(snap.distractionCount);
@@ -657,6 +675,7 @@ export function FocusModeView({
 
   const handleConfirmEarlyStop = async () => {
     if (!selectedBlock || isSaving) return;
+    setPreviewAudio(false);
     setIsSaving(true);
     setIsRunning(false);
     try {
@@ -1026,7 +1045,8 @@ export function FocusModeView({
                   <GlassActionButton
                     variant="primary"
                     size="lg"
-                    onClick={() =>
+                    onClick={() => {
+                      setPreviewAudio(false);
                       setIsRunning((r) => {
                         const next = !r;
                         if (!next) {
@@ -1039,8 +1059,8 @@ export function FocusModeView({
                           pauseStartedAtRef.current = null;
                         }
                         return next;
-                      })
-                    }
+                      });
+                    }}
                   >
                     {isRunning ? (
                       <>

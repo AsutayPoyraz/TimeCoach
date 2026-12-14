@@ -237,9 +237,6 @@ export function AuthScreen({
   const headingText = isDark ? 'text-white' : 'text-slate-900';
   const bodyText = isDark ? 'text-slate-300' : 'text-slate-600';
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
-  const cardBg = isDark
-    ? 'border-[#1f2633] bg-[#11161f]'
-    : 'border-slate-200 bg-white';
   const inputClasses = isDark
     ? 'border-[#252d3d] bg-[#07090d] text-slate-100 placeholder:text-slate-500 focus:border-sky-500'
     : 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 focus:border-sky-600';

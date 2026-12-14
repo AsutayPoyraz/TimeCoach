@@ -38,6 +38,10 @@ import type {
 } from '../types/timecoach';
 import { formatDateTime24h, formatTime24h } from '../utils/timeFormat';
 import { toYmdLocal } from '../utils/academicFeatures';
+import {
+  buildClassAssignmentMatrix,
+  buildMissingAssignmentReminderDraft,
+} from '../utils/coachingInsights';
 import { formatModelNameAscii, formatScoreDisplay } from '../utils/crossRoleSync';
 import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
 import { validateTeacherGradeInput } from '../utils/gradingValidation';
@@ -226,6 +230,8 @@ export function ClassGroupsView({
   const [analyzingOdevId, setAnalyzingOdevId] = useState<number | null>(null);
   const [aiReviewByOdev, setAiReviewByOdev] = useState<Record<number, AssignmentAiReviewResult>>({});
   const [appliedDraftByCevap, setAppliedDraftByCevap] = useState<Record<number, boolean>>({});
+  const [remindingMatrixGroupId, setRemindingMatrixGroupId] = useState<number | null>(null);
+  const [matrixReminderNoticeByGroup, setMatrixReminderNoticeByGroup] = useState<Record<number, string>>({});
 
   // Öğretmen haftalık çalışma bloğu atama formu
   const [blockGroupId, setBlockGroupId] = useState<number>(groups[0]?.grupId ?? 0);
@@ -1668,6 +1674,125 @@ export function ClassGroupsView({
                   <p className="text-xs text-slate-500 dark:text-slate-400">Bu gruba henüz ödev/test atanmadı.</p>
                 ) : (
                   <div className="space-y-4">
+                  {showTeacherAssignments && (grp.uyeler?.length ?? 0) > 0 && (() => {
+                    const matrix = buildClassAssignmentMatrix(grp);
+                    const reminderNotice = matrixReminderNoticeByGroup[grp.grupId];
+                    return (
+                      <div
+                        data-testid={`assignment-matrix-${grp.grupId}`}
+                        className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#11161f]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                              Sınıf Ödev Teslim Matrisi
+                            </h4>
+                            <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                              Genel teslim oranı: %{matrix.overallSubmissionPct} ({matrix.totalSubmittedCells}/{matrix.totalPossibleCells} teslim)
+                            </p>
+                          </div>
+
+                          {matrix.missingCellsCount > 0 && onCreateAnnouncement && (
+                            <GlassActionButton
+                              type="button"
+                              variant="secondary"
+                              size="xs"
+                              disabled={remindingMatrixGroupId === grp.grupId}
+                              onClick={() => {
+                                const draft = buildMissingAssignmentReminderDraft(matrix);
+                                setRemindingMatrixGroupId(grp.grupId);
+                                void onCreateAnnouncement({
+                                  grupId: grp.grupId,
+                                  baslik: draft.baslik,
+                                  icerik: draft.icerik,
+                                  oncelik: 'sinav_hatirlatma',
+                                })
+                                  .then(() => {
+                                    setMatrixReminderNoticeByGroup((prev) => ({
+                                      ...prev,
+                                      [grp.grupId]: `${grp.grupAdi} için eksik ödev hatırlatma duyurusu yayınlandı.`,
+                                    }));
+                                  })
+                                  .catch((err) => {
+                                    setLocalError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Eksik ödev hatırlatma duyurusu yayınlanamadı.'
+                                    );
+                                  })
+                                  .finally(() => setRemindingMatrixGroupId(null));
+                              }}
+                            >
+                              {remindingMatrixGroupId === grp.grupId ? (
+                                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Megaphone className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              Eksik Ödev Hatırlatması Yayınla
+                            </GlassActionButton>
+                          )}
+                        </div>
+
+                        {reminderNotice && (
+                          <p
+                            role="status"
+                            className="text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+                          >
+                            {reminderNotice}
+                          </p>
+                        )}
+
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[480px] border-collapse text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-200 dark:border-[#1f2633] text-[11px] text-slate-500 dark:text-slate-400">
+                                <th className="py-2 pr-3 font-semibold">Öğrenci</th>
+                                {matrix.assignments.map((asg) => (
+                                  <th key={`mh-${asg.odevId}`} className="px-2 py-2 font-semibold max-w-[160px] truncate">
+                                    {asg.baslik}
+                                  </th>
+                                ))}
+                                <th className="py-2 pl-3 text-right font-semibold">Oran</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-[#1f2633]">
+                              {matrix.rows.map((row) => (
+                                <tr key={`mr-${row.userId}`} className="hover:bg-slate-50/70 dark:hover:bg-white/[0.02]">
+                                  <td className="py-2 pr-3 font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                                    {row.adSoyad}
+                                  </td>
+                                  {row.cells.map((cell) => (
+                                    <td key={`mc-${row.userId}-${cell.odevId}`} className="px-2 py-2 font-mono-tabular whitespace-nowrap">
+                                      {cell.status === 'graded' ? (
+                                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                          Puan: {formatScoreDisplay(cell.scoreText ?? '')}
+                                        </span>
+                                      ) : cell.status === 'submitted' ? (
+                                        <span className="font-semibold text-sky-700 dark:text-sky-300">
+                                          Teslim Edildi
+                                        </span>
+                                      ) : cell.status === 'late' ? (
+                                        <span className="font-semibold text-red-700 dark:text-red-400">
+                                          Gecikti
+                                        </span>
+                                      ) : (
+                                        <span className="font-medium text-amber-700 dark:text-amber-300">
+                                          Bekliyor
+                                        </span>
+                                      )}
+                                    </td>
+                                  ))}
+                                  <td className="py-2 pl-3 text-right font-mono-tabular font-semibold text-slate-800 dark:text-slate-200">
+                                    %{row.completionPct}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {grp.assignments.map((odev) => (
                     <article
                       key={odev.odevId}

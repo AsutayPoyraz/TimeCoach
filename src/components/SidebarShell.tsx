@@ -177,6 +177,31 @@ export function SidebarShell({
     writeSidebarCollapsed(nextCollapsed);
   }, []);
 
+  useEffect(() => {
+    const handleShortcut = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() !== 'b') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setDesktopCollapsed((prev) => {
+        const next = !prev;
+        writeSidebarCollapsed(next);
+        return next;
+      });
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, []);
+
   const roleLabel = getRoleLabel(role);
   const defaultScreen = getDefaultScreenForRole(role);
 
@@ -466,8 +491,9 @@ export function SidebarShell({
             ) : (
               <GlassInteractiveButton
                 onClick={() => toggleDesktopCollapsed(true)}
-                aria-label="Sol menüyü daralt"
-                title="Sol menüyü daralt"
+                aria-label="Kenar çubuğunu gizle"
+                aria-expanded={!desktopCollapsed}
+                title="Kenar çubuğunu gizle (Ctrl+B)"
                 contentClassName="relative z-10 inline-flex items-center justify-center"
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200/90 text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:border-sky-400/15 dark:bg-white/[0.03] dark:text-slate-300 dark:hover:bg-sky-500/15 dark:hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
               >
@@ -689,8 +715,9 @@ export function SidebarShell({
             >
               <GlassInteractiveButton
                 onClick={() => toggleDesktopCollapsed(false)}
-                aria-label="Sol menüyü genişlet"
-                title="Sol menüyü genişlet"
+                aria-label="Kenar çubuğunu aç"
+                aria-expanded={!desktopCollapsed}
+                title="Kenar çubuğunu aç (Ctrl+B)"
                 contentClassName="relative z-10 inline-flex items-center justify-center"
                 className="tc-sidebar-shell inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sky-700 hover:text-sky-900 dark:text-sky-300 dark:hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
               >

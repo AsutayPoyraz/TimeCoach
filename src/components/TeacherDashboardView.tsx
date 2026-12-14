@@ -3,7 +3,7 @@
 // D4 Sınıf / Dershane Grupları + Ödev Değerlendirme yönetimi.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { BookCheck, CalendarPlus, Download, Filter, Loader2, MessageSquare, Printer, Send, ShieldCheck, Sparkles } from 'lucide-react';
+import { AlertTriangle, BookCheck, CalendarPlus, Download, Filter, Loader2, MessageSquare, Printer, Send, ShieldCheck, Sparkles } from 'lucide-react';
 import type {
   AssignmentAiReviewResult,
   ClassAssignmentSubmission,
@@ -20,6 +20,7 @@ import {
 } from '../utils/academicFeatures';
 import { computeGroupFilteredTeacherStats } from '../utils/phase3Features';
 import { buildMicroInterventionAssignmentDraft } from '../utils/smartFeatures';
+import { buildTeacherEarlyWarningRadar } from '../utils/coachingInsights';
 import { formatDateTime24h } from '../utils/timeFormat';
 import { ClassGroupsView } from './ClassGroupsView';
 import { ClassMasteryHeatmap, type RemedialOpenTarget } from './ClassMasteryHeatmap';
@@ -110,6 +111,17 @@ interface TeacherDashboardViewProps {
     submissions: ClassAssignmentSubmission[];
     useAi?: boolean;
   }) => Promise<AssignmentAiReviewResult>;
+  initialMessageDraft?: {
+    studentId: number;
+    title: string;
+    body: string;
+  } | null;
+  onPrepareParentMessage?: (draft: {
+    studentId: number;
+    title: string;
+    body: string;
+  }) => void;
+  onClearMessageDraft?: () => void;
 }
 
 export function TeacherDashboardView({
@@ -141,11 +153,16 @@ export function TeacherDashboardView({
   onDeleteAccount,
   hasActiveAiProvider = false,
   onAnalyzeAssignment,
+  initialMessageDraft = null,
+  onPrepareParentMessage,
+  onClearMessageDraft,
 }: TeacherDashboardViewProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<number | 'all'>('all');
-  const [msgTargetStudentId, setMsgTargetStudentId] = useState<string>('');
-  const [msgTitle, setMsgTitle] = useState('');
-  const [msgBody, setMsgBody] = useState('');
+  const [msgTargetStudentId, setMsgTargetStudentId] = useState<string>(
+    () => (initialMessageDraft ? String(initialMessageDraft.studentId) : '')
+  );
+  const [msgTitle, setMsgTitle] = useState(() => initialMessageDraft?.title ?? '');
+  const [msgBody, setMsgBody] = useState(() => initialMessageDraft?.body ?? '');
   const [msgError, setMsgError] = useState<string | null>(null);
   const [msgSuccess, setMsgSuccess] = useState<string | null>(null);
   const [isSendingMsg, setIsSendingMsg] = useState(false);
@@ -157,6 +174,15 @@ export function TeacherDashboardView({
   const [remedialDefaultGroupId, setRemedialDefaultGroupId] = useState<number | undefined>(undefined);
   const msgLockRef = useRef(false);
   const interventionLockRef = useRef(false);
+
+  useEffect(() => {
+    if (!initialMessageDraft) return;
+    setMsgTargetStudentId(String(initialMessageDraft.studentId));
+    setMsgTitle(initialMessageDraft.title);
+    setMsgBody(initialMessageDraft.body);
+    setMsgError(null);
+    setMsgSuccess(null);
+  }, [initialMessageDraft]);
 
   const uniqueStudents = useMemo(() => {
     const map = new Map<number, { userId: number; adSoyad: string }>();
@@ -193,6 +219,7 @@ export function TeacherDashboardView({
       });
       setMsgTitle('');
       setMsgBody('');
+      onClearMessageDraft?.();
       setMsgSuccess('Bilgilendirme mesajı veli bildirim kutusuna iletildi.');
     } catch (err) {
       setMsgError(err instanceof Error ? err.message : 'Mesaj gönderilemedi.');
@@ -254,6 +281,15 @@ export function TeacherDashboardView({
     if (selectedGroupId === 'all') return microInterventions;
     return microInterventions.filter((item) => item.grupId === selectedGroupId);
   }, [microInterventions, selectedGroupId]);
+
+  const earlyWarningRadar = useMemo(
+    () =>
+      buildTeacherEarlyWarningRadar({
+        groups: classGroups,
+        selectedGroupId,
+      }),
+    [classGroups, selectedGroupId]
+  );
 
   const handleAssignMicroIntervention = async (item: TeacherMicroIntervention) => {
     if (!onAssignStudyBlocks || interventionLockRef.current || assigningInterventionId) return;
@@ -490,6 +526,81 @@ export function TeacherDashboardView({
           </section>
         </>
           )}
+
+          {/* Öğrenci Erken Uyarı & Katılım Radarı */}
+          <section
+            aria-label="Öğrenci erken uyarı ve katılım radarı"
+            data-testid="teacher-early-warning-radar"
+            className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                  Öğrenci Erken Uyarı &amp; Katılım Radarı
+                </h2>
+              </div>
+              <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                {earlyWarningRadar.evaluatedStudentCount} öğrenci tarandı · {earlyWarningRadar.items.length} destek öncelikli
+              </span>
+            </div>
+
+            {earlyWarningRadar.items.length === 0 ? (
+              <p className="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
+                Seçili sınıf kapsamında gecikmiş veya eksik ödevi bulunan öğrenci tespit edilmedi.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
+                {earlyWarningRadar.items.map((item) => (
+                  <div
+                    key={`radar-${item.grupId}-${item.studentId}`}
+                    className="flex flex-col gap-3 px-4 py-3.5 text-xs sm:flex-row sm:items-center sm:justify-between dark:bg-[#07090d]"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong className="text-sm font-semibold text-slate-900 dark:text-white">
+                          {item.adSoyad}
+                        </strong>
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                        <span className="text-slate-600 dark:text-slate-300">{item.grupAdi}</span>
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                        <span
+                          className={`font-semibold ${
+                            item.riskLevel === 'yuksek'
+                              ? 'text-red-700 dark:text-red-400'
+                              : 'text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {item.riskLevel === 'yuksek' ? 'Yüksek Öncelik' : 'Orta Öncelik'}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-300">
+                        {item.reasons.join(' · ')}
+                      </p>
+                    </div>
+
+                    {onPrepareParentMessage && (
+                      <GlassActionButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          onPrepareParentMessage({
+                            studentId: item.studentId,
+                            title: item.suggestedParentMessageTitle,
+                            body: item.suggestedParentMessageBody,
+                          })
+                        }
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                        Veliye Bilgilendirme Hazırla
+                      </GlassActionButton>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       )}
 

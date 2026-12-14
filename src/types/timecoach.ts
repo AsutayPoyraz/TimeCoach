@@ -158,6 +158,27 @@ export interface ParentRecoveryProposal {
   summaryText: string;
 }
 
+export interface ParentUpcomingExamItem {
+  id: string;
+  baslik: string;
+  dersAdi: string;
+  tarih: string;
+  tur: ExamCalendarEvent['tur'];
+  daysLeft: number;
+  hazirlikBlokSayisi: number;
+}
+
+export interface ParentMistakePatternSummary {
+  toplamKart: number;
+  tekrariGelenKart: number;
+  pekistirilenKart: number;
+  baskinNeden: MistakeReason | null;
+  baskinNedenEtiketi: string | null;
+  baskinYuzde: number;
+  enCokHataDersi: string | null;
+  veliDestekOnerisi: string;
+}
+
 export interface ParentStudentSummary {
   baglantiId: number;
   ogrenciUserId: number;
@@ -175,6 +196,8 @@ export interface ParentStudentSummary {
   dikkatTrendi?: 'iyilesiyor' | 'stabil' | 'artiyor';
   dikkatRontgeniOzeti?: string | null;
   onerilenTelafiPlani?: ParentRecoveryProposal | null;
+  yaklasanSinavlar?: ParentUpcomingExamItem[];
+  hataPaternOzeti?: ParentMistakePatternSummary | null;
   sonDenemeOzeti?: {
     sinavAdi: string;
     sinavTipi: TrialExamType;

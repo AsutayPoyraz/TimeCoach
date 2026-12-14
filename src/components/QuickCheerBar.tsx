@@ -1,10 +1,14 @@
 // src/components/QuickCheerBar.tsx
 // Özellik 12: Veli Tek Tıkla Tebrik & Destek Kartı (parent_cheers).
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Coffee, HeartHandshake, Sparkles, Trophy } from 'lucide-react';
 import type { ParentCheerBadge } from '../types/timecoach';
-import { listParentCheers, sendParentCheer } from '../lib/v2Service';
+import {
+  V2_DATA_UPDATED_EVENT,
+  listParentCheers,
+  sendParentCheer,
+} from '../lib/v2Service';
 import { GlassActionButton } from './GlassMotionControls';
 
 interface QuickCheerBarProps {
@@ -46,6 +50,16 @@ export function QuickCheerBar({
 }: QuickCheerBarProps) {
   const [cheers, setCheers] = useState<ParentCheerBadge[]>(() => listParentCheers());
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const syncCheers = () => setCheers(listParentCheers());
+    window.addEventListener(V2_DATA_UPDATED_EVENT, syncCheers);
+    window.addEventListener('storage', syncCheers);
+    return () => {
+      window.removeEventListener(V2_DATA_UPDATED_EVENT, syncCheers);
+      window.removeEventListener('storage', syncCheers);
+    };
+  }, []);
 
   const handleSend = (preset: (typeof CHEER_PRESETS)[number]) => {
     const next = sendParentCheer({

@@ -10,6 +10,7 @@ import {
   BellRing,
   BookOpen,
   CalendarCheck2,
+  CalendarClock,
   CalendarPlus,
   Check,
   CheckCircle2,
@@ -19,6 +20,7 @@ import {
   Gift,
   GraduationCap,
   History,
+  Layers,
   Link2,
   Loader2,
   Megaphone,
@@ -119,6 +121,7 @@ interface ParentDashboardViewProps {
     baslik?: string | null;
     icerik: string;
   }) => Promise<void>;
+  onOpenAcademic?: () => void;
 }
 
 const TIME_FORMATTER = new Intl.DateTimeFormat('tr-TR', {
@@ -149,6 +152,7 @@ export function ParentDashboardView({
   onDeleteAccount,
   onSaveGoalContract,
   onSendParentTeacherMessage,
+  onOpenAcademic,
 }: ParentDashboardViewProps) {
   const [code, setCode] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -568,6 +572,7 @@ export function ParentDashboardView({
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
                 onDeliverContractReward={onDeliverContractReward}
+                onOpenAcademic={onOpenAcademic}
               />
               <ParentTrustDigestCard
                 student={activeStudent}
@@ -1116,6 +1121,7 @@ function ParentStudentCard({
   onSaveGoalContract,
   onApproveRecoveryPlan,
   onDeliverContractReward,
+  onOpenAcademic,
 }: {
   student: ParentStudentSummary;
   section?: 'overview' | 'schedule' | 'academic' | 'contract';
@@ -1138,6 +1144,7 @@ function ParentStudentCard({
     sureDk: number;
   }) => Promise<void>;
   onDeliverContractReward?: (ogrenciUserId: number) => Promise<void>;
+  onOpenAcademic?: () => void;
 }) {
   const counts = useMemo(
     () => summarizeParentBlocks({ blocks: student.haftalikBloklar }),
@@ -1387,6 +1394,38 @@ function ParentStudentCard({
 
       {section === 'overview' && (
         <>
+          {(() => {
+            const urgentExam = (student.yaklasanSinavlar ?? []).find((e) => e.daysLeft <= 7);
+            if (!urgentExam) return null;
+            return (
+              <div
+                data-testid="parent-overview-exam-alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50/70 px-4 py-3 text-xs dark:border-amber-500/35 dark:bg-amber-950/25"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <CalendarClock className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                  <span className="font-semibold text-slate-900 dark:text-white truncate">
+                    Yaklaşan Sınav: {urgentExam.baslik} ({urgentExam.dersAdi})
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                  <span className="font-mono-tabular font-semibold text-amber-900 dark:text-amber-200">
+                    {urgentExam.daysLeft === 0 ? 'Bugün' : `${urgentExam.daysLeft} gün kaldı`} · {urgentExam.hazirlikBlokSayisi} hazırlık bloğu
+                  </span>
+                  {onOpenAcademic && (
+                    <GlassActionButton
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={onOpenAcademic}
+                    >
+                      Sınav &amp; Hata Özeti
+                    </GlassActionButton>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
       {/* 4 sütunlu özet metrikleri (tek doğruluk kaynağı: haftalikBloklar) */}
       <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 dark:border-[#1f2633] dark:bg-[#1f2633] md:grid-cols-4">
@@ -1720,6 +1759,116 @@ function ParentStudentCard({
               Müfredat konu takibi henüz oluşturulmamış.
             </p>
           )}
+
+          {/* Yaklaşan Sınavlar & Hazırlık Durumu */}
+          <section
+            aria-label="Yaklaşan sınavlar ve hazırlık durumu"
+            data-testid="parent-upcoming-exams"
+            className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-display text-sm font-semibold text-slate-900 dark:text-white">
+                <CalendarClock className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                Yaklaşan Sınavlar &amp; Hazırlık Durumu
+              </span>
+              <span className="font-mono-tabular text-xs text-slate-500 dark:text-slate-400">
+                {(student.yaklasanSinavlar ?? []).length} sınav kaydı
+              </span>
+            </div>
+
+            {!student.yaklasanSinavlar || student.yaklasanSinavlar.length === 0 ? (
+              <p className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs text-slate-600 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-400">
+                Önümüzdeki 60 gün için eklenmiş bir yazılı veya kurum denemesi bulunmuyor.
+              </p>
+            ) : (
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {student.yaklasanSinavlar.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f]"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-semibold text-slate-900 dark:text-white truncate">
+                        {ev.baslik}
+                      </p>
+                      <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                        {ev.dersAdi} · {ev.tarih} · {ev.hazirlikBlokSayisi} hazırlık bloğu
+                      </p>
+                    </div>
+                    <span
+                      className={`font-mono-tabular text-xs font-bold shrink-0 ${
+                        ev.daysLeft <= 5
+                          ? 'text-amber-700 dark:text-amber-300'
+                          : 'text-sky-800 dark:text-sky-300'
+                      }`}
+                    >
+                      {ev.daysLeft === 0 ? 'Bugün' : `${ev.daysLeft} gün`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Yanlış Kutusu & Hata Eğilimi Özeti (Mahremiyet Korumalı) */}
+          <section
+            aria-label="Yanlış kutusu ve hata eğilimi özeti"
+            data-testid="parent-mistake-pattern"
+            className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-display text-sm font-semibold text-slate-900 dark:text-white">
+                <Layers className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                Yanlış Kutusu &amp; Hata Eğilimi Özeti
+              </span>
+              {student.hataPaternOzeti?.baskinNedenEtiketi && (
+                <span className="font-mono-tabular text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  Baskın Eğilim: {student.hataPaternOzeti.baskinNedenEtiketi} (%{student.hataPaternOzeti.baskinYuzde})
+                </span>
+              )}
+            </div>
+
+            {student.hataPaternOzeti ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-[#252d3d] dark:bg-[#11161f]">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Toplam Kayıt</p>
+                    <p className="mt-0.5 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">
+                      {student.hataPaternOzeti.toplamKart}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-[#252d3d] dark:bg-[#11161f]">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Tekrarı Gelen</p>
+                    <p className="mt-0.5 font-mono-tabular text-lg font-bold text-amber-700 dark:text-amber-400">
+                      {student.hataPaternOzeti.tekrariGelenKart}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-[#252d3d] dark:bg-[#11161f]">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Pekiştirilen</p>
+                    <p className="mt-0.5 font-mono-tabular text-lg font-bold text-emerald-700 dark:text-emerald-400">
+                      {student.hataPaternOzeti.pekistirilenKart}
+                    </p>
+                  </div>
+                </div>
+
+                <p className="rounded-lg border border-sky-200/80 bg-sky-50/60 px-3.5 py-2.5 text-xs leading-relaxed text-sky-950 dark:border-sky-500/30 dark:bg-[#102538] dark:text-sky-100">
+                  <strong className="font-semibold">Evde Destek Önerisi: </strong>
+                  {student.hataPaternOzeti.veliDestekOnerisi}
+                  {student.hataPaternOzeti.enCokHataDersi
+                    ? ` (En yoğun ders: ${student.hataPaternOzeti.enCokHataDersi})`
+                    : ''}
+                </p>
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Mahremiyet koruması: Bireysel soru notları ve AI Koç sohbetleri veliye gösterilmez; yalnızca genel tekrar ve hata eğilimi paylaşılır.
+                </p>
+              </div>
+            ) : (
+              <p className="rounded-lg border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs text-slate-600 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-400">
+                Yanlış soru kutusu verisi henüz oluşmamış.
+              </p>
+            )}
+          </section>
         </div>
       )}
 

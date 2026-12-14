@@ -1,10 +1,11 @@
 // src/components/RewardPoolManager.tsx
 // Özellik 11: Veli tarafı Ödül Havuzu & Teslim Yönetimi (family_rewards).
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Award, CheckCircle2, Gift, Plus } from 'lucide-react';
 import type { FamilyRewardItem } from '../types/timecoach';
 import {
+  V2_DATA_UPDATED_EVENT,
   createFamilyReward,
   listFamilyRewards,
   updateFamilyRewardStatus,
@@ -27,6 +28,16 @@ export function RewardPoolManager({
   const [requiredXp, setRequiredXp] = useState(200);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const syncRewards = () => setRewards(listFamilyRewards());
+    window.addEventListener(V2_DATA_UPDATED_EVENT, syncRewards);
+    window.addEventListener('storage', syncRewards);
+    return () => {
+      window.removeEventListener(V2_DATA_UPDATED_EVENT, syncRewards);
+      window.removeEventListener('storage', syncRewards);
+    };
+  }, []);
+
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -34,11 +45,16 @@ export function RewardPoolManager({
       setError('Lütfen ödül adını yazın (örn. Sinema bileti veya Hafta sonu piknik).');
       return;
     }
+    const parsedXp = Number(requiredXp);
+    if (!Number.isFinite(parsedXp) || parsedXp < 50 || parsedXp > 5000) {
+      setError('Gerekli XP değeri 50 ile 5000 arasında olmalıdır.');
+      return;
+    }
     const updated = createFamilyReward({
       parentId,
       studentId,
       title,
-      requiredXp: Number(requiredXp) || 150,
+      requiredXp: Math.round(parsedXp),
     });
     setRewards(updated);
     setTitle('');

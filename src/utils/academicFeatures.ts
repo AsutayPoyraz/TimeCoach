@@ -255,6 +255,17 @@ export function toYmdLocal(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+export function isValidYmdDate(ymd: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+  const [y, m, d] = ymd.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return (
+    dt.getFullYear() === y &&
+    dt.getMonth() === m - 1 &&
+    dt.getDate() === d
+  );
+}
+
 export function addDaysYmd(ymd: string, days: number): string {
   const [y, m, d] = ymd.split('-').map(Number);
   const dt = new Date(y, (m || 1) - 1, (d || 1) + days);
@@ -574,9 +585,10 @@ export function getUpcomingExamsWithCountdown(
   ];
 
   const items: UpcomingExamItem[] = combined
+    .filter((ev) => isValidYmdDate(ev.tarih))
     .map((ev) => {
       const [ey, em, ed] = ev.tarih.split('-').map(Number);
-      const evMidnight = Date.UTC(ey, (em || 1) - 1, ed || 1);
+      const evMidnight = Date.UTC(ey, em - 1, ed);
       const daysLeft = Math.round((evMidnight - todayMidnight) / (1000 * 60 * 60 * 24));
       return {
         ...ev,
@@ -584,7 +596,7 @@ export function getUpcomingExamsWithCountdown(
         isExamWeek: daysLeft >= 0 && daysLeft <= 7,
       };
     })
-    .filter((ev) => ev.daysLeft >= 0)
+    .filter((ev) => Number.isFinite(ev.daysLeft) && ev.daysLeft >= 0)
     .sort((a, b) => a.daysLeft - b.daysLeft);
 
   const isExamWeekActive = items.some(
@@ -690,7 +702,7 @@ export function computeSyncedRoomRemainingSeconds(
   return Math.max(0, Math.round(timer.remainingSecondsOnPause));
 }
 
-function escapeHtml(raw: string): string {
+export function escapeHtml(raw: string): string {
   return raw
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')

@@ -8,7 +8,6 @@ import type {
   AiProviderName,
   LiveModelOption,
   ModelTier,
-  PresetMessage,
 } from '../types/timecoach.ts';
 
 // A1. 1'den 12'ye kadar tüm sınıf seviyeleri + Mezun

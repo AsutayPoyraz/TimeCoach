@@ -34,6 +34,7 @@ import {
   buildParentBlocksWithActualDuration,
   buildParentDailyFocusTrend,
 } from './phase3Features.ts';
+import { buildParentAcademicSignals } from './coachingInsights.ts';
 
 export const DEFAULT_AVAILABILITY: WeeklyAvailability = {
   musaitGunler: [0, 1, 2, 3, 4, 5],
@@ -275,6 +276,11 @@ export function createDemoState(
   const demoAcademic = buildDemoAcademicState(referenceDate);
   const examSummary = summarizeTrialExams(demoAcademic.trialExams);
   const demoAnnouncements = buildDemoClassAnnouncements(601);
+  const parentSignals = buildParentAcademicSignals({
+    academicState: demoAcademic,
+    blocks,
+    referenceDate,
+  });
 
   const linkedStudents: ParentStudentSummary[] =
     role === 'veli'
@@ -288,6 +294,8 @@ export function createDemoState(
             gunlukHedefDk: 150,
             ...parentStats,
             ...weeklyMetrics,
+            yaklasanSinavlar: parentSignals.yaklasanSinavlar,
+            hataPaternOzeti: parentSignals.hataPaternOzeti,
             sonDenemeOzeti: examSummary.latestExam
               ? {
                   sinavAdi: examSummary.latestExam.sinavAdi,

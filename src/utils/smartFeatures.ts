@@ -13,7 +13,6 @@ import type {
   FocusXrayHourBucket,
   FocusXrayReport,
   FocusXraySubjectInsight,
-  MistakeCard,
   MistakeDifficulty,
   MistakeExtractionResult,
   MistakeReason,

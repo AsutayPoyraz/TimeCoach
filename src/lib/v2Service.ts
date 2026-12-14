@@ -134,6 +134,8 @@ export function buildByokHeaders(
   return headers;
 }
 
+export const V2_DATA_UPDATED_EVENT = 'timecoach-v2-data-updated';
+
 const V2_STORAGE_KEYS = {
   distractions: 'timecoach_v2_distractions_v1',
   rewards: 'timecoach_v2_rewards_v1',
@@ -677,6 +679,9 @@ function readJson<T>(key: string, fallback: T): T {
 function writeJson<T>(key: string, value: T): T {
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
+    window.dispatchEvent(
+      new CustomEvent(V2_DATA_UPDATED_EVENT, { detail: { key } })
+    );
   } catch {
     // yoksay
   }

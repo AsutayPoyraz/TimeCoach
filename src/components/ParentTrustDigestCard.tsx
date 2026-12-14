@@ -2,7 +2,7 @@
 // Özellik 9: "Suçluluk Yaratmayan" Veli Güven Özeti (AI Weekly Digest) + ConversationStarterBox
 // + WhatsApp'ta Paylaş (<a href="wa.me/...">) ve PDF/Karne İndir.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -21,7 +21,7 @@ import {
   getCachedParentDigest,
   saveCachedParentDigest,
 } from '../lib/v2Service';
-import { toYmdLocal } from '../utils/academicFeatures';
+import { escapeHtml, toYmdLocal } from '../utils/academicFeatures';
 import { GlassActionButton } from './GlassMotionControls';
 
 interface ParentTrustDigestCardProps {
@@ -56,35 +56,51 @@ export function ParentTrustDigestCard({
   });
   const [source, setSource] = useState<'ai' | 'fallback'>('ai');
   const [loading, setLoading] = useState(false);
+  const [digestError, setDigestError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const requestSeqRef = useRef(0);
 
   const loadDigest = async () => {
+    const reqId = ++requestSeqRef.current;
+    const targetStudentId = student.ogrenciUserId;
     setLoading(true);
-    const res = await callParentDigestAi({
-      studentName: student.adSoyad,
-      completedSessions: student.tamamlananOturumSayisi,
-      totalMinutes: student.toplamOdakDakika,
-      topSubject: student.haftalikBloklar[0]?.dersAdi ?? 'Matematik',
-      energySummary:
-        student.dikkatTrendi === 'iyilesiyor'
-          ? 'Odak istikrarı yükseliyor'
-          : 'Dengeli çalışma temposu',
-      preferEdge,
-    });
-    const nextDigest: WeeklyParentDigest = {
-      id: `digest-${student.ogrenciUserId}-${Date.now()}`,
-      studentId: student.ogrenciUserId,
-      weekStart: toYmdLocal(new Date()),
-      consistencyScore: res.consistencyScore,
-      highlights: res.highlights,
-      energyNote: res.energyNote,
-      conversationStarter: res.conversationStarter,
-      createdAt: new Date().toISOString(),
-    };
-    setDigest(nextDigest);
-    setSource(res.source);
-    saveCachedParentDigest(nextDigest);
-    setLoading(false);
+    setDigestError(null);
+    try {
+      const res = await callParentDigestAi({
+        studentName: student.adSoyad,
+        completedSessions: student.tamamlananOturumSayisi,
+        totalMinutes: student.toplamOdakDakika,
+        topSubject: student.haftalikBloklar[0]?.dersAdi ?? 'Matematik',
+        energySummary:
+          student.dikkatTrendi === 'iyilesiyor'
+            ? 'Odak istikrarı yükseliyor'
+            : 'Dengeli çalışma temposu',
+        preferEdge,
+      });
+      if (requestSeqRef.current !== reqId) return;
+      const nextDigest: WeeklyParentDigest = {
+        id: `digest-${targetStudentId}-${Date.now()}`,
+        studentId: targetStudentId,
+        weekStart: toYmdLocal(new Date()),
+        consistencyScore: res.consistencyScore,
+        highlights: res.highlights,
+        energyNote: res.energyNote,
+        conversationStarter: res.conversationStarter,
+        createdAt: new Date().toISOString(),
+      };
+      setDigest(nextDigest);
+      setSource(res.source);
+      saveCachedParentDigest(nextDigest);
+    } catch (err) {
+      if (requestSeqRef.current !== reqId) return;
+      setDigestError(
+        err instanceof Error ? err.message : 'Haftalık güven özeti yüklenemedi.'
+      );
+    } finally {
+      if (requestSeqRef.current === reqId) {
+        setLoading(false);
+      }
+    }
   };
 
   useEffect(() => {
@@ -92,7 +108,10 @@ export function ParentTrustDigestCard({
     if (!cached || String(cached.studentId) !== String(student.ogrenciUserId)) {
       void loadDigest();
     } else {
+      requestSeqRef.current += 1;
       setDigest(cached);
+      setDigestError(null);
+      setLoading(false);
     }
   }, [student.ogrenciUserId]);
 
@@ -114,7 +133,14 @@ export function ParentTrustDigestCard({
 
   const handleDownloadPrintable = () => {
     if (!digest) return;
-    const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>${student.adSoyad} Güven Özeti</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:720px;margin:auto;color:#0f172a}h1{font-size:20px}li{margin:6px 0}.box{background:#f8fafc;border:1px solid #cbd5e1;padding:16px;border-radius:10px;margin-top:16px}</style></head><body><h1>${student.adSoyad} · Haftalık Güven Özeti</h1><p><strong>İstikrar Skoru:</strong> %${digest.consistencyScore} · <strong>Tarih:</strong> ${digest.weekStart}</p><ul>${digest.highlights.map((h) => `<li>${h}</li>`).join('')}</ul><div class="box"><strong>Enerji &amp; Denge:</strong><p>${digest.energyNote}</p></div><div class="box"><strong>Sohbet Başlatıcısı:</strong><p>“${digest.conversationStarter}”</p></div></body></html>`;
+    const safeName = escapeHtml(student.adSoyad);
+    const safeDate = escapeHtml(digest.weekStart);
+    const safeHighlights = digest.highlights
+      .map((h) => `<li>${escapeHtml(h)}</li>`)
+      .join('');
+    const safeEnergy = escapeHtml(digest.energyNote);
+    const safeStarter = escapeHtml(digest.conversationStarter);
+    const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>${safeName} Güven Özeti</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:720px;margin:auto;color:#0f172a}h1{font-size:20px}li{margin:6px 0}.box{background:#f8fafc;border:1px solid #cbd5e1;padding:16px;border-radius:10px;margin-top:16px}</style></head><body><h1>${safeName} · Haftalık Güven Özeti</h1><p><strong>İstikrar Skoru:</strong> %${digest.consistencyScore} · <strong>Tarih:</strong> ${safeDate}</p><ul>${safeHighlights}</ul><div class="box"><strong>Enerji &amp; Denge:</strong><p>${safeEnergy}</p></div><div class="box"><strong>Sohbet Başlatıcısı:</strong><p>“${safeStarter}”</p></div></body></html>`;
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -194,10 +220,20 @@ export function ParentTrustDigestCard({
           </div>
         </div>
 
-        {loading || !digest ? (
+        {digestError && (
+          <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+            {digestError}
+          </p>
+        )}
+
+        {loading ? (
           <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin text-emerald-600" aria-hidden="true" />
             <span>Haftalık pozitif özet hazırlanıyor...</span>
+          </div>
+        ) : !digest ? (
+          <div className="py-6 text-center text-xs text-slate-500">
+            Özet henüz oluşturulamadı. &ldquo;Özeti Yenile&rdquo; ile tekrar deneyebilirsiniz.
           </div>
         ) : (
           <div className="space-y-4">

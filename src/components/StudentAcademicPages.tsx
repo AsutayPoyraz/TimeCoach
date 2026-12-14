@@ -32,7 +32,10 @@ interface StudentExamsPageProps {
     rows: Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>;
   }) => void;
   onDeleteTrialExam: (examId: string) => void;
-  onBoostSubjectBlock: (dersAdi: string) => Promise<void>;
+  onBoostSubjectBlock: (
+    dersAdi: string,
+    options?: { konuNotu?: string; sureDk?: number }
+  ) => Promise<void>;
 }
 
 export function StudentExamsPage({
@@ -56,6 +59,7 @@ export function StudentExamsPage({
 
       <TrialExamsSection
         exams={academicState.trialExams}
+        mistakeCards={academicState.mistakeCards}
         hedefNet={academicState.hedefNet}
         onUpdateTargetNet={onUpdateTargetNet}
         onAddExam={onAddTrialExam}

@@ -39,6 +39,7 @@ import {
   analyzeFocusRhythm,
   buildParentRecoveryProposal,
 } from '../utils/smartFeatures.ts';
+import { buildParentAcademicSignals } from '../utils/coachingInsights.ts';
 import { maskEmailAddress } from '../utils/security.ts';
 import type {
   AcademicToolkitState,
@@ -929,6 +930,10 @@ export async function getLinkedStudentsForParent(
         sessions,
         academicState: toolkit,
       });
+      const parentSignals = buildParentAcademicSignals({
+        academicState: toolkit,
+        blocks,
+      });
 
       summaries.push({
         baglantiId: link.baglantiId,
@@ -943,6 +948,8 @@ export async function getLinkedStudentsForParent(
         haftalikHedefTamamlanmaYuzdesi: effectiveCompletionPct,
         dikkatRontgeniOzeti: xray.parentSummaryText,
         onerilenTelafiPlani: recoveryProposal,
+        yaklasanSinavlar: parentSignals.yaklasanSinavlar,
+        hataPaternOzeti: parentSignals.hataPaternOzeti,
         sonDenemeOzeti:
           examSummary && examSummary.latestExam
             ? {

@@ -19,6 +19,7 @@ import {
   Printer,
   ScanLine,
   Sparkles,
+  Target,
   Trash2,
   X,
   Zap,
@@ -46,12 +47,17 @@ import {
   getCurriculumCatalogForProfile,
   getUpcomingExamsWithCountdown,
   isMistakeReviewDue,
+  isValidYmdDate,
   toYmdLocal,
 } from '../utils/academicFeatures';
 import {
   buildAutopilotRebalancePlan,
   recommendIdealBlockForSubject,
 } from '../utils/smartFeatures';
+import {
+  computeSubjectWeeklyBalance,
+  pickNextOpenStudySlot,
+} from '../utils/coachingInsights';
 import { DEFAULT_AVAILABILITY } from '../utils/demoSeed';
 import { formatTime24h } from '../utils/timeFormat';
 import { AutopilotModal } from './AutopilotModal';
@@ -155,6 +161,7 @@ const WEEKDAY_FORMATTER = new Intl.DateTimeFormat('tr-TR', {
 
 function toDayKey(iso: string): string {
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'invalid-date';
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
     d.getDate()
   ).padStart(2, '0')}`;
@@ -203,6 +210,9 @@ export function WeeklyPlannerView({
   const [showReminderMenu, setShowReminderMenu] = useState(false);
   const [activeStatusDetail, setActiveStatusDetail] = useState<StatusMetricKey | null>(null);
   const [openBlockMenuId, setOpenBlockMenuId] = useState<number | null>(null);
+  const [showSubjectBalance, setShowSubjectBalance] = useState(false);
+  const [subjectBalanceNotice, setSubjectBalanceNotice] = useState<string | null>(null);
+  const [subjectBalanceError, setSubjectBalanceError] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [showPlanConfigDrawer, setShowPlanConfigDrawer] = useState(false);
   const [showAutopilotModal, setShowAutopilotModal] = useState(false);
@@ -264,6 +274,7 @@ export function WeeklyPlannerView({
   const [reminderNotice, setReminderNotice] = useState<string | null>(null);
   const [showReminderExplain, setShowReminderExplain] = useState(false);
   const [planConfigError, setPlanConfigError] = useState<string | null>(null);
+  const [plannerActionError, setPlannerActionError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!showExportMenu) return;
@@ -444,6 +455,10 @@ export function WeeklyPlannerView({
         smartBalance
       );
       setShowPlanConfigDrawer(false);
+    } catch (err) {
+      setPlanConfigError(
+        err instanceof Error ? err.message : 'Haftalık program oluşturulamadı.'
+      );
     } finally {
       configLockRef.current = false;
       setIsSubmittingConfig(false);
@@ -471,6 +486,7 @@ export function WeeklyPlannerView({
 
   const handleOpenRescuePreview = async () => {
     if (overdueBlocks.length < 2) return;
+    setPlannerActionError(null);
     setIsLoadingRescue(true);
     try {
       const res = await callRescueWeekAi({
@@ -482,12 +498,17 @@ export function WeeklyPlannerView({
       setRescueSummary(res.summary);
       setRescueSource(res.source);
       setShowRescueModal(true);
+    } catch (err) {
+      setPlannerActionError(
+        err instanceof Error ? err.message : 'Haftayı kurtarma önizlemesi hazırlanamadı.'
+      );
     } finally {
       setIsLoadingRescue(false);
     }
   };
 
   const handleApplyRescue = async (edited: RescuedBlockSuggestion[]) => {
+    setPlannerActionError(null);
     setIsApplyingRescue(true);
     try {
       if (onApplyRescueWeek) {
@@ -505,6 +526,10 @@ export function WeeklyPlannerView({
       }
       setShowRescueModal(false);
       setRescueDismissed(true);
+    } catch (err) {
+      setPlannerActionError(
+        err instanceof Error ? err.message : 'Hafta kurtarma planı uygulanamadı.'
+      );
     } finally {
       setIsApplyingRescue(false);
     }
@@ -531,11 +556,26 @@ export function WeeklyPlannerView({
     return computeCurriculumProgress(track.topics, academicState.curriculumStatus);
   }, [academicState.curriculumStatus, profile.hedefSinav, profile.sinifDuzeyi]);
 
+  const subjectWeeklyBalance = useMemo(
+    () =>
+      computeSubjectWeeklyBalance({
+        blocks,
+        sessions,
+        subjectTargets:
+          profile.haftalikMusaitlik?.dersler?.length
+            ? profile.haftalikMusaitlik.dersler
+            : DEFAULT_AVAILABILITY.dersler,
+      }),
+    [blocks, sessions, profile.haftalikMusaitlik]
+  );
+
   const groupedByDay = useMemo(() => {
     const groups = new Map<string, { label: string; items: StudyBlock[] }>();
     for (const block of filteredBlocks) {
+      const dt = new Date(block.baslangicZamani);
+      if (Number.isNaN(dt.getTime())) continue;
       const key = toDayKey(block.baslangicZamani);
-      const label = WEEKDAY_FORMATTER.format(new Date(block.baslangicZamani));
+      const label = WEEKDAY_FORMATTER.format(dt);
       const existing = groups.get(key);
       if (existing) {
         existing.items.push(block);
@@ -579,6 +619,10 @@ export function WeeklyPlannerView({
       setKonuNotu('');
       setRecommendedMolaDk(null);
       setShowAddForm(false);
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Çalışma bloğu eklenemedi.'
+      );
     } finally {
       addBlockLockRef.current = false;
       setIsSubmittingBlock(false);
@@ -626,6 +670,10 @@ export function WeeklyPlannerView({
         sureDk: Math.round(durationNum),
       });
       setEditingBlock(null);
+    } catch (err) {
+      setEditError(
+        err instanceof Error ? err.message : 'Çalışma bloğu güncellenemedi.'
+      );
     } finally {
       editLockRef.current = false;
       setIsSavingEdit(false);
@@ -634,11 +682,16 @@ export function WeeklyPlannerView({
 
   const handleDeleteBlockSafe = async (blockId: number) => {
     if (deleteBlockLockRef.current || deletingBlockId !== null) return;
+    setPlannerActionError(null);
     deleteBlockLockRef.current = true;
     setDeletingBlockId(blockId);
     try {
       await onDeleteBlock(blockId);
       setPendingDeleteBlock(null);
+    } catch (err) {
+      setPlannerActionError(
+        err instanceof Error ? err.message : 'Çalışma bloğu silinemedi.'
+      );
     } finally {
       deleteBlockLockRef.current = false;
       setDeletingBlockId(null);
@@ -647,6 +700,7 @@ export function WeeklyPlannerView({
 
   const handleAcceptCoachAndStart = async () => {
     if (!latestCoachLog || coachLockRef.current || isRespondingCoach) return;
+    setPlannerActionError(null);
     coachLockRef.current = true;
     setIsRespondingCoach(true);
     try {
@@ -654,6 +708,10 @@ export function WeeklyPlannerView({
       if (created) {
         onStartFocus(created);
       }
+    } catch (err) {
+      setPlannerActionError(
+        err instanceof Error ? err.message : 'AI Koç önerisi başlatılamadı.'
+      );
     } finally {
       coachLockRef.current = false;
       setIsRespondingCoach(false);
@@ -662,10 +720,15 @@ export function WeeklyPlannerView({
 
   const handleDeferCoachSafe = async () => {
     if (!latestCoachLog || coachLockRef.current || isRespondingCoach) return;
+    setPlannerActionError(null);
     coachLockRef.current = true;
     setIsRespondingCoach(true);
     try {
       await onRespondCoach(latestCoachLog.logId, 'ertele');
+    } catch (err) {
+      setPlannerActionError(
+        err instanceof Error ? err.message : 'Öneri ertelenemedi.'
+      );
     } finally {
       coachLockRef.current = false;
       setIsRespondingCoach(false);
@@ -709,6 +772,7 @@ export function WeeklyPlannerView({
 
   const handleApplyAutopilot = async (slots: AutopilotPlanSlot[]) => {
     if (!onApplyAutopilotPlan || autopilotLockRef.current || isApplyingAutopilot) return;
+    setPlannerActionError(null);
     autopilotLockRef.current = true;
     setIsApplyingAutopilot(true);
     try {
@@ -722,6 +786,10 @@ export function WeeklyPlannerView({
         }))
       );
       setShowAutopilotModal(false);
+    } catch (err) {
+      setPlannerActionError(
+        err instanceof Error ? err.message : 'Otopilot planı uygulanamadı.'
+      );
     } finally {
       autopilotLockRef.current = false;
       setIsApplyingAutopilot(false);
@@ -753,7 +821,7 @@ export function WeeklyPlannerView({
       setExamFormError('Lütfen sınav veya yazılı başlığını girin.');
       return;
     }
-    if (!newExamDate) {
+    if (!isValidYmdDate(newExamDate)) {
       setExamFormError('Lütfen geçerli bir sınav tarihi seçin.');
       return;
     }
@@ -767,21 +835,36 @@ export function WeeklyPlannerView({
     setShowExamForm(false);
   };
 
-  const handleQuickSubjectBlock = async (subject: string, topicNote?: string) => {
-    if (addBlockLockRef.current || isSubmittingBlock) return;
+  const handleQuickSubjectBlock = async (
+    subject: string,
+    topicNote?: string
+  ): Promise<boolean> => {
+    if (addBlockLockRef.current || isSubmittingBlock) return false;
     addBlockLockRef.current = true;
     setIsSubmittingBlock(true);
+    setSubjectBalanceError(null);
     try {
-      const target = new Date();
-      target.setHours(Math.min(22, Math.max(17, target.getHours() + 1)), 0, 0, 0);
+      const sure = profile.oturumSuresiDk || 50;
+      const target = pickNextOpenStudySlot({
+        existingBlocks: blocks,
+        durationDk: sure,
+        dayOffset: 0,
+        preferredStartHour: 17,
+      });
       await onAddBlock({
         dersAdi: subject,
         konuNotu: topicNote ?? `${subject} konu ve soru tekrarı`,
         baslangicZamani: target.toISOString(),
-        sureDk: profile.oturumSuresiDk || 50,
+        sureDk: sure,
         molaDk: profile.molaSuresiDk || 10,
       });
       setActiveStatusDetail(null);
+      return true;
+    } catch (err) {
+      setSubjectBalanceError(
+        err instanceof Error ? err.message : `${subject} bloğu eklenemedi.`
+      );
+      return false;
     } finally {
       addBlockLockRef.current = false;
       setIsSubmittingBlock(false);
@@ -917,9 +1000,13 @@ export function WeeklyPlannerView({
                             size="sm"
                             fullWidth
                             onClick={() => {
-                              void onSendSampleNudge().then((res) => {
-                                setReminderNotice(res.message);
-                              });
+                              void onSendSampleNudge()
+                                .then((res) => {
+                                  setReminderNotice(res.message);
+                                })
+                                .catch(() => {
+                                  setReminderNotice('Önizleme bildirimi gönderilemedi.');
+                                });
                             }}
                           >
                             Hatırlatmayı Önizle
@@ -940,11 +1027,15 @@ export function WeeklyPlannerView({
                               setShowReminderExplain((v) => !v);
                               return;
                             }
-                            void onToggleReminders().then((res) => {
-                              if (!res.ok && res.reason) {
-                                setReminderNotice(res.reason);
-                              }
-                            });
+                            void onToggleReminders()
+                              .then((res) => {
+                                if (!res.ok && res.reason) {
+                                  setReminderNotice(res.reason);
+                                }
+                              })
+                              .catch(() => {
+                                setReminderNotice('Bildirim ayarı güncellenemedi.');
+                              });
                           }}
                         >
                           {remindersEnabled ? (
@@ -973,11 +1064,15 @@ export function WeeklyPlannerView({
                                 size="xs"
                                 onClick={() => {
                                   setShowReminderExplain(false);
-                                  void onToggleReminders().then((res) => {
-                                    if (!res.ok && res.reason) {
-                                      setReminderNotice(res.reason);
-                                    }
-                                  });
+                                  void onToggleReminders()
+                                    .then((res) => {
+                                      if (!res.ok && res.reason) {
+                                        setReminderNotice(res.reason);
+                                      }
+                                    })
+                                    .catch(() => {
+                                      setReminderNotice('Bildirim izni alınamadı.');
+                                    });
                                 }}
                               >
                                 İzin Ver ve Aç
@@ -1079,6 +1174,148 @@ export function WeeklyPlannerView({
         </div>
       </section>
 
+      {/* Kompakt Ders Hedef Dengesi Şeridi (Haftalık Saat Hedefi vs Tamamlanan/Planlı) */}
+      {subjectWeeklyBalance.items.length > 0 && (
+        <section
+          aria-label="Haftalık ders hedef dengesi"
+          data-testid="subject-weekly-balance-panel"
+          className="tc-glass-panel rounded-2xl px-4 py-3 sm:px-5 space-y-3 print:hidden"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Target className="h-4 w-4 shrink-0 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+              <span className="font-semibold text-slate-900 dark:text-white">
+                Ders Hedef Dengesi
+              </span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+              <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                {subjectWeeklyBalance.underTargetCount > 0
+                  ? `${subjectWeeklyBalance.underTargetCount} ders haftalık saat hedefinin altında`
+                  : 'Tüm dersler haftalık hedef dengesinde'}
+              </span>
+            </div>
+
+            <GlassActionButton
+              variant="secondary"
+              size="xs"
+              aria-expanded={showSubjectBalance}
+              onClick={() => setShowSubjectBalance((v) => !v)}
+            >
+              {showSubjectBalance ? 'Gizle' : 'Ders Dengesini Gör'}
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                  showSubjectBalance ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </GlassActionButton>
+          </div>
+
+          {showSubjectBalance && (
+            <div className="space-y-3 border-t border-slate-200/80 pt-3 dark:border-sky-500/15">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {subjectWeeklyBalance.items.map((item) => {
+                  const statusText =
+                    item.status === 'tamamlandi'
+                      ? 'Tamamlandı'
+                      : item.status === 'planli'
+                      ? 'Planlandı'
+                      : `${Math.round((item.remainingMinutes / 60) * 10) / 10} sa eksik`;
+                  return (
+                    <div
+                      key={item.dersAdi}
+                      className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-2 dark:border-[#1f2633] dark:bg-[#07090d]"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-semibold text-slate-900 dark:text-white truncate">
+                            {item.dersAdi}
+                          </span>
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                          <span
+                            className={`font-mono-tabular text-[11px] font-semibold ${
+                              item.status === 'tamamlandi'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : item.status === 'planli'
+                                ? 'text-sky-700 dark:text-sky-300'
+                                : 'text-amber-700 dark:text-amber-400'
+                            }`}
+                          >
+                            {statusText}
+                          </span>
+                        </div>
+                        <span className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300 shrink-0">
+                          {item.totalScheduledMinutes}/{item.targetMinutes} dk
+                        </span>
+                      </div>
+
+                      <div className="relative h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-[#1f2633]">
+                        <div
+                          className="absolute inset-y-0 left-0 rounded-full bg-sky-300 dark:bg-sky-800/80 transition-all"
+                          style={{ width: `${item.scheduledPct}%` }}
+                        />
+                        <div
+                          className="relative h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-all"
+                          style={{ width: `${item.completionPct}%` }}
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="font-mono-tabular">
+                          Tamamlanan: {item.completedMinutes} dk · Planlı: {item.plannedMinutes} dk
+                        </span>
+                        {item.status === 'eksik' && (
+                          <GlassInteractiveButton
+                            disabled={isSubmittingBlock}
+                            onClick={() => {
+                              setSubjectBalanceNotice(null);
+                              setSubjectBalanceError(null);
+                              void handleQuickSubjectBlock(
+                                item.dersAdi,
+                                `Haftalık Ders Hedefi Dengeleme (${item.dersAdi})`
+                              ).then((ok) => {
+                                if (ok) {
+                                  setSubjectBalanceNotice(
+                                    `${item.dersAdi} için ${profile.oturumSuresiDk || 50} dk çalışma bloğu programına eklendi.`
+                                  );
+                                }
+                              });
+                            }}
+                            contentClassName="relative z-10 inline-flex items-center gap-1"
+                            className="rounded-lg px-2 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 dark:text-sky-300 dark:hover:bg-sky-950/50 min-h-[28px]"
+                          >
+                            <Plus className="h-3 w-3" aria-hidden="true" />
+                            Blok Planla
+                          </GlassInteractiveButton>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {subjectBalanceError && (
+                <p
+                  role="alert"
+                  className="text-xs font-medium text-red-700 dark:text-red-400"
+                >
+                  {subjectBalanceError}
+                </p>
+              )}
+
+              {subjectBalanceNotice && (
+                <p
+                  role="status"
+                  className="text-xs font-semibold text-emerald-800 dark:text-emerald-300"
+                >
+                  {subjectBalanceNotice}
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
       {showRescueBanner && (
         <RescueWeekBanner
           overdueBlocks={overdueBlocks}
@@ -1165,6 +1402,22 @@ export function WeeklyPlannerView({
           </p>
         </div>
       </div>
+
+      {plannerActionError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
+        >
+          <span>{plannerActionError}</span>
+          <button
+            type="button"
+            onClick={() => setPlannerActionError(null)}
+            className="rounded px-2 py-0.5 text-[11px] font-semibold hover:bg-red-100 dark:hover:bg-red-900/40"
+          >
+            Kapat
+          </button>
+        </div>
+      )}
 
       {/* Çalışma blokları listesi / Cam Boş Durum Kartı */}
         {groupedByDay.length === 0 ? (
@@ -2030,6 +2283,23 @@ export function WeeklyPlannerView({
                       </p>
                     </div>
                   </div>
+                  {subjectWeeklyBalance.items.length > 0 && (
+                    <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+                      <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        Ders Bazlı Haftalık Saat Hedefi
+                      </p>
+                      <div className="space-y-2">
+                        {subjectWeeklyBalance.items.map((item) => (
+                          <div key={`modal-bal-${item.dersAdi}`} className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-medium text-slate-700 dark:text-slate-300">{item.dersAdi}</span>
+                            <span className="font-mono-tabular text-slate-900 dark:text-white">
+                              {item.totalScheduledMinutes}/{item.targetMinutes} dk (%{item.scheduledPct})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <div className="flex justify-end gap-2">
                     <GlassActionButton
                       variant="secondary"

@@ -35,6 +35,7 @@ import {
   type StorageLike,
 } from './phase3Features.ts';
 import { analyzeFocusRhythm, buildParentRecoveryProposal } from './smartFeatures.ts';
+import { buildParentAcademicSignals } from './coachingInsights.ts';
 
 export const SHARED_DEMO_WORLD_KEY = 'timecoach_shared_demo_world_v1';
 
@@ -661,6 +662,11 @@ export function projectStudentSummaryForParent(
     academicState: academic,
     referenceDate,
   });
+  const parentSignals = buildParentAcademicSignals({
+    academicState: academic,
+    blocks,
+    referenceDate,
+  });
 
   return {
     baglantiId: 901,
@@ -676,6 +682,8 @@ export function projectStudentSummaryForParent(
     dikkatTrendi,
     dikkatRontgeniOzeti: xray.parentSummaryText,
     onerilenTelafiPlani: recoveryProposal,
+    yaklasanSinavlar: parentSignals.yaklasanSinavlar,
+    hataPaternOzeti: parentSignals.hataPaternOzeti,
     sonDenemeOzeti: examSummary.latestExam
       ? {
           sinavAdi: examSummary.latestExam.sinavAdi,

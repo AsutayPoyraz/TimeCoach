@@ -380,11 +380,22 @@ export function useGeminiLiveCoach({
       const isGemmaVoice = chosenModel.startsWith('gemma-4-');
       const userGeminiKey = resolveUserGeminiApiKey();
 
-      const liveTokenData = await fetchLiveVoiceToken(false, {
-        model: chosenModel,
-        voiceName: chosenVoice,
-        userGeminiApiKey: userGeminiKey,
-      });
+      let liveTokenData: Awaited<ReturnType<typeof fetchLiveVoiceToken>> | null = null;
+      try {
+        liveTokenData = await fetchLiveVoiceToken(false, {
+          model: chosenModel,
+          voiceName: chosenVoice,
+          userGeminiApiKey: userGeminiKey,
+        });
+      } catch (err) {
+        setLiveError(
+          err instanceof Error
+            ? err.message
+            : 'Canlı sesli koç bağlantısı başlatılamadı.'
+        );
+        setConnectionState('idle');
+        return;
+      }
 
       const hasUsableKey = Boolean(
         userGeminiKey ||

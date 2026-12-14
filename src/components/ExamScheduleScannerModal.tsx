@@ -3,7 +3,7 @@
 // Düşük güvenli (<0.8 veya needsReview) satırları sarı vurgular, düzenlemeye izin verir ve T-7 / T-3 / T-1
 // hazırlık bloklarını haftalık programa otomatik dağıtır.
 
-import { useState, type ChangeEvent } from 'react';
+import { useEffect, useState, type ChangeEvent } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import type { ExamCalendarEvent, ParsedExamScheduleItem } from '../types/timecoach';
 import { callExamScannerAi, uploadExamScheduleToStorage } from '../lib/v2Service';
-import { addDaysYmd } from '../utils/academicFeatures';
+import { addDaysYmd, isValidYmdDate, toYmdLocal } from '../utils/academicFeatures';
 import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
 type ScannerStage = 'idle' | 'uploading' | 'parsing' | 'review' | 'committed';
@@ -57,6 +57,30 @@ export function ExamScheduleScannerModal({
   const [errorText, setErrorText] = useState<string | null>(null);
   const [isCommitting, setIsCommitting] = useState(false);
 
+  const resetModal = () => {
+    setStage('idle');
+    setRawText('');
+    setFileName(null);
+    setImageBase64(undefined);
+    setMimeType(undefined);
+    setSourceFileUrl(null);
+    setRows([]);
+    setWarningText(null);
+    setErrorText(null);
+    onClose();
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isCommitting && stage !== 'parsing' && stage !== 'uploading') {
+        resetModal();
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [isOpen, isCommitting, stage]);
+
   if (!isOpen) return null;
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -88,17 +112,25 @@ export function ExamScheduleScannerModal({
       setErrorText('Lütfen bir sınav takvimi görseli/PDF yükleyin veya metin yapıştırın.');
       return;
     }
+    const prevStage = stage;
     setStage('parsing');
-    const result = await callExamScannerAi({
-      rawText: rawText.trim(),
-      imageBase64,
-      mimeType,
-      preferEdge,
-    });
-    setRows(result.exams);
-    setAiSource(result.source);
-    setWarningText(result.warning ?? null);
-    setStage('review');
+    try {
+      const result = await callExamScannerAi({
+        rawText: rawText.trim(),
+        imageBase64,
+        mimeType,
+        preferEdge,
+      });
+      setRows(result.exams);
+      setAiSource(result.source);
+      setWarningText(result.warning ?? null);
+      setStage('review');
+    } catch (err) {
+      setErrorText(
+        err instanceof Error ? err.message : 'Sınav takvimi ayrıştırılamadı.'
+      );
+      setStage(prevStage === 'review' ? 'review' : 'idle');
+    }
   };
 
   const updateRow = (
@@ -123,7 +155,7 @@ export function ExamScheduleScannerModal({
   };
 
   const addManualRow = () => {
-    const in10 = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+    const in10 = addDaysYmd(toYmdLocal(new Date()), 10);
     setRows((prev) => [
       ...prev,
       {
@@ -140,8 +172,16 @@ export function ExamScheduleScannerModal({
 
   const handleCommit = async () => {
     if (rows.length === 0 || isCommitting) return;
-    setIsCommitting(true);
     setErrorText(null);
+    const invalidRow = rows.find((r) => !isValidYmdDate(r.date));
+    if (invalidRow) {
+      setErrorText(
+        `"${invalidRow.examTitle || invalidRow.subject}" satırı için geçerli bir sınav tarihi seçin.`
+      );
+      return;
+    }
+
+    setIsCommitting(true);
     try {
       const examEvents: Array<Omit<ExamCalendarEvent, 'id'>> = rows.map((r) => ({
         baslik: r.examTitle.trim() || `${r.subject} Sınavı`,
@@ -153,7 +193,7 @@ export function ExamScheduleScannerModal({
       }));
 
       // Her sınav için T-7, T-3, T-1 hazırlık blokları üret
-      const todayYmd = new Date().toISOString().slice(0, 10);
+      const todayYmd = toYmdLocal(new Date());
       const prepBlocks: Array<{
         dersAdi: string;
         konuNotu: string;
@@ -173,7 +213,7 @@ export function ExamScheduleScannerModal({
           const targetYmd = addDaysYmd(row.date, cfg.offset);
           const effectiveYmd = targetYmd >= todayYmd ? targetYmd : todayYmd;
           const [y, m, d] = effectiveYmd.split('-').map(Number);
-          const dt = new Date(y, (m || 1) - 1, d || 1, 17 + idx, 0, 0, 0);
+          const dt = new Date(y, m - 1, d, 17 + idx, 0, 0, 0);
           prepBlocks.push({
             dersAdi: row.subject.trim() || 'Genel',
             konuNotu: `[${cfg.label}] ${row.examTitle} (${row.topics.slice(0, 2).join(', ') || 'Tekrar'})`,
@@ -191,19 +231,6 @@ export function ExamScheduleScannerModal({
     } finally {
       setIsCommitting(false);
     }
-  };
-
-  const resetModal = () => {
-    setStage('idle');
-    setRawText('');
-    setFileName(null);
-    setImageBase64(undefined);
-    setMimeType(undefined);
-    setSourceFileUrl(null);
-    setRows([]);
-    setWarningText(null);
-    setErrorText(null);
-    onClose();
   };
 
   return (

@@ -1,10 +1,14 @@
 // src/components/RewardProgressWallet.tsx
 // Özellik 11: Öğrenci XP Cüzdanı ve Ödül Havuzu ilerleme kartı (/program & /profil).
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Award, CheckCircle2, ChevronDown, ChevronUp, Gift, Sparkles } from 'lucide-react';
 import type { FamilyRewardItem } from '../types/timecoach';
-import { listFamilyRewards, updateFamilyRewardStatus } from '../lib/v2Service';
+import {
+  V2_DATA_UPDATED_EVENT,
+  listFamilyRewards,
+  updateFamilyRewardStatus,
+} from '../lib/v2Service';
 import { GlassActionButton } from './GlassMotionControls';
 
 interface RewardProgressWalletProps {
@@ -18,6 +22,16 @@ export function RewardProgressWallet({
 }: RewardProgressWalletProps) {
   const [rewards, setRewards] = useState<FamilyRewardItem[]>(() => listFamilyRewards());
   const [expanded, setExpanded] = useState(!compact);
+
+  useEffect(() => {
+    const syncRewards = () => setRewards(listFamilyRewards());
+    window.addEventListener(V2_DATA_UPDATED_EVENT, syncRewards);
+    window.addEventListener('storage', syncRewards);
+    return () => {
+      window.removeEventListener(V2_DATA_UPDATED_EVENT, syncRewards);
+      window.removeEventListener('storage', syncRewards);
+    };
+  }, []);
 
   const handleClaim = (rewardId: string) => {
     const updated = updateFamilyRewardStatus(rewardId, 'claimed');

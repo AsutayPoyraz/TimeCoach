@@ -2,7 +2,7 @@
 // TimeCoach AI ana uygulama kabuğu: URL tabanlı SPA yönlendirme (/giris, /program, /odak, /ai-koc, /odalar, /profil, 404),
 // Rol bazlı yetkilendirme, AI Koç, Web Odak Modu, Sosyal Odak Odaları ve Sınıf Grupları.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Compass, SlidersHorizontal } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { AuthScreen } from './components/AuthScreen';
@@ -37,6 +37,7 @@ import { ThemeA11yProvider, useThemeA11y } from './hooks/useThemeA11y';
 import { NotificationProvider } from './hooks/useNotifications';
 import { focusSoundEngine } from './utils/focusAudio';
 import { isMistakeReviewDue } from './utils/academicFeatures';
+import { pickNextOpenStudySlot } from './utils/coachingInsights';
 import {
   getDefaultScreenForRole,
   getRouteForScreen,
@@ -214,6 +215,11 @@ function AppContent() {
     return 'rooms';
   });
   const [activeFocusBlock, setActiveFocusBlock] = useState<StudyBlock | null>(null);
+  const [teacherMessageDraft, setTeacherMessageDraft] = useState<{
+    studentId: number;
+    title: string;
+    body: string;
+  } | null>(null);
   const [isFocusRunning, setIsFocusRunning] = useState(false);
 
   const handleSetCommunitySection = useCallback((section: 'rooms' | 'classes') => {
@@ -477,15 +483,22 @@ function AppContent() {
     void logout().then(() => navigateToPath('/giris', true));
   };
 
-  const handleBoostSubjectBlock = async (dersAdi: string) => {
-    const start = new Date();
-    start.setDate(start.getDate() + 1);
-    start.setHours(18, 0, 0, 0);
+  const handleBoostSubjectBlock = async (
+    dersAdi: string,
+    options?: { konuNotu?: string; sureDk?: number }
+  ) => {
+    const sureDk = options?.sureDk || profile.oturumSuresiDk || 50;
+    const start = pickNextOpenStudySlot({
+      existingBlocks: blocks,
+      durationDk: sureDk,
+      dayOffset: 1,
+      preferredStartHour: 18,
+    });
     await addStudyBlock({
       dersAdi,
-      konuNotu: 'Deneme Net Analizi · Eksik Konu Pekiştirme',
+      konuNotu: options?.konuNotu || 'Deneme Net Analizi · Eksik Konu Pekiştirme',
       baslangicZamani: start.toISOString(),
-      sureDk: profile.oturumSuresiDk || 50,
+      sureDk,
       molaDk: profile.molaSuresiDk || 10,
     });
   };
@@ -622,6 +635,7 @@ function AppContent() {
                   onDeleteAccount={deleteMyAccount}
                   onSaveGoalContract={saveGoalContract}
                   onSendParentTeacherMessage={sendParentTeacherMessage}
+                  onOpenAcademic={() => navigateToScreen('parent_academic')}
                 />
               </GlassPanelTransition>
             ) : profile.rol === 'ogretmen' &&
@@ -656,6 +670,12 @@ function AppContent() {
                   onDeleteAccount={deleteMyAccount}
                   hasActiveAiProvider={Boolean(activeAiConnection)}
                   onAnalyzeAssignment={analyzeAssignmentWithAi}
+                  initialMessageDraft={teacherMessageDraft}
+                  onPrepareParentMessage={(draft) => {
+                    setTeacherMessageDraft(draft);
+                    navigateToScreen('teacher_messages');
+                  }}
+                  onClearMessageDraft={() => setTeacherMessageDraft(null)}
                 />
               </GlassPanelTransition>
             ) : (
