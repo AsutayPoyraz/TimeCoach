@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'r
 import {
   Activity,
   BookCheck,
+  BookmarkPlus,
   Calendar,
   CalendarPlus,
   Check,
@@ -16,6 +17,7 @@ import {
   Copy,
   Eye,
   FileUp,
+  FolderOpen,
   GraduationCap,
   Loader2,
   Megaphone,
@@ -37,7 +39,7 @@ import type {
   UserRole,
 } from '../types/timecoach';
 import { formatDateTime24h, formatTime24h } from '../utils/timeFormat';
-import { toYmdLocal } from '../utils/academicFeatures';
+import { isValidYmdDate, toYmdLocal } from '../utils/academicFeatures';
 import {
   buildClassAssignmentMatrix,
   buildMissingAssignmentReminderDraft,
@@ -59,6 +61,12 @@ import {
   GlassSegmentedControl,
 } from './GlassMotionControls';
 import { TimePicker24h } from './TimePicker24h';
+import {
+  addTeacherTemplate,
+  deleteTeacherTemplate,
+  loadTeacherTemplates,
+  type TeacherTemplateItem,
+} from '../utils/teacherTemplates';
 
 export type TeacherGroupSection = 'all' | 'classes' | 'assignments' | 'announcements';
 
@@ -175,13 +183,20 @@ export function ClassGroupsView({
     adSoyad: string;
   } | null>(null);
 
-  // Öğretmen yeni ödev formu
+  // Öğretmen yeni ödev formu & şablon kütüphanesi
   const [assignGroupId, setAssignGroupId] = useState<number>(groups[0]?.grupId ?? 0);
+  const [selectedAssignGroupIds, setSelectedAssignGroupIds] = useState<number[]>(() =>
+    groups[0] ? [groups[0].grupId] : []
+  );
   const [assignTitle, setAssignTitle] = useState('');
   const [assignDesc, setAssignDesc] = useState('');
   const [assignDueDate, setAssignDueDate] = useState('');
   const [assignFile, setAssignFile] = useState<{ url: string; name: string } | null>(null);
   const [assignFormError, setAssignFormError] = useState<string | null>(null);
+  const [assignSuccessNotice, setAssignSuccessNotice] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<TeacherTemplateItem[]>(() => loadTeacherTemplates());
+  const [showTemplateLibrary, setShowTemplateLibrary] = useState(false);
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
 
   // Öğretmen ödev düzenleme / silme durumları
   const [editingOdevId, setEditingOdevId] = useState<number | null>(null);
@@ -275,6 +290,26 @@ export function ClassGroupsView({
   const deleteAnnLockRef = useRef(false);
   const analyzeLockRef = useRef(false);
   const assignBlocksLockRef = useRef(false);
+
+  useEffect(() => {
+    const firstId = groups[0]?.grupId ?? 0;
+    if (groups.length === 0) {
+      if (assignGroupId !== 0) setAssignGroupId(0);
+      if (selectedAssignGroupIds.length > 0) setSelectedAssignGroupIds([]);
+      if (annGroupId !== 0) setAnnGroupId(0);
+      if (blockGroupId !== 0) setBlockGroupId(0);
+      return;
+    }
+    const validIds = new Set(groups.map((g) => g.grupId));
+    setSelectedAssignGroupIds((prev) => {
+      const filtered = prev.filter((id) => validIds.has(id));
+      if (filtered.length > 0) return filtered;
+      return firstId ? [firstId] : [];
+    });
+    if (!groups.some((g) => g.grupId === assignGroupId)) setAssignGroupId(firstId);
+    if (!groups.some((g) => g.grupId === annGroupId)) setAnnGroupId(firstId);
+    if (!groups.some((g) => g.grupId === blockGroupId)) setBlockGroupId(firstId);
+  }, [groups, assignGroupId, annGroupId, blockGroupId]);
 
   useEffect(() => {
     if (!detailModalOpen) return;
@@ -376,17 +411,87 @@ export function ClassGroupsView({
     }
   };
 
+  const toggleAssignGroupSelection = (grupId: number) => {
+    setAssignFormError(null);
+    setAssignSuccessNotice(null);
+    setSelectedAssignGroupIds((prev) => {
+      const next = prev.includes(grupId)
+        ? prev.filter((id) => id !== grupId)
+        : [...prev, grupId];
+      if (next[0]) setAssignGroupId(next[0]);
+      return next;
+    });
+  };
+
+  const handleToggleAllAssignGroups = () => {
+    setAssignFormError(null);
+    setAssignSuccessNotice(null);
+    if (selectedAssignGroupIds.length === groups.length) {
+      const firstId = groups[0]?.grupId;
+      setSelectedAssignGroupIds(firstId ? [firstId] : []);
+      if (firstId) setAssignGroupId(firstId);
+    } else {
+      const allIds = groups.map((g) => g.grupId);
+      setSelectedAssignGroupIds(allIds);
+      if (allIds[0]) setAssignGroupId(allIds[0]);
+    }
+  };
+
+  const handleSaveAssignmentTemplate = () => {
+    setAssignFormError(null);
+    setTemplateNotice(null);
+    if (!assignTitle.trim()) {
+      setAssignFormError('Şablon olarak kaydetmek için önce ödev başlığını yazın.');
+      return;
+    }
+    const nextList = addTeacherTemplate({
+      kind: 'assignment',
+      name: assignTitle.trim(),
+      title: assignTitle.trim(),
+      description: assignDesc.trim() || 'Sınıf ödev/test çalışması',
+    });
+    setTemplates(nextList);
+    setShowTemplateLibrary(true);
+    setTemplateNotice(`"${assignTitle.trim()}" şablon kütüphanesine kaydedildi.`);
+  };
+
+  const handleApplyAssignmentTemplate = (tpl: TeacherTemplateItem) => {
+    setAssignTitle(tpl.title);
+    setAssignDesc(tpl.description);
+    setAssignFormError(null);
+    setAssignSuccessNotice(null);
+    setTemplateNotice(`"${tpl.name}" şablonu forma yüklendi.`);
+  };
+
+  const handleDeleteAssignmentTemplate = (tpl: TeacherTemplateItem) => {
+    const nextList = deleteTeacherTemplate(tpl.id);
+    setTemplates(nextList);
+    setTemplateNotice(`"${tpl.name}" şablonu kaldırıldı.`);
+  };
+
   const handleCreateAssignment = async (e: FormEvent) => {
     e.preventDefault();
     if (assignLockRef.current) return;
     setLocalError(null);
     setAssignFormError(null);
-    const targetGroupId = assignGroupId || groups[0]?.grupId;
+    setAssignSuccessNotice(null);
+    const targetGroupIds =
+      selectedAssignGroupIds.length > 0
+        ? selectedAssignGroupIds
+        : assignGroupId
+          ? [assignGroupId]
+          : groups[0]
+            ? [groups[0].grupId]
+            : [];
+    if (targetGroupIds.length === 0) {
+      setAssignFormError('Ödev yayınlamak için en az bir hedef sınıf seçin.');
+      return;
+    }
     const check = validateAssignmentInput({
-      grupId: targetGroupId,
+      grupId: targetGroupIds[0],
       baslik: assignTitle,
     });
-    if (!check.ok || !targetGroupId) {
+    if (!check.ok) {
       setAssignFormError(
         check.error ?? 'Ödev başlığı ve hedef sınıf grubu seçimi zorunludur.'
       );
@@ -400,14 +505,23 @@ export function ClassGroupsView({
     assignLockRef.current = true;
     setIsCreatingAssign(true);
     try {
-      await onCreateAssignment({
-        grupId: targetGroupId,
-        baslik: assignTitle.trim(),
-        aciklama: assignDesc.trim() || undefined,
-        dosyaUrl: assignFile?.url ?? null,
-        dosyaAdi: assignFile?.name ?? null,
-        sonTarih: dueCheck.isoValue,
-      });
+      const trimmedTitle = assignTitle.trim();
+      const trimmedDesc = assignDesc.trim() || undefined;
+      for (const targetId of targetGroupIds) {
+        await onCreateAssignment({
+          grupId: targetId,
+          baslik: trimmedTitle,
+          aciklama: trimmedDesc,
+          dosyaUrl: assignFile?.url ?? null,
+          dosyaAdi: assignFile?.name ?? null,
+          sonTarih: dueCheck.isoValue,
+        });
+      }
+      setAssignSuccessNotice(
+        targetGroupIds.length > 1
+          ? `"${trimmedTitle}" ödevi ${targetGroupIds.length} sınıfa toplu olarak yayınlandı.`
+          : `"${trimmedTitle}" ödevi seçili sınıfa yayınlandı.`
+      );
       setAssignTitle('');
       setAssignDesc('');
       setAssignDueDate('');
@@ -705,11 +819,16 @@ export function ClassGroupsView({
       setBlockFormError('Lütfen en az 2 karakterlik geçerli bir ders adı girin.');
       return;
     }
-    if (!blockDate) {
-      setBlockFormError('Lütfen geçerli bir tarih seçin.');
+    if (!isValidYmdDate(blockDate)) {
+      setBlockFormError('Lütfen geçerli bir tarih seçin (YYYY-AA-GG).');
       return;
     }
-    const startIso = new Date(`${blockDate}T${blockTime}:00`).toISOString();
+    const parsedBlockStart = new Date(`${blockDate}T${blockTime}:00`);
+    if (Number.isNaN(parsedBlockStart.getTime())) {
+      setBlockFormError('Başlangıç tarih ve saati geçersiz.');
+      return;
+    }
+    const startIso = parsedBlockStart.toISOString();
     const sure = Math.min(180, Math.max(15, Number(blockSureDk) || 50));
     const targetStudentUserId =
       blockTargetStudentId === 'all' ? null : Number(blockTargetStudentId);
@@ -746,11 +865,27 @@ export function ClassGroupsView({
     e.preventDefault();
     if (!onAssignStudyBlocks || !studentDetail || quickAssigning) return;
     const targetGrupId = detailGroupId || groups[0]?.grupId;
-    if (!targetGrupId || !quickDers.trim()) return;
+    if (!targetGrupId) {
+      setQuickMsg('Atama için aktif sınıf grubu bulunamadı.');
+      return;
+    }
+    if (!quickDers.trim()) {
+      setQuickMsg('Lütfen ders adını girin.');
+      return;
+    }
+    if (!isValidYmdDate(quickDate)) {
+      setQuickMsg('Lütfen geçerli bir tarih seçin (YYYY-AA-GG).');
+      return;
+    }
+    const parsedQuickStart = new Date(`${quickDate}T${quickTime}:00`);
+    if (Number.isNaN(parsedQuickStart.getTime())) {
+      setQuickMsg('Başlangıç tarih ve saati geçersiz.');
+      return;
+    }
     setQuickAssigning(true);
     setQuickMsg(null);
     try {
-      const startIso = new Date(`${quickDate}T${quickTime}:00`).toISOString();
+      const startIso = parsedQuickStart.toISOString();
       await onAssignStudyBlocks({
         grupId: targetGrupId,
         targetStudentUserId: studentDetail.ogrenciUserId,
@@ -913,36 +1048,166 @@ export function ClassGroupsView({
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                 Gruba Test / Ödev Ata
               </h2>
-              {hasAnyAssignments && teacherSection === 'assignments' && (
+              <div className="flex flex-wrap items-center gap-1.5">
                 <GlassActionButton
                   type="button"
                   variant="secondary"
                   size="xs"
-                  onClick={() => setShowCreateAssignForm(false)}
+                  onClick={() => setShowTemplateLibrary((prev) => !prev)}
+                  aria-expanded={showTemplateLibrary}
                 >
-                  Gizle
+                  <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  Şablon Kütüphanesi ({templates.filter((t) => t.kind === 'assignment').length})
                 </GlassActionButton>
+                <GlassActionButton
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  onClick={handleSaveAssignmentTemplate}
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Şablon Olarak Kaydet
+                </GlassActionButton>
+                {hasAnyAssignments && teacherSection === 'assignments' && (
+                  <GlassActionButton
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => setShowCreateAssignForm(false)}
+                  >
+                    Gizle
+                  </GlassActionButton>
+                )}
+              </div>
+            </div>
+
+            {showTemplateLibrary && (
+              <div
+                data-testid="teacher-assignment-template-library"
+                className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 space-y-2 dark:border-sky-800/60 dark:bg-sky-950/25"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                    Kayıtlı Ödev &amp; Test Şablonları
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplateLibrary(false)}
+                    className="text-[11px] font-medium text-slate-600 hover:underline dark:text-slate-300"
+                  >
+                    Kapat
+                  </button>
+                </div>
+                {templates.filter((t) => t.kind === 'assignment').length === 0 ? (
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Henüz kayıtlı ödev şablonu yok. Formu doldurup &ldquo;Şablon Olarak Kaydet&rdquo; butonuna tıklayın.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                    {templates
+                      .filter((t) => t.kind === 'assignment')
+                      .map((tpl) => (
+                        <div
+                          key={tpl.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 dark:border-[#252d3d] dark:bg-[#0d1017]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                              {tpl.name}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-600 dark:text-slate-300">
+                              {tpl.description}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <GlassActionButton
+                              type="button"
+                              variant="sky"
+                              size="xs"
+                              onClick={() => handleApplyAssignmentTemplate(tpl)}
+                            >
+                              Uygula
+                            </GlassActionButton>
+                            <GlassActionButton
+                              type="button"
+                              variant="danger"
+                              iconOnly
+                              size="xs"
+                              onClick={() => handleDeleteAssignmentTemplate(tpl)}
+                              aria-label={`"${tpl.name}" şablonunu sil`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </GlassActionButton>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {templateNotice && (
+              <p
+                role="status"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900 dark:border-emerald-700/50 dark:bg-emerald-950/35 dark:text-emerald-200"
+              >
+                {templateNotice}
+              </p>
+            )}
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  Hedef Sınıflar ({selectedAssignGroupIds.length}/{groups.length} seçili — tek tıkla çoklu atama)
+                </span>
+                {groups.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleToggleAllAssignGroups}
+                    className="text-[11px] font-semibold text-sky-700 hover:underline dark:text-sky-400"
+                  >
+                    {selectedAssignGroupIds.length === groups.length
+                      ? 'Tek Sınıfa Düşür'
+                      : 'Tüm Sınıfları Seç'}
+                  </button>
+                )}
+              </div>
+              {groups.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Ödev atamak için önce bir sınıf grubu oluşturun.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {groups.map((g) => {
+                    const checked = selectedAssignGroupIds.includes(g.grupId);
+                    return (
+                      <label
+                        key={g.grupId}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors min-h-[34px] ${
+                          checked
+                            ? 'border-sky-600 bg-sky-50 text-sky-950 dark:border-sky-500 dark:bg-sky-950/40 dark:text-sky-100'
+                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleAssignGroupSelection(g.grupId)}
+                          className="h-3.5 w-3.5 rounded accent-sky-700"
+                        />
+                        <span>{g.grupAdi}</span>
+                      </label>
+                    );
+                  })}
+                </div>
               )}
             </div>
-            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-              <select
-                aria-label="Hedef sınıf grubu"
-                value={assignGroupId || groups[0]?.grupId || 0}
-                onChange={(e) => {
-                  setAssignGroupId(Number(e.target.value));
-                  if (assignFormError) setAssignFormError(null);
-                }}
-                className="w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500 min-h-[40px]"
-              >
-                {groups.map((g) => (
-                  <option key={g.grupId} value={g.grupId}>
-                    {g.grupAdi}
-                  </option>
-                ))}
-              </select>
+
+            <div className="grid grid-cols-1 gap-2">
               <input
                 type="text"
                 value={assignTitle}
+                aria-label="Ödev veya test başlığı"
                 aria-invalid={Boolean(assignFormError)}
                 onChange={(e) => {
                   setAssignTitle(e.target.value);
@@ -969,6 +1234,14 @@ export function ClassGroupsView({
                 className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
               >
                 {assignFormError}
+              </p>
+            )}
+            {assignSuccessNotice && (
+              <p
+                role="status"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-700/50 dark:bg-emerald-950/35 dark:text-emerald-200"
+              >
+                {assignSuccessNotice}
               </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1013,7 +1286,11 @@ export function ClassGroupsView({
                 ) : (
                   <BookCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                {isCreatingAssign ? 'Yayınlanıyor...' : 'Ödevi Yayınla'}
+                {isCreatingAssign
+                  ? 'Yayınlanıyor...'
+                  : selectedAssignGroupIds.length > 1
+                    ? `${selectedAssignGroupIds.length} Sınıfa Yayınla`
+                    : 'Ödevi Yayınla'}
               </GlassActionButton>
             </div>
           </form>

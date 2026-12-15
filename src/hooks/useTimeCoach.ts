@@ -61,7 +61,6 @@ import {
   buildDemoRoomTimer,
 } from '../utils/academicSeed';
 import {
-  createDemoState,
   createInitialDemoSnapshot,
   DEFAULT_AVAILABILITY,
 } from '../utils/demoSeed';
@@ -119,7 +118,6 @@ import {
   awardXpToSupabaseProfile,
   clearClientByokCredentials,
   clearV2LocalStorage,
-  extractV2Snapshot,
   getClientByokCredentials,
   getUserXpBalance,
   hydrateV2FromServer,

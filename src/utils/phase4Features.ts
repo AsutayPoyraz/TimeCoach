@@ -54,24 +54,6 @@ export interface VoiceSchedulePreviewResult {
   preview?: VoiceSchedulePreview;
 }
 
-const KNOWN_SUBJECTS_TR = [
-  'Matematik',
-  'Geometri',
-  'Fizik',
-  'Kimya',
-  'Biyoloji',
-  'Türkçe',
-  'Edebiyat',
-  'Tarih',
-  'Coğrafya',
-  'Felsefe',
-  'İngilizce',
-  'Fen Bilimleri',
-  'İnkılap Tarihi',
-  'Paragraf',
-  'Sosyal Bilimler',
-] as const;
-
 const TR_DAY_INDEX: Array<{ dayIndex: number; label: string; tokens: string[] }> = [
   { dayIndex: 0, label: 'Pazartesi', tokens: ['pazartesi', 'pzt'] },
   { dayIndex: 1, label: 'Salı', tokens: ['sali'] },
@@ -105,14 +87,37 @@ function normalizeTr(text: string): string {
     .replace(/î/g, 'i');
 }
 
+const SUBJECT_MATCH_ALIASES: Array<{ subject: string; stems: string[] }> = [
+  { subject: 'Matematik', stems: ['matematik', 'matematig'] },
+  { subject: 'Geometri', stems: ['geometri'] },
+  { subject: 'Fizik', stems: ['fizik', 'fizig'] },
+  { subject: 'Kimya', stems: ['kimya'] },
+  { subject: 'Biyoloji', stems: ['biyoloji'] },
+  { subject: 'Türkçe', stems: ['turkce'] },
+  { subject: 'Edebiyat', stems: ['edebiyat'] },
+  { subject: 'Tarih', stems: ['tarih'] },
+  { subject: 'Coğrafya', stems: ['cografya'] },
+  { subject: 'Felsefe', stems: ['felsefe'] },
+  { subject: 'İngilizce', stems: ['ingilizce'] },
+  { subject: 'Fen Bilimleri', stems: ['fen bilimleri'] },
+  { subject: 'İnkılap Tarihi', stems: ['inkilap tarihi'] },
+  { subject: 'Paragraf', stems: ['paragraf'] },
+  { subject: 'Sosyal Bilimler', stems: ['sosyal bilimler'] },
+];
+
 function findSubjectMatchesInOrder(text: string): Array<{ subject: string; index: number }> {
   const norm = normalizeTr(text);
   const found: Array<{ subject: string; index: number }> = [];
-  for (const subj of KNOWN_SUBJECTS_TR) {
-    const token = normalizeTr(subj);
-    const idx = norm.indexOf(token);
-    if (idx !== -1) {
-      found.push({ subject: subj, index: idx });
+  for (const entry of SUBJECT_MATCH_ALIASES) {
+    let bestIdx = -1;
+    for (const stem of entry.stems) {
+      const idx = norm.indexOf(stem);
+      if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
+        bestIdx = idx;
+      }
+    }
+    if (bestIdx !== -1) {
+      found.push({ subject: entry.subject, index: bestIdx });
     }
   }
   return found.sort((a, b) => a.index - b.index);

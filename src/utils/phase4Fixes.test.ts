@@ -82,6 +82,15 @@ test('5.1 parseTurkishVoiceScheduleCommand doğal dil yerine-alma komutunu ayrı
   assert.equal(intent.replacedSubject, 'Fizik');
   assert.equal(intent.targetSubject, 'Geometri');
   assert.equal(intent.totalDurationDk, 120);
+
+  const softened = parseTurkishVoiceScheduleCommand(
+    'Yarın akşam matematiği çıkar yerine 1 saat fizik ekle',
+    ref
+  );
+  assert.ok(softened);
+  assert.equal(softened.replacedSubject, 'Matematik');
+  assert.equal(softened.targetSubject, 'Fizik');
+  assert.equal(softened.totalDurationDk, 60);
 });
 
 test('5.1 buildVoiceSchedulePreview orijinal blokları bozmadan onay önizlemesi üretir', () => {

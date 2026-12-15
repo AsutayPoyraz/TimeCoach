@@ -196,6 +196,16 @@ export function TeacherDashboardView({
     return Array.from(map.values());
   }, [classGroups]);
 
+  useEffect(() => {
+    if (uniqueStudents.length === 0) return;
+    if (
+      msgTargetStudentId &&
+      !uniqueStudents.some((s) => String(s.userId) === msgTargetStudentId)
+    ) {
+      setMsgTargetStudentId(String(uniqueStudents[0].userId));
+    }
+  }, [uniqueStudents, msgTargetStudentId]);
+
   const handleSendMessageToParent = async (e: FormEvent) => {
     e.preventDefault();
     if (!onSendParentTeacherMessage || msgLockRef.current || isSendingMsg) return;

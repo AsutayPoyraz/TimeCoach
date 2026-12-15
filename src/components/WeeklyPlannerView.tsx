@@ -11,6 +11,8 @@ import {
   CheckCircle2,
   ChevronDown,
   Download,
+  FileText,
+  GripVertical,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -43,7 +45,9 @@ import {
   CURRICULUM_CATALOG,
   buildPrintableScheduleHtml,
   buildSmartBoostFromAcademicState,
+  buildStudentWeeklyProgressReportHtml,
   computeCurriculumProgress,
+  computeStudentWeeklyReportMetrics,
   getCurriculumCatalogForProfile,
   getUpcomingExamsWithCountdown,
   isMistakeReviewDue,
@@ -275,6 +279,11 @@ export function WeeklyPlannerView({
   const [showReminderExplain, setShowReminderExplain] = useState(false);
   const [planConfigError, setPlanConfigError] = useState<string | null>(null);
   const [plannerActionError, setPlannerActionError] = useState<string | null>(null);
+  const [showWeeklyReportModal, setShowWeeklyReportModal] = useState(false);
+  const [draggingBlockId, setDraggingBlockId] = useState<number | null>(null);
+  const [dragOverDayKey, setDragOverDayKey] = useState<string | null>(null);
+  const [movingBlockId, setMovingBlockId] = useState<number | null>(null);
+  const [moveStatusNotice, setMoveStatusNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (!showExportMenu) return;
@@ -350,6 +359,17 @@ export function WeeklyPlannerView({
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [editingBlock, isSavingEdit]);
+
+  useEffect(() => {
+    if (!showWeeklyReportModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowWeeklyReportModal(false);
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [showWeeklyReportModal]);
 
   useEffect(() => {
     const avail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
@@ -585,6 +605,127 @@ export function WeeklyPlannerView({
     }
     return Array.from(groups.entries());
   }, [filteredBlocks, todayKey]);
+
+  const weekDropDays = useMemo(() => {
+    const base = new Date();
+    const mondayOffset = (base.getDay() + 6) % 7;
+    const monday = new Date(base);
+    monday.setDate(base.getDate() - mondayOffset);
+    monday.setHours(0, 0, 0, 0);
+    const shortFmt = new Intl.DateTimeFormat('tr-TR', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    });
+    const daysMap = new Map<string, { key: string; shortLabel: string; count: number }>();
+    for (let i = 0; i < 7; i += 1) {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + i);
+      const key = toDayKey(d.toISOString());
+      daysMap.set(key, {
+        key,
+        shortLabel: shortFmt.format(d),
+        count: 0,
+      });
+    }
+    for (const blk of blocks) {
+      const key = toDayKey(blk.baslangicZamani);
+      const existing = daysMap.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else if (key !== 'invalid-date') {
+        const dt = new Date(blk.baslangicZamani);
+        if (!Number.isNaN(dt.getTime())) {
+          daysMap.set(key, {
+            key,
+            shortLabel: shortFmt.format(dt),
+            count: 1,
+          });
+        }
+      }
+    }
+    return Array.from(daysMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+  }, [blocks]);
+
+  const weeklyReportMetrics = useMemo(
+    () =>
+      computeStudentWeeklyReportMetrics({
+        studentName: profile.adSoyad,
+        sinifDuzeyi: profile.sinifDuzeyi,
+        hedefSinav: profile.hedefSinav,
+        gunlukHedefDk: profile.gunlukHedefDk,
+        weeklyGoalOverrideDk: goalContract?.haftalikOdakHedefDk ?? null,
+        blocks,
+        sessions,
+        academicState,
+      }),
+    [academicState, blocks, goalContract?.haftalikOdakHedefDk, profile, sessions]
+  );
+
+  const handleMoveBlockToDay = async (blockId: number, targetDayKey: string) => {
+    if (!onUpdateBlock || movingBlockId !== null) return;
+    const targetBlock = blocks.find((b) => b.blockId === blockId);
+    if (!targetBlock || targetBlock.durum === 'tamamlandi') return;
+    const currentDayKey = toDayKey(targetBlock.baslangicZamani);
+    if (currentDayKey === targetDayKey) {
+      setDraggingBlockId(null);
+      setDragOverDayKey(null);
+      return;
+    }
+    const [yyyy, mm, dd] = targetDayKey.split('-').map(Number);
+    if (!Number.isFinite(yyyy) || !Number.isFinite(mm) || !Number.isFinite(dd)) return;
+    const nextDt = new Date(targetBlock.baslangicZamani);
+    if (Number.isNaN(nextDt.getTime())) return;
+    nextDt.setFullYear(yyyy, mm - 1, dd);
+
+    setPlannerActionError(null);
+    setMoveStatusNotice(null);
+    setMovingBlockId(blockId);
+    setDraggingBlockId(null);
+    setDragOverDayKey(null);
+    try {
+      await onUpdateBlock(blockId, {
+        baslangicZamani: nextDt.toISOString(),
+      });
+      const label = new Intl.DateTimeFormat('tr-TR', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'short',
+      }).format(nextDt);
+      setMoveStatusNotice(`"${targetBlock.dersAdi}" bloğu ${label} gününe taşındı.`);
+    } catch (err) {
+      setPlannerActionError(
+        err instanceof Error ? err.message : 'Çalışma bloğu taşınamadı.'
+      );
+    } finally {
+      setMovingBlockId(null);
+    }
+  };
+
+  const handlePrintStudentReport = () => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    document.body.classList.add('tc-printing-student-report');
+    const cleanup = () => {
+      document.body.classList.remove('tc-printing-student-report');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+    window.setTimeout(cleanup, 1200);
+  };
+
+  const handleDownloadStudentReportHtml = () => {
+    const html = buildStudentWeeklyProgressReportHtml(weeklyReportMetrics);
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `timecoach-haftalik-karne-${toYmdLocal(new Date())}.html`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  };
 
   const handleAddSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -911,8 +1052,20 @@ export function WeeklyPlannerView({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={reduceMotion ? undefined : { opacity: 0, y: -4, scale: 0.97 }}
                   transition={GLASS_SPRING}
-                  className="tc-glass-panel absolute left-0 z-30 mt-2 w-52 rounded-2xl p-1.5 shadow-2xl"
+                  className="tc-glass-panel tc-opaque-popover !bg-white dark:!bg-[#0b111c] absolute left-0 z-30 mt-2 w-60 rounded-2xl p-1.5 shadow-2xl"
                 >
+                  <GlassInteractiveButton
+                    role="menuitem"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      setShowWeeklyReportModal(true);
+                    }}
+                    contentClassName="relative z-10 flex w-full items-center gap-2"
+                    className="flex min-h-[40px] w-full items-center rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-sky-50 dark:text-slate-100 dark:hover:bg-sky-950/50"
+                  >
+                    <FileText className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                    Haftalık İlerleme Karnesi (PDF)
+                  </GlassInteractiveButton>
                   <GlassInteractiveButton
                     role="menuitem"
                     onClick={() => {
@@ -941,6 +1094,16 @@ export function WeeklyPlannerView({
               )}
             </AnimatePresence>
           </div>
+
+          <GlassActionButton
+            variant="secondary"
+            size="md"
+            data-testid="open-weekly-report-btn"
+            onClick={() => setShowWeeklyReportModal(true)}
+          >
+            <FileText className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+            İlerleme Karnesi (PDF)
+          </GlassActionButton>
 
           {/* Tek Bildirim Zili Açılır Menüsü (Hatırlatıcıları Aç + Hatırlatmayı Önizle) */}
           {(onToggleReminders || nudgePreview) && (
@@ -1419,6 +1582,81 @@ export function WeeklyPlannerView({
         </div>
       )}
 
+      {filter === 'week' && onUpdateBlock && (
+        <section
+          aria-label="Hafta içi günlere sürükle bırak şeridi"
+          data-testid="weekly-drop-strip"
+          className="tc-glass-panel rounded-2xl p-3.5 space-y-2.5 print:hidden"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-slate-900 dark:text-white">
+              Sürükle &amp; Bırak Haftalık Planlama
+            </span>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Bekleyen blokları aşağıdaki gün kutularına sürükleyebilir veya &quot;···&quot; menüsünden gününü değiştirebilirsin.
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+            {weekDropDays.map((day) => {
+              const isDropTarget = dragOverDayKey === day.key;
+              return (
+                <div
+                  key={day.key}
+                  data-testid={`week-drop-day-${day.key}`}
+                  data-day-key={day.key}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverDayKey !== day.key) setDragOverDayKey(day.key);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverDayKey === day.key) setDragOverDayKey(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const rawId = e.dataTransfer.getData('text/plain');
+                    const blockId = Number(rawId || draggingBlockId);
+                    if (Number.isFinite(blockId) && blockId > 0) {
+                      void handleMoveBlockToDay(blockId, day.key);
+                    }
+                  }}
+                  className={`rounded-xl border px-2.5 py-2 text-center transition-colors ${
+                    isDropTarget
+                      ? 'border-sky-600 bg-sky-100/80 ring-2 ring-sky-500/40 dark:border-sky-400 dark:bg-sky-950/60'
+                      : day.key === todayKey
+                      ? 'border-sky-300 bg-sky-50/70 dark:border-sky-500/40 dark:bg-sky-950/30'
+                      : 'border-slate-200 bg-slate-50/70 dark:border-[#1f2633] dark:bg-[#07090d]'
+                  }`}
+                >
+                  <p className="text-[11px] font-semibold capitalize text-slate-900 dark:text-white">
+                    {day.shortLabel}
+                  </p>
+                  <p className="font-mono-tabular text-[10px] text-slate-500 dark:text-slate-400">
+                    {day.count} blok
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {moveStatusNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900 dark:border-emerald-600/40 dark:bg-emerald-950/30 dark:text-emerald-200"
+        >
+          <span>{moveStatusNotice}</span>
+          <button
+            type="button"
+            onClick={() => setMoveStatusNotice(null)}
+            className="rounded px-2 py-0.5 text-[11px] hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
+          >
+            Kapat
+          </button>
+        </div>
+      )}
+
       {/* Çalışma blokları listesi / Cam Boş Durum Kartı */}
         {groupedByDay.length === 0 ? (
           <motion.div
@@ -1476,7 +1714,28 @@ export function WeeklyPlannerView({
             {groupedByDay.map(([dayKey, group]) => (
               <section
                 key={dayKey}
-                className="tc-glass-panel rounded-2xl overflow-hidden"
+                data-day-key={dayKey}
+                onDragOver={(e) => {
+                  if (filter !== 'week' || !onUpdateBlock) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverDayKey !== dayKey) setDragOverDayKey(dayKey);
+                }}
+                onDragLeave={() => {
+                  if (dragOverDayKey === dayKey) setDragOverDayKey(null);
+                }}
+                onDrop={(e) => {
+                  if (filter !== 'week' || !onUpdateBlock) return;
+                  e.preventDefault();
+                  const rawId = e.dataTransfer.getData('text/plain');
+                  const blockId = Number(rawId || draggingBlockId);
+                  if (Number.isFinite(blockId) && blockId > 0) {
+                    void handleMoveBlockToDay(blockId, dayKey);
+                  }
+                }}
+                className={`tc-glass-panel rounded-2xl overflow-hidden transition-shadow ${
+                  dragOverDayKey === dayKey ? 'ring-2 ring-sky-500' : ''
+                }`}
               >
                 <div className="border-b border-slate-200/80 px-5 py-3.5 dark:border-sky-500/15">
                   <h2 className="font-display text-sm font-bold capitalize text-slate-900 dark:text-white">
@@ -1488,13 +1747,38 @@ export function WeeklyPlannerView({
                   {group.items.map((block) => {
                     const isDone = block.durum === 'tamamlandi';
                     const isMenuOpen = openBlockMenuId === block.blockId;
+                    const canDragThisBlock = filter === 'week' && !isDone && Boolean(onUpdateBlock);
 
                     return (
                       <div
                         key={block.blockId}
-                        className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between transition-colors hover:bg-slate-50/70 dark:hover:bg-sky-950/20"
+                        data-block-id={block.blockId}
+                        draggable={canDragThisBlock}
+                        onDragStart={(e) => {
+                          if (!canDragThisBlock) return;
+                          setDraggingBlockId(block.blockId);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', String(block.blockId));
+                        }}
+                        onDragEnd={() => {
+                          setDraggingBlockId(null);
+                          setDragOverDayKey(null);
+                        }}
+                        className={`flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between transition-colors hover:bg-slate-50/70 dark:hover:bg-sky-950/20 ${
+                          draggingBlockId === block.blockId ? 'opacity-60' : ''
+                        }`}
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex items-start gap-2.5">
+                          {canDragThisBlock && (
+                            <span
+                              title="Farklı bir güne taşımak için sürükle"
+                              aria-hidden="true"
+                              className="mt-1 hidden sm:inline-flex cursor-grab text-slate-400 hover:text-sky-700 dark:text-slate-500 dark:hover:text-sky-300"
+                            >
+                              <GripVertical className="h-4 w-4" />
+                            </span>
+                          )}
+                          <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
                               {block.dersAdi}
@@ -1521,6 +1805,7 @@ export function WeeklyPlannerView({
                           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
                             {block.konuNotu || 'Konu çalışması ve soru çözümü'}
                           </p>
+                          </div>
                         </div>
 
                         <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
@@ -1557,7 +1842,7 @@ export function WeeklyPlannerView({
                                 )
                               }
                             >
-                              {deletingBlockId === block.blockId ? (
+                              {deletingBlockId === block.blockId || movingBlockId === block.blockId ? (
                                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                               ) : (
                                 <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
@@ -1568,7 +1853,7 @@ export function WeeklyPlannerView({
                               <div
                                 role="menu"
                                 aria-label={`${block.dersAdi} seçenekleri`}
-                                className="tc-glass-panel absolute right-0 top-11 z-30 w-40 rounded-2xl p-1.5 shadow-2xl"
+                                className="tc-glass-panel tc-opaque-popover !bg-white dark:!bg-[#0b111c] absolute right-0 top-11 z-30 w-52 rounded-2xl p-1.5 shadow-2xl space-y-1"
                               >
                                 {onUpdateBlock && (
                                   <GlassInteractiveButton
@@ -1583,6 +1868,33 @@ export function WeeklyPlannerView({
                                     <Pencil className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" aria-hidden="true" />
                                     Düzenle
                                   </GlassInteractiveButton>
+                                )}
+                                {onUpdateBlock && !isDone && (
+                                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-2.5 py-2 dark:border-[#1f2633] dark:bg-[#07090d]">
+                                    <label
+                                      htmlFor={`move-day-select-${block.blockId}`}
+                                      className="block text-[10.5px] font-semibold text-slate-600 dark:text-slate-400"
+                                    >
+                                      Günü Değiştir
+                                    </label>
+                                    <select
+                                      id={`move-day-select-${block.blockId}`}
+                                      aria-label={`${block.dersAdi} gününü değiştir`}
+                                      value={toDayKey(block.baslangicZamani)}
+                                      onChange={(e) => {
+                                        const nextDay = e.target.value;
+                                        setOpenBlockMenuId(null);
+                                        void handleMoveBlockToDay(block.blockId, nextDay);
+                                      }}
+                                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-900 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                                    >
+                                      {weekDropDays.map((d) => (
+                                        <option key={d.key} value={d.key}>
+                                          {d.shortLabel}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </div>
                                 )}
                                 <GlassInteractiveButton
                                   role="menuitem"
@@ -2599,6 +2911,171 @@ export function WeeklyPlannerView({
           });
         }}
       />
+
+      {showWeeklyReportModal && (
+        <div
+          id="student-weekly-report-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="student-weekly-report-title"
+          onClick={() => setShowWeeklyReportModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+        >
+          <div
+            id="student-weekly-report-card"
+            onClick={(e) => e.stopPropagation()}
+            className="tc-glass-panel tc-opaque-popover !bg-white dark:!bg-[#0b111c] max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl shadow-2xl"
+          >
+            <div className="h-[2px] w-full bg-sky-500 print:hidden" aria-hidden="true" />
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-[#1f2633]">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                  TimeCoach AI · Öğrenci Raporu
+                </p>
+                <h2
+                  id="student-weekly-report-title"
+                  className="mt-0.5 font-display text-lg font-bold text-slate-900 dark:text-white"
+                >
+                  Haftalık İlerleme Karnesi
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                  {weeklyReportMetrics.studentName} · {weeklyReportMetrics.sinifDuzeyi} ·{' '}
+                  {weeklyReportMetrics.hedefSinav} · {weeklyReportMetrics.weekRangeLabel}
+                </p>
+              </div>
+              <GlassActionButton
+                type="button"
+                variant="secondary"
+                iconOnly
+                onClick={() => setShowWeeklyReportModal(false)}
+                aria-label="Karne penceresini kapat"
+                className="print:hidden"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </GlassActionButton>
+            </div>
+
+            <div className="space-y-5 p-6">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Odak Süresi / Haftalık Hedef
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                    {weeklyReportMetrics.weeklyFocusMinutes} / {weeklyReportMetrics.weeklyTargetMinutes} dk
+                  </p>
+                  <p className="mt-0.5 font-mono-tabular text-xs font-semibold text-sky-700 dark:text-sky-400">
+                    %{weeklyReportMetrics.focusCompletionPct} tamamlanma · {weeklyReportMetrics.completedBlocksCount}/{weeklyReportMetrics.totalBlocksCount} blok
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Yanlış Kutusu Tekrar Oranı
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                    %{weeklyReportMetrics.mistakeReviewRatePct}
+                  </p>
+                  <p className="mt-0.5 font-mono-tabular text-xs text-slate-600 dark:text-slate-300">
+                    {weeklyReportMetrics.reviewedMistakeCards}/{weeklyReportMetrics.totalMistakeCards} kart tekrar edildi · {weeklyReportMetrics.dueMistakeCards} bekleyen
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Deneme Net Trendi
+                  </p>
+                  <p className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                    {weeklyReportMetrics.latestExamNet !== null ? `${weeklyReportMetrics.latestExamNet} net` : '—'}
+                  </p>
+                  <p className="mt-0.5 font-mono-tabular text-xs text-emerald-700 dark:text-emerald-400">
+                    {weeklyReportMetrics.overallNetChange !== null
+                      ? `Toplam değişim: ${weeklyReportMetrics.overallNetChange >= 0 ? '+' : ''}${weeklyReportMetrics.overallNetChange}`
+                      : weeklyReportMetrics.targetNet
+                      ? `Hedef: ${weeklyReportMetrics.targetNet} net`
+                      : 'İlk deneme kaydını ekleyebilirsin'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                  Deneme Net Geçmişi
+                </h3>
+                {weeklyReportMetrics.examPoints.length === 0 ? (
+                  <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
+                    Henüz deneme kaydı bulunmuyor.
+                  </p>
+                ) : (
+                  <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-[#1f2633]">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-slate-600 dark:bg-[#07090d] dark:text-slate-300">
+                        <tr>
+                          <th className="px-3.5 py-2.5 font-semibold">Tarih</th>
+                          <th className="px-3.5 py-2.5 font-semibold">Deneme Sınavı</th>
+                          <th className="px-3.5 py-2.5 font-semibold">Toplam Net</th>
+                          <th className="px-3.5 py-2.5 font-semibold">Değişim</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-[#1f2633]">
+                        {weeklyReportMetrics.examPoints.map((pt) => (
+                          <tr key={pt.id} className="bg-white dark:bg-[#11161f]">
+                            <td className="px-3.5 py-2.5 font-mono-tabular text-slate-600 dark:text-slate-300">
+                              {pt.tarih}
+                            </td>
+                            <td className="px-3.5 py-2.5 font-semibold text-slate-900 dark:text-white">
+                              {pt.sinavAdi} ({pt.sinavTipi})
+                            </td>
+                            <td className="px-3.5 py-2.5 font-mono-tabular font-bold text-sky-800 dark:text-sky-300">
+                              {pt.toplamNet}
+                            </td>
+                            <td className="px-3.5 py-2.5 font-mono-tabular">
+                              {pt.deltaFromPrev === null ? (
+                                '—'
+                              ) : (
+                                <span
+                                  className={
+                                    pt.deltaFromPrev >= 0
+                                      ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                                      : 'font-semibold text-red-700 dark:text-red-400'
+                                  }
+                                >
+                                  {pt.deltaFromPrev >= 0 ? `+${pt.deltaFromPrev}` : pt.deltaFromPrev}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200 pt-4 dark:border-[#1f2633] print:hidden">
+                <GlassActionButton
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  onClick={handleDownloadStudentReportHtml}
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  HTML İndir
+                </GlassActionButton>
+                <GlassActionButton
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  onClick={handlePrintStudentReport}
+                >
+                  <Printer className="h-4 w-4" aria-hidden="true" />
+                  PDF Olarak Yazdır / Kaydet
+                </GlassActionButton>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

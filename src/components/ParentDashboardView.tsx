@@ -64,6 +64,7 @@ import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { ParentTrustDigestCard } from './ParentTrustDigestCard';
 import { QuickCheerBar } from './QuickCheerBar';
 import { RewardPoolManager } from './RewardPoolManager';
+import { TimePicker24h } from './TimePicker24h';
 import { GlassActionButton, GlassSegmentedControl } from './GlassMotionControls';
 
 export type ParentDashboardSection =
@@ -156,6 +157,7 @@ export function ParentDashboardView({
 }: ParentDashboardViewProps) {
   const [code, setCode] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [noteByRequestId, setNoteByRequestId] = useState<Record<number, string>>({});
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [resolvingId, setResolvingId] = useState<number | null>(null);
@@ -237,11 +239,14 @@ export function ParentDashboardView({
 
   const handleUnlinkSafe = async (baglantiId: number) => {
     if (!onUnlinkStudent || unlinkLockRef.current) return;
+    setActionError(null);
     unlinkLockRef.current = true;
     setUnlinkingBaglantiId(baglantiId);
     try {
       await onUnlinkStudent(baglantiId);
       setConfirmUnlinkBaglantiId(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Öğrenci bağlantısı kaldırılamadı.');
     } finally {
       unlinkLockRef.current = false;
       setUnlinkingBaglantiId(null);
@@ -254,10 +259,13 @@ export function ParentDashboardView({
     veliNotu?: string
   ) => {
     if (resolveLockRef.current || resolvingId !== null) return;
+    setActionError(null);
     resolveLockRef.current = true;
     setResolvingId(istekId);
     try {
       await onResolveFocusApproval(istekId, decision, veliNotu);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Onay yanıtı kaydedilemedi.');
     } finally {
       resolveLockRef.current = false;
       setResolvingId(null);
@@ -460,6 +468,15 @@ export function ParentDashboardView({
           </GlassActionButton>
         )}
       </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800 dark:border-red-900/70 dark:bg-red-950/35 dark:text-red-200"
+        >
+          {actionError}
+        </div>
+      )}
 
       {pendingApprovals.length > 0 && activeSection !== 'approvals' && (
         <section
@@ -1925,7 +1942,7 @@ function ParentStudentCard({
               </div>
 
               {isEditingRecovery && onApproveRecoveryPlan && (
-                <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-3 sm:grid-cols-4 sm:items-end dark:border-[#252d3d] dark:bg-[#0d1017]">
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-white p-3.5 sm:grid-cols-3 sm:items-end dark:border-[#252d3d] dark:bg-[#0d1017]">
                   <div>
                     <label
                       htmlFor={`rec-date-${student.ogrenciUserId}`}
@@ -1938,7 +1955,7 @@ function ParentStudentCard({
                       type="date"
                       value={recDate}
                       onChange={(e) => setRecDate(e.target.value)}
-                      className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                      className="mt-1.5 w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                     />
                   </div>
                   <div>
@@ -1948,12 +1965,12 @@ function ParentStudentCard({
                     >
                       Saat (24 Saat)
                     </label>
-                    <input
+                    <TimePicker24h
                       id={`rec-time-${student.ogrenciUserId}`}
-                      type="time"
                       value={recTime}
-                      onChange={(e) => setRecTime(e.target.value)}
-                      className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                      onChange={setRecTime}
+                      ariaLabel="Telafi başlangıç saati (24 saat)"
+                      className="text-xs"
                     />
                   </div>
                   <div>
@@ -1970,10 +1987,10 @@ function ParentStudentCard({
                       max={120}
                       value={recSureDk}
                       onChange={(e) => setRecSureDk(Number(e.target.value))}
-                      className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                      className="mt-1.5 w-full min-h-[42px] rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                     />
                   </div>
-                  <div className="flex items-center justify-end gap-2">
+                  <div className="sm:col-span-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/80 pt-3 dark:border-[#1f2633]">
                     <GlassActionButton
                       type="button"
                       variant="secondary"

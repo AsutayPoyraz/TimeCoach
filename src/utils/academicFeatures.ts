@@ -1387,3 +1387,186 @@ export function computeParentWeeklyMetrics(params: {
   };
 }
 
+export interface StudentWeeklyReportMetrics {
+  studentName: string;
+  sinifDuzeyi: string;
+  hedefSinav: string;
+  weekRangeLabel: string;
+  completedBlocksCount: number;
+  totalBlocksCount: number;
+  weeklyFocusMinutes: number;
+  weeklyTargetMinutes: number;
+  focusCompletionPct: number;
+  totalMistakeCards: number;
+  reviewedMistakeCards: number;
+  masteredMistakeCards: number;
+  dueMistakeCards: number;
+  mistakeReviewRatePct: number;
+  examPoints: ExamTrendPoint[];
+  latestExamNet: number | null;
+  bestExamNet: number | null;
+  overallNetChange: number | null;
+  targetNet: number | null;
+}
+
+export function computeStudentWeeklyReportMetrics(params: {
+  studentName: string;
+  sinifDuzeyi: string;
+  hedefSinav: string;
+  gunlukHedefDk: number;
+  weeklyGoalOverrideDk?: number | null;
+  blocks: StudyBlock[];
+  sessions: FocusSession[];
+  academicState: AcademicToolkitState;
+  referenceDate?: Date;
+}): StudentWeeklyReportMetrics {
+  const ref = params.referenceDate ?? new Date();
+  const weekStart = new Date(ref);
+  const mondayOffset = (weekStart.getDay() + 6) % 7;
+  weekStart.setDate(weekStart.getDate() - mondayOffset);
+  weekStart.setHours(0, 0, 0, 0);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekStart.getDate() + 6);
+  weekEnd.setHours(23, 59, 59, 999);
+
+  const dateFmt = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short' });
+  const weekRangeLabel = `${dateFmt.format(weekStart)} – ${dateFmt.format(weekEnd)}`;
+
+  const weekBlocks = params.blocks.filter((b) => {
+    const ms = new Date(b.baslangicZamani).getTime();
+    return Number.isFinite(ms) && ms >= weekStart.getTime() && ms <= weekEnd.getTime();
+  });
+  const effectiveBlocks = weekBlocks.length > 0 ? weekBlocks : params.blocks;
+  const completedBlocksCount = effectiveBlocks.filter((b) => b.durum === 'tamamlandi').length;
+  const totalBlocksCount = effectiveBlocks.length;
+
+  const weekSessions = params.sessions.filter((s) => {
+    const ms = new Date(s.bitisZamani || s.baslangicZamani).getTime();
+    return Number.isFinite(ms) && ms >= weekStart.getTime() - 2 * 86_400_000;
+  });
+  let weeklyFocusMinutes = weekSessions.reduce(
+    (sum, s) => sum + Math.max(0, s.gerceklesenSure || 0),
+    0
+  );
+  if (weeklyFocusMinutes === 0) {
+    weeklyFocusMinutes = effectiveBlocks
+      .filter((b) => b.durum === 'tamamlandi')
+      .reduce((sum, b) => sum + Math.max(0, b.sureDk || 0), 0);
+  }
+
+  const weeklyTargetMinutes = Math.max(
+    60,
+    Math.round(params.weeklyGoalOverrideDk || (params.gunlukHedefDk || 150) * 7)
+  );
+  const focusCompletionPct = Math.min(
+    100,
+    Math.max(0, Math.round((weeklyFocusMinutes / weeklyTargetMinutes) * 100))
+  );
+
+  const cards = params.academicState.mistakeCards ?? [];
+  const totalMistakeCards = cards.length;
+  const reviewedMistakeCards = cards.filter(
+    (c) => c.stage > 0 || Boolean(c.lastReviewedAt)
+  ).length;
+  const masteredMistakeCards = cards.filter((c) => c.stage >= 3).length;
+  const dueMistakeCards = cards.filter((c) => isMistakeReviewDue(c, ref)).length;
+  const mistakeReviewRatePct =
+    totalMistakeCards > 0
+      ? Math.round((reviewedMistakeCards / totalMistakeCards) * 100)
+      : 100;
+
+  const examTrend = computeExamTrendAndTarget(
+    params.academicState.trialExams ?? [],
+    params.academicState.hedefNet
+  );
+  const firstPoint = examTrend.points[0] ?? null;
+  const lastPoint = examTrend.points[examTrend.points.length - 1] ?? null;
+  const overallNetChange =
+    firstPoint && lastPoint && examTrend.points.length >= 2
+      ? Math.round((lastPoint.toplamNet - firstPoint.toplamNet) * 100) / 100
+      : null;
+
+  return {
+    studentName: params.studentName,
+    sinifDuzeyi: params.sinifDuzeyi,
+    hedefSinav: params.hedefSinav,
+    weekRangeLabel,
+    completedBlocksCount,
+    totalBlocksCount,
+    weeklyFocusMinutes,
+    weeklyTargetMinutes,
+    focusCompletionPct,
+    totalMistakeCards,
+    reviewedMistakeCards,
+    masteredMistakeCards,
+    dueMistakeCards,
+    mistakeReviewRatePct,
+    examPoints: examTrend.points,
+    latestExamNet: examTrend.latestTotalNet,
+    bestExamNet:
+      examTrend.points.length > 0
+        ? Math.max(...examTrend.points.map((pt) => pt.toplamNet))
+        : 0,
+    overallNetChange,
+    targetNet: examTrend.targetNet,
+  };
+}
+
+export function buildStudentWeeklyProgressReportHtml(
+  metrics: StudentWeeklyReportMetrics
+): string {
+  const examRows = metrics.examPoints
+    .map((pt) => {
+      const deltaStr =
+        pt.deltaFromPrev === null
+          ? '—'
+          : pt.deltaFromPrev >= 0
+          ? `+${pt.deltaFromPrev}`
+          : `${pt.deltaFromPrev}`;
+      return `<tr>
+        <td>${escapeHtml(pt.tarih)}</td>
+        <td>${escapeHtml(pt.sinavAdi)} (${escapeHtml(pt.sinavTipi)})</td>
+        <td><strong>${pt.toplamNet}</strong></td>
+        <td>${escapeHtml(deltaStr)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <title>TimeCoach AI · Haftalık İlerleme Karnesi</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; color: #0f172a; margin: 32px; line-height: 1.5; }
+    h1 { margin: 0 0 4px; font-size: 22px; }
+    .sub { margin: 0 0 20px; color: #475569; font-size: 13px; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 22px; }
+    .card { border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px 14px; background: #f8fafc; }
+    .card span { display: block; font-size: 12px; color: #475569; }
+    .card strong { font-size: 20px; color: #0f172a; }
+    h2 { font-size: 15px; margin: 18px 0 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+    th { background: #f1f5f9; }
+    @media print { body { margin: 12px; } }
+  </style>
+</head>
+<body>
+  <h1>TimeCoach AI · Haftalık İlerleme Karnesi</h1>
+  <p class="sub">${escapeHtml(metrics.studentName)} · ${escapeHtml(metrics.sinifDuzeyi)} · ${escapeHtml(metrics.hedefSinav)} · ${escapeHtml(metrics.weekRangeLabel)}</p>
+  <div class="grid">
+    <div class="card"><span>Haftalık Odak / Hedef</span><strong>${metrics.weeklyFocusMinutes} / ${metrics.weeklyTargetMinutes} dk (%${metrics.focusCompletionPct})</strong></div>
+    <div class="card"><span>Yanlış Kutusu Tekrar Oranı</span><strong>%${metrics.mistakeReviewRatePct} (${metrics.reviewedMistakeCards}/${metrics.totalMistakeCards} kart)</strong></div>
+    <div class="card"><span>Son Deneme Neti</span><strong>${metrics.latestExamNet !== null ? metrics.latestExamNet : '—'}${metrics.targetNet ? ` / Hedef ${metrics.targetNet}` : ''}</strong></div>
+  </div>
+  <h2>Deneme Net Gelişimi</h2>
+  <table>
+    <thead><tr><th>Tarih</th><th>Deneme</th><th>Toplam Net</th><th>Değişim</th></tr></thead>
+    <tbody>${examRows || '<tr><td colspan="4">Henüz deneme kaydı bulunmuyor.</td></tr>'}</tbody>
+  </table>
+</body>
+</html>`;
+}
+
+

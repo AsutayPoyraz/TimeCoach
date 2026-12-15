@@ -443,7 +443,7 @@ export function ThemeA11yControls({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={reduceMotionPref ? undefined : { opacity: 0, y: menuPlacement === 'up' ? 6 : -6, scale: 0.97 }}
             transition={GLASS_SPRING}
-            className={`${popoverPositionClass} tc-glass-panel z-50 rounded-2xl p-4 shadow-2xl space-y-3.5`}
+            className={`${popoverPositionClass} tc-glass-panel tc-opaque-popover !bg-white dark:!bg-[#0b111c] z-50 rounded-2xl p-4 shadow-2xl space-y-3.5`}
           >
             <div className="flex items-center justify-between border-b pb-2.5 border-slate-200 dark:border-slate-800">
               <p className={`text-xs font-semibold ${headingText}`}>Görünüm Ayarları</p>

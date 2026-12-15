@@ -209,7 +209,7 @@ export function AiCoachPanel({
     presetMessages[0]?.mesajId ?? 1
   );
   const [coachTab, setCoachTab] = useState<'chat' | 'solver' | 'presets' | 'stats'>('chat');
-  const [showQuickVoiceSchedule, setShowQuickVoiceSchedule] = useState(false);
+  const [showQuickVoiceSchedule, setShowQuickVoiceSchedule] = useState(true);
 
   // 5.1 Sesli Komutla Hızlı Program Güncellemesi durumu
   const speechRecognitionCtor: SpeechRecognitionCtor | null =

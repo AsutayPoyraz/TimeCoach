@@ -17,6 +17,7 @@ import {
   GlassInteractiveButton,
   GlassSegmentedControl,
 } from './GlassMotionControls';
+import { BrandLogo } from './BrandLogo';
 
 interface LandingInteractiveShowcaseProps {
   isDark: boolean;
@@ -491,6 +492,7 @@ export function LandingInteractiveShowcase({
         }`}
       >
         <div className="flex flex-wrap items-center gap-2">
+          <BrandLogo variant="icon" size="xs" />
           <span className={`font-semibold ${headingText}`}>TimeCoach AI</span>
           <span aria-hidden="true">·</span>
           <span>Gerçekçi Planlama & Empatik Öğrenme Koçu</span>

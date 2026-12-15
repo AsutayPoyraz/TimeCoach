@@ -9,12 +9,14 @@ import {
   buildPrintableScheduleHtml,
   buildSmartBoostFromAcademicState,
   buildSpacedReviewBlockDraft,
+  buildStudentWeeklyProgressReportHtml,
   buildTrialExamRecord,
   buildWeeklyProgressReportHtml,
   calculateSubjectNet,
   computeCurriculumProgress,
   computeExamTrendAndTarget,
   computeParentWeeklyMetrics,
+  computeStudentWeeklyReportMetrics,
   computeSyncedRoomRemainingSeconds,
   createMistakeCard,
   escapeHtml,
@@ -398,5 +400,89 @@ test('isValidYmdDate rejects invalid calendar dates and escapeHtml neutralizes t
   assert.equal(escaped.includes('<'), false);
   assert.equal(escaped, '&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&amp;');
 });
+
+test('computeStudentWeeklyReportMetrics and buildStudentWeeklyProgressReportHtml compute metrics and escape HTML', () => {
+  const ref = new Date(2026, 11, 10, 12, 0, 0);
+  const c1 = createMistakeCard({
+    id: 'm-1',
+    dersAdi: 'Matematik',
+    konu: 'Türev',
+    hataNedeni: 'dikkat_hatasi',
+    notMetni: 'İşaret',
+    referenceDate: new Date(2026, 11, 5, 10, 0, 0),
+  });
+  const c2 = advanceMistakeReviewStage(c1, new Date(2026, 11, 8, 10, 0, 0));
+  const exam1 = buildTrialExamRecord({
+    id: 'e1',
+    sinavAdi: 'Deneme <1>',
+    sinavTipi: 'TYT',
+    tarih: '2026-12-01',
+    rows: [{ dersAdi: 'Matematik', dogru: 24, yanlis: 4, bos: 12 }],
+  });
+  const exam2 = buildTrialExamRecord({
+    id: 'e2',
+    sinavAdi: 'Deneme 2',
+    sinavTipi: 'TYT',
+    tarih: '2026-12-09',
+    rows: [{ dersAdi: 'Matematik', dogru: 28, yanlis: 4, bos: 8 }],
+  });
+  const metrics = computeStudentWeeklyReportMetrics({
+    studentName: 'Deniz <Yılmaz>',
+    sinifDuzeyi: '11. Sınıf',
+    hedefSinav: 'YKS',
+    gunlukHedefDk: 100,
+    blocks: [
+      {
+        blockId: 1,
+        userId: 1,
+        dersAdi: 'Matematik',
+        konuNotu: 'Türev',
+        baslangicZamani: '2026-12-10T16:00:00',
+        sureDk: 50,
+        molaDk: 10,
+        durum: 'tamamlandi',
+        kaynak: 'kural_motoru',
+      },
+    ],
+    sessions: [
+      {
+        sessionId: 1,
+        userId: 1,
+        blockId: 1,
+        hedefSureDk: 140,
+        gerceklesenSure: 140,
+        gerceklesenSaniye: 8400,
+        molaVerilenDk: 10,
+        engellenenUygulamaSayisi: 0,
+        kesintiNedeni: null,
+        veliOnayDurumu: 'onay_gerekmiyor',
+        baslangicZamani: '2026-12-10T16:00:00',
+        bitisZamani: '2026-12-10T18:20:00',
+      },
+    ],
+    academicState: {
+      trialExams: [exam1, exam2],
+      mistakeCards: [c1, c2],
+      curriculumStatus: {},
+      examEvents: [],
+      hedefNet: 80,
+    },
+    referenceDate: ref,
+  });
+
+  assert.equal(metrics.weeklyFocusMinutes, 140);
+  assert.equal(metrics.weeklyTargetMinutes, 700);
+  assert.equal(metrics.focusCompletionPct, 20);
+  assert.equal(metrics.totalMistakeCards, 2);
+  assert.equal(metrics.reviewedMistakeCards, 1);
+  assert.equal(metrics.mistakeReviewRatePct, 50);
+  assert.equal(metrics.latestExamNet, 27);
+  assert.equal(metrics.overallNetChange, 4);
+
+  const html = buildStudentWeeklyProgressReportHtml(metrics);
+  assert.equal(html.includes('Deniz &lt;Yılmaz&gt;'), true);
+  assert.equal(html.includes('Deneme &lt;1&gt;'), true);
+});
+
 
 

@@ -118,11 +118,22 @@ export function TrialExamsSection({
   const [simDeltas, setSimDeltas] = useState<Record<string, number>>({});
   const examLockRef = useRef(false);
   const boostLockRef = useRef(false);
+  const examFormRef = useRef<HTMLFormElement>(null);
+  const examNameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setTargetInput(hedefNet !== null && hedefNet !== undefined ? String(hedefNet) : '');
     setTargetError(null);
   }, [hedefNet]);
+
+  useEffect(() => {
+    if (!showForm) return;
+    const timer = window.setTimeout(() => {
+      examFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      examNameInputRef.current?.focus({ preventScroll: true });
+    }, 40);
+    return () => window.clearTimeout(timer);
+  }, [showForm]);
 
   const summary = useMemo(() => summarizeTrialExams(exams), [exams]);
   const rootCauseReport = useMemo(
@@ -865,6 +876,7 @@ export function TrialExamsSection({
       {/* Yeni Deneme Formu */}
       {showForm && (
         <form
+          ref={examFormRef}
           noValidate
           onSubmit={handleSubmit}
           className="tc-glass-panel overflow-hidden rounded-2xl"
@@ -897,6 +909,7 @@ export function TrialExamsSection({
                   Deneme Adı
                 </label>
                 <input
+                  ref={examNameInputRef}
                   id="exam-name"
                   type="text"
                   value={sinavAdi}

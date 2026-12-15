@@ -24,6 +24,7 @@ import {
   projectTeacherMicroInterventions,
 } from './crossRoleSync.ts';
 import { applyFocusApprovalAtomic } from './parentSync.ts';
+import { summarizeParentBlocks } from './metrics.ts';
 
 test('Özellik 1: ROI skorları ve Autopilot top-3 çakışmasız telafi planı üretir', () => {
   const now = new Date();
@@ -250,4 +251,41 @@ test('Özellik 3 & Veli Onayı: applyFocusApprovalAtomic molaVerilenDk değerini
   assert.ok(res.newSession);
   assert.equal(res.newSession.molaVerilenDk, 7);
 });
+
+test('Veli Telafi Planı missedCount değeri haftalikBloklar özetindeki missedOrDelayed sayısıyla birebir eşleşir', () => {
+  const ref = new Date();
+  const baseWorld = createInitialSharedDemoWorld(ref);
+  const baseSummary = projectStudentSummaryForParent(baseWorld, ref);
+  const baseCounts = summarizeParentBlocks({
+    blocks: baseSummary.haftalikBloklar,
+    referenceDate: ref,
+  });
+  assert.ok(baseSummary.onerilenTelafiPlani);
+  assert.equal(baseSummary.onerilenTelafiPlani.missedCount, baseCounts.missedOrDelayed);
+
+  // 25 blokluk senaryoda da visibleBlocks slice uyumu korunmalı
+  const extraPastBlocks = Array.from({ length: 12 }, (_, idx) => ({
+    blockId: 9000 + idx,
+    userId: baseWorld.studentProfile.id,
+    dersAdi: 'Matematik',
+    konuNotu: `Ekstra Geçmiş Blok ${idx}`,
+    baslangicZamani: new Date(ref.getTime() - (idx + 5) * 24 * 60 * 60 * 1000).toISOString(),
+    sureDk: 45,
+    molaDk: 10,
+    durum: 'atlandi' as const,
+    kaynak: 'kural_motoru' as const,
+  }));
+  const largeWorld = {
+    ...baseWorld,
+    studentBlocks: [...extraPastBlocks, ...baseWorld.studentBlocks],
+  };
+  const largeSummary = projectStudentSummaryForParent(largeWorld, ref);
+  const largeCounts = summarizeParentBlocks({
+    blocks: largeSummary.haftalikBloklar,
+    referenceDate: ref,
+  });
+  assert.ok(largeSummary.onerilenTelafiPlani);
+  assert.equal(largeSummary.onerilenTelafiPlani.missedCount, largeCounts.missedOrDelayed);
+});
+
 

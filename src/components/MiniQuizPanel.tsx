@@ -1,7 +1,7 @@
 // src/components/MiniQuizPanel.tsx
 // Madde 5: Aktif Geri Çağırma (Flashcard & 3 Soruluk Mini Quiz) ve Konu Pekiştirme Paneli.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Eye,
@@ -57,9 +57,11 @@ export function MiniQuizPanel({
   const [isLoading, setIsLoading] = useState(false);
   const [quizError, setQuizError] = useState<string | null>(null);
   const [stageAdvanced, setStageAdvanced] = useState(false);
+  const requestSeqRef = useRef(0);
 
   const loadQuiz = useCallback(
     async (useAi: boolean) => {
+      const seq = ++requestSeqRef.current;
       setQuizError(null);
       setIsLoading(true);
       setSelectedAnswers({});
@@ -71,21 +73,31 @@ export function MiniQuizPanel({
           hataNedeni,
           useAi,
         });
+        if (seq !== requestSeqRef.current) return;
         setQuiz(result);
       } catch (err) {
+        if (seq !== requestSeqRef.current) return;
         setQuizError(err instanceof Error ? err.message : 'Mini quiz üretilemedi.');
       } finally {
-        setIsLoading(false);
+        if (seq === requestSeqRef.current) {
+          setIsLoading(false);
+        }
       }
     },
     [dersAdi, hataNedeni, konu, notMetni, onGenerateMiniQuiz]
   );
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      requestSeqRef.current += 1;
+      return;
+    }
     setIsFlipped(false);
     setStageAdvanced(false);
     void loadQuiz(false);
+    return () => {
+      requestSeqRef.current += 1;
+    };
   }, [isOpen, loadQuiz]);
 
   useEffect(() => {

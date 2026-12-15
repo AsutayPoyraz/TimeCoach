@@ -4,7 +4,7 @@
 // 2B etkileşimli Pedagojik Mimari + Rol Paneli önizlemeleri.
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Eye, EyeOff, KeyRound, Loader2, Lock, ShieldCheck, SlidersHorizontal, Users, X } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, Loader2, Lock, ShieldCheck, Users, X } from 'lucide-react';
 import type { UserRole } from '../types/timecoach';
 import { useThemeA11y } from '../hooks/useThemeA11y';
 import { GRADE_OPTIONS } from '../utils/aiCatalog';
@@ -17,6 +17,7 @@ import {
   GlassInteractiveButton,
   GlassSegmentedControl,
 } from './GlassMotionControls';
+import { BrandLogo } from './BrandLogo';
 import { ThemeA11yControls } from './ThemeA11yControls';
 
 const HEADER_MODULES: Array<{ id: VisionModuleId; label: string }> = [
@@ -250,30 +251,10 @@ export function AuthScreen({
       }`}
     >
       {/* Üst Çubuk: Kullanıcı isteği doğrultusunda yalnızca marka + tema/erişilebilirlik kontrolleri */}
-      <header
-        className={`sticky top-0 z-30 border-b backdrop-blur-md ${
-          isDark
-            ? 'border-[#1a202c] bg-[#0a0d12]/95'
-            : 'border-slate-200/90 bg-white/95'
-        }`}
-      >
+      <header className="tc-glass-header sticky top-0 z-30">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 sm:gap-8 px-4 sm:px-6 py-3.5">
-          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-            <span
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
-                isDark
-                  ? 'border-sky-500/40 bg-sky-950/60 text-sky-400'
-                  : 'border-sky-200 bg-sky-50 text-sky-800'
-              }`}
-              aria-hidden="true"
-            >
-              <SlidersHorizontal className="h-4 w-4" />
-            </span>
-            <span
-              className={`font-display text-lg font-bold tracking-tight whitespace-nowrap shrink-0 ${headingText}`}
-            >
-              TimeCoach AI
-            </span>
+          <div className="flex items-center shrink-0">
+            <BrandLogo variant="responsive" size="md" />
           </div>
 
           <div className="hidden lg:block">

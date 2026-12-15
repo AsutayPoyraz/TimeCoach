@@ -10,6 +10,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from 'react';
 import {
   BarChart3,
@@ -29,7 +30,6 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
-  SlidersHorizontal,
   Sparkles,
   Timer,
   User,
@@ -61,6 +61,7 @@ import {
   GlassInteractiveButton,
   useReducedMotionPref,
 } from './GlassMotionControls';
+import { BrandLogo } from './BrandLogo';
 import { ThemeA11yControls } from './ThemeA11yControls';
 
 interface NavItemConfig {
@@ -84,6 +85,7 @@ interface SidebarShellProps {
   isOnline?: boolean;
   canInstallPwa?: boolean;
   onInstallPwa?: () => void;
+  headerRightSlot?: ReactNode;
 }
 
 const NAV_LENS_POS_SPRING = { stiffness: 520, damping: 34, mass: 0.62 };
@@ -103,6 +105,7 @@ export function SidebarShell({
   isOnline = true,
   canInstallPwa = false,
   onInstallPwa,
+  headerRightSlot,
 }: SidebarShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState<boolean>(() =>
@@ -464,18 +467,10 @@ export function SidebarShell({
           <div className="flex items-center justify-between gap-2 border-b border-slate-200/80 px-3.5 py-3 dark:border-sky-400/12">
             <GlassInteractiveButton
               onClick={() => handleSelectScreen(defaultScreen)}
-              contentClassName="relative z-10 flex items-center gap-2.5"
-              className="rounded-xl px-1 py-1 text-left min-h-[38px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+              contentClassName="relative z-10 flex items-center"
+              className="rounded-xl px-1 py-1 text-left min-w-0 min-h-[38px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
             >
-              <span
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-700 shadow-xs dark:border-sky-400/40 dark:bg-sky-950/75 dark:text-sky-300 dark:shadow-[0_0_12px_rgba(56,189,248,0.22)]"
-                aria-hidden="true"
-              >
-                <SlidersHorizontal className="h-4 w-4" />
-              </span>
-              <span className="font-display text-[15px] font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                TimeCoach AI
-              </span>
+              <BrandLogo variant="full" size="md" />
             </GlassInteractiveButton>
 
             {isMobileDrawer ? (
@@ -510,16 +505,24 @@ export function SidebarShell({
                 {roleLabel}
               </p>
             </div>
-            {!isOnline && (
+            {!isOnline ? (
               <div
                 role="status"
                 aria-label="Çevrimdışı"
-                className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300"
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-300/70 bg-amber-50 px-2 py-0.5 text-[10.5px] font-semibold text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/40 dark:text-amber-200"
               >
                 <WifiOff className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span className="whitespace-nowrap">Çevrimdışı</span>
               </div>
-            )}
+            ) : authMode === 'demo' ? (
+              <div
+                role="status"
+                aria-label="Demo Modu (Yerel)"
+                className="inline-flex shrink-0 items-center rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10.5px] font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-sky-950/45 dark:text-sky-200"
+              >
+                <span className="whitespace-nowrap">Demo Modu (Yerel)</span>
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -573,7 +576,7 @@ export function SidebarShell({
                   contentClassName="relative z-20 flex w-full items-center justify-between gap-2"
                   className={`z-20 flex w-full items-center rounded-xl px-2.5 py-1.5 text-left text-[12.5px] min-h-[36px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                     highlighted
-                      ? 'font-semibold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)]'
+                      ? 'bg-sky-700 font-semibold text-white dark:bg-sky-800'
                       : 'font-medium text-slate-700 hover:bg-slate-100/85 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-white/[0.05] dark:hover:text-white'
                   }`}
                 >
@@ -641,7 +644,7 @@ export function SidebarShell({
                 contentClassName="relative z-20 flex w-full items-center gap-2.5"
                 className={`z-20 flex w-full items-center rounded-xl px-3 py-2 text-left text-xs font-semibold min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                   currentScreen === 'profile'
-                    ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.35)]'
+                    ? 'bg-sky-700 text-white dark:bg-sky-800'
                     : 'text-slate-700 hover:bg-slate-100/85 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-white/[0.06] dark:hover:text-white'
                 }`}
               >
@@ -731,7 +734,7 @@ export function SidebarShell({
       </div>
 
       {/* Mobil Üst Şerit (< 768px) */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-slate-200/90 bg-white/95 px-4 backdrop-blur-md dark:border-[#1a202c] dark:bg-[#0a0d12]/95 md:hidden print:hidden">
+      <header className="tc-glass-header sticky top-0 z-30 flex h-14 items-center justify-between gap-3 px-4 md:hidden print:hidden">
         <div className="flex items-center gap-2.5 min-w-0">
           <GlassInteractiveButton
             aria-label="Gezinme menüsünü aç"
@@ -744,17 +747,15 @@ export function SidebarShell({
           </GlassInteractiveButton>
           <GlassInteractiveButton
             onClick={() => handleSelectScreen(defaultScreen)}
-            contentClassName="relative z-10 flex items-center gap-2 min-w-0"
-            className="rounded-xl px-1.5 py-1 whitespace-nowrap min-w-0 min-h-[40px]"
+            contentClassName="relative z-10 flex items-center min-w-0"
+            className="rounded-xl px-1 py-1 whitespace-nowrap min-w-0 min-h-[40px]"
           >
-            <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
-              TimeCoach AI
-            </span>
+            <BrandLogo variant="responsive" size="sm" />
           </GlassInteractiveButton>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 text-xs">
-          {!isOnline && (
+          {!isOnline ? (
             <span
               role="status"
               aria-label="Çevrimdışı"
@@ -763,7 +764,16 @@ export function SidebarShell({
               <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Çevrimdışı</span>
             </span>
-          )}
+          ) : authMode === 'demo' ? (
+            <span
+              role="status"
+              aria-label="Demo Modu (Yerel)"
+              className="hidden sm:inline-flex items-center rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-sky-950/45 dark:text-sky-200 whitespace-nowrap"
+            >
+              Demo Modu (Yerel)
+            </span>
+          ) : null}
+          {headerRightSlot}
           <span className="font-semibold text-sky-800 dark:text-sky-300 whitespace-nowrap">
             {roleLabel}
           </span>

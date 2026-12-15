@@ -64,6 +64,7 @@ export function ApiSetupWizardModal({
   } | null>(null);
   const [testing, setTesting] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const guide = AI_PROVIDER_CATALOG[provider];
   const modelsForProvider = provider === 'nvidia' ? nvidiaModels : guide.models;
@@ -71,10 +72,12 @@ export function ApiSetupWizardModal({
   useEffect(() => {
     setSelectedModel(AI_PROVIDER_CATALOG[provider].defaultModel);
     setTestResult(null);
+    setSaveError(null);
   }, [provider]);
 
   useEffect(() => {
     if (!isOpen) return;
+    setSaveError(null);
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
@@ -96,14 +99,24 @@ export function ApiSetupWizardModal({
       return;
     }
     setTesting(true);
+    setSaveError(null);
     try {
       const res = await onTestConnection(provider, apiKey.trim(), selectedModel);
       setTestResult(res);
       if (res.ok && provider === 'nvidia') {
         setLoadingModels(true);
-        await onLoadNvidiaModels(apiKey.trim());
-        setLoadingModels(false);
+        try {
+          await onLoadNvidiaModels(apiKey.trim());
+        } finally {
+          setLoadingModels(false);
+        }
       }
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: 'Bağlantı başarısız, anahtarı kontrol edin ❌',
+        detail: err instanceof Error ? err.message : undefined,
+      });
     } finally {
       setTesting(false);
     }
@@ -118,11 +131,16 @@ export function ApiSetupWizardModal({
       });
       return;
     }
-    await onSaveConnection(provider, apiKey.trim(), selectedModel);
-    setApiKey('');
-    setTestResult(null);
-    setStep(1);
-    onClose();
+    setSaveError(null);
+    try {
+      await onSaveConnection(provider, apiKey.trim(), selectedModel);
+      setApiKey('');
+      setTestResult(null);
+      setStep(1);
+      onClose();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'API bağlantısı kaydedilemedi.');
+    }
   };
 
   return (
@@ -367,9 +385,17 @@ export function ApiSetupWizardModal({
                     size="xs"
                     disabled={loadingModels}
                     onClick={async () => {
+                      setSaveError(null);
                       setLoadingModels(true);
-                      await onLoadNvidiaModels(apiKey.trim() || null);
-                      setLoadingModels(false);
+                      try {
+                        await onLoadNvidiaModels(apiKey.trim() || null);
+                      } catch (err) {
+                        setSaveError(
+                          err instanceof Error ? err.message : 'NVIDIA modelleri yenilenemedi.'
+                        );
+                      } finally {
+                        setLoadingModels(false);
+                      }
                     }}
                   >
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -377,6 +403,15 @@ export function ApiSetupWizardModal({
                   </GlassActionButton>
                 )}
               </div>
+
+              {saveError && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/70 dark:bg-red-950/35 dark:text-red-200"
+                >
+                  {saveError}
+                </p>
+              )}
 
               <div className="space-y-4">
                 {TIER_ORDER.map((tier) => {

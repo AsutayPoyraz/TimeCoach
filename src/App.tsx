@@ -3,9 +3,10 @@
 // Rol bazlı yetkilendirme, AI Koç, Web Odak Modu, Sosyal Odak Odaları ve Sınıf Grupları.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Compass, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, Compass } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { AuthScreen } from './components/AuthScreen';
+import { BrandLogo } from './components/BrandLogo';
 import {
   GlassActionButton,
   GlassInteractiveButton,
@@ -30,6 +31,7 @@ import {
 import { FocusRoomsView } from './components/FocusRoomsView';
 import { ClassGroupsView } from './components/ClassGroupsView';
 import { ThemeA11yControls } from './components/ThemeA11yControls';
+import { NotificationCenterBell } from './components/NotificationCenterBell';
 import { useTimeCoach } from './hooks/useTimeCoach';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useStudyReminders } from './hooks/useStudyReminders';
@@ -38,6 +40,12 @@ import { NotificationProvider } from './hooks/useNotifications';
 import { focusSoundEngine } from './utils/focusAudio';
 import { isMistakeReviewDue } from './utils/academicFeatures';
 import { pickNextOpenStudySlot } from './utils/coachingInsights';
+import {
+  buildUnifiedNotifications,
+  loadReadNotificationIds,
+  saveReadNotificationIds,
+  type UnifiedNotificationItem,
+} from './utils/notifications';
 import {
   getDefaultScreenForRole,
   getRouteForScreen,
@@ -220,6 +228,7 @@ function AppContent() {
     title: string;
     body: string;
   } | null>(null);
+  const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
   const [isFocusRunning, setIsFocusRunning] = useState(false);
 
   const handleSetCommunitySection = useCallback((section: 'rooms' | 'classes') => {
@@ -252,16 +261,91 @@ function AppContent() {
   const navigateToScreen = useCallback(
     (
       screen: AppScreen,
-      options?: { replace?: boolean; reviewTab?: 'mistakes' | 'curriculum' }
+      options?: {
+        replace?: boolean;
+        reviewTab?: 'mistakes' | 'curriculum';
+        communitySection?: 'rooms' | 'classes';
+      }
     ) => {
       clearAllNotifications();
       if (screen === 'review') {
         setReviewInitialTab(options?.reviewTab ?? 'mistakes');
       }
+      if (screen === 'community' && options?.communitySection) {
+        handleSetCommunitySection(options.communitySection);
+      }
       setCurrentScreen(screen);
       navigateToPath(getRouteForScreen(screen), Boolean(options?.replace));
     },
-    [clearAllNotifications, navigateToPath]
+    [clearAllNotifications, handleSetCommunitySection, navigateToPath]
+  );
+
+  const notifStorageKey = profile ? `${profile.rol}_${profile.id}` : '';
+  useEffect(() => {
+    if (!notifStorageKey) {
+      setReadNotifIds(new Set());
+      return;
+    }
+    const store = typeof window !== 'undefined' ? window.localStorage : null;
+    setReadNotifIds(loadReadNotificationIds(store, notifStorageKey));
+  }, [notifStorageKey]);
+
+  const unifiedNotifications = useMemo(() => {
+    if (!profile) return [];
+    return buildUnifiedNotifications({
+      role: profile.rol,
+      userId: profile.id,
+      blocks,
+      classGroups,
+      linkedStudents,
+      parentTeacherMessages,
+      pendingFocusApprovals,
+      approvalHistory,
+      readIds: readNotifIds,
+    });
+  }, [
+    approvalHistory,
+    blocks,
+    classGroups,
+    linkedStudents,
+    parentTeacherMessages,
+    pendingFocusApprovals,
+    profile,
+    readNotifIds,
+  ]);
+
+  const handleMarkAllNotificationsRead = useCallback(() => {
+    if (!notifStorageKey) return;
+    const store = typeof window !== 'undefined' ? window.localStorage : null;
+    setReadNotifIds((prev) => {
+      const next = new Set(prev);
+      for (const item of unifiedNotifications) {
+        next.add(item.id);
+      }
+      saveReadNotificationIds(store, notifStorageKey, next);
+      return next;
+    });
+  }, [notifStorageKey, unifiedNotifications]);
+
+  const handleSelectUnifiedNotification = useCallback(
+    (item: UnifiedNotificationItem) => {
+      if (notifStorageKey) {
+        const store = typeof window !== 'undefined' ? window.localStorage : null;
+        setReadNotifIds((prev) => {
+          const next = new Set(prev);
+          next.add(item.id);
+          saveReadNotificationIds(store, notifStorageKey, next);
+          return next;
+        });
+      }
+      navigateToScreen(
+        item.targetScreen,
+        item.targetCommunitySection
+          ? { communitySection: item.targetCommunitySection }
+          : undefined
+      );
+    },
+    [navigateToScreen, notifStorageKey]
   );
 
   // Tarayıcı Geri/İleri düğmesi ve bfcache koruması
@@ -354,10 +438,8 @@ function AppContent() {
             : 'tc-blueprint-grid-light text-slate-900'
         }`}
       >
-        <div className="text-center">
-          <p className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-            TimeCoach AI
-          </p>
+        <div className="text-center space-y-2">
+          <BrandLogo variant="full" size="lg" className="mx-auto" />
           <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
             Çalışma alanı hazırlanıyor...
           </p>
@@ -377,35 +459,17 @@ function AppContent() {
             : 'tc-blueprint-grid-light text-slate-900'
         }`}
       >
-        <header
-          className={`sticky top-0 z-30 border-b backdrop-blur-md ${
-            isDark
-              ? 'border-[#1a202c] bg-[#0a0d12]/95'
-              : 'border-slate-200/90 bg-white/95'
-          }`}
-        >
+        <header className="tc-glass-header sticky top-0 z-30">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 py-3.5">
             <GlassInteractiveButton
               onClick={() => {
                 setCurrentScreen(profile ? getDefaultScreenForRole(profile.rol) : 'planner');
                 navigateToPath(returnPath);
               }}
-              contentClassName="relative z-10 flex items-center gap-2.5"
+              contentClassName="relative z-10 flex items-center"
               className="rounded-xl px-1.5 py-1 whitespace-nowrap shrink-0 min-h-[40px]"
             >
-              <span
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
-                  isDark
-                    ? 'border-sky-500/40 bg-sky-950/60 text-sky-400'
-                    : 'border-sky-200 bg-sky-50 text-sky-800'
-                }`}
-                aria-hidden="true"
-              >
-                <SlidersHorizontal className="h-4 w-4" />
-              </span>
-              <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-                TimeCoach AI
-              </span>
+              <BrandLogo variant="responsive" size="md" />
             </GlassInteractiveButton>
             <ThemeA11yControls />
           </div>
@@ -576,10 +640,25 @@ function AppContent() {
         isOnline={isOnline}
         canInstallPwa={canInstall}
         onInstallPwa={() => void promptInstall()}
+        headerRightSlot={
+          <NotificationCenterBell
+            compact
+            items={unifiedNotifications}
+            onSelectItem={handleSelectUnifiedNotification}
+            onMarkAllRead={handleMarkAllNotificationsRead}
+          />
+        }
       />
 
       <div className="flex-1 min-w-0">
         <main className="mx-auto w-full max-w-5xl p-6 space-y-6 pb-20 md:pb-10">
+          <div className="hidden md:flex items-center justify-end gap-3 print:hidden">
+            <NotificationCenterBell
+              items={unifiedNotifications}
+              onSelectItem={handleSelectUnifiedNotification}
+              onMarkAllRead={handleMarkAllNotificationsRead}
+            />
+          </div>
           {errorMessage && (
             <div
               role="alert"

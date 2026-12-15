@@ -30,6 +30,7 @@ import {
   isMistakeReviewDue,
   summarizeTrialExams,
 } from './academicFeatures.ts';
+import { classifyParentBlockStatus } from './metrics.ts';
 
 function normalizeTurkish(text: string): string {
   return String(text || '')
@@ -47,12 +48,7 @@ function normalizeTurkish(text: string): string {
 }
 
 function isMissedOrOverdueBlock(block: StudyBlock, referenceDate: Date): boolean {
-  if (block.durum === 'atlandi') return true;
-  if (block.durum !== 'bekliyor') return false;
-  const startMs = new Date(block.baslangicZamani).getTime();
-  if (!Number.isFinite(startMs)) return false;
-  const endMs = startMs + Math.max(15, block.sureDk || 45) * 60_000;
-  return endMs < referenceDate.getTime() - 15 * 60_000;
+  return classifyParentBlockStatus(block, referenceDate) === 'missedOrDelayed';
 }
 
 function hasSlotCollision(

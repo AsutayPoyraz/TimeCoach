@@ -171,6 +171,7 @@ export function FocusModeView({
   const [distractionCount, setDistractionCount] = useState(0);
   const [warnings, setWarnings] = useState<WarningEvent[]>([]);
   const [simulatedUrl, setSimulatedUrl] = useState('');
+  const [urlValidationError, setUrlValidationError] = useState<string | null>(null);
   const [showEarlyStopModal, setShowEarlyStopModal] = useState(false);
   const [earlyStopReason, setEarlyStopReason] = useState('Sosyal medya / bildirim dikkatimi dağıttı');
   const [isSaving, setIsSaving] = useState(false);
@@ -517,7 +518,11 @@ export function FocusModeView({
 
   const handleCheckDistractionSite = (e: FormEvent) => {
     e.preventDefault();
-    if (!simulatedUrl.trim()) return;
+    if (!simulatedUrl.trim()) {
+      setUrlValidationError('Lütfen kontrol etmek için bir site adresi girin (örn. instagram.com).');
+      return;
+    }
+    setUrlValidationError(null);
     const matched = matchesDistractionSite(simulatedUrl, blockedSites);
     const now = Date.now();
     const timeStr = formatTimeWithSeconds24h(now);
@@ -1276,7 +1281,11 @@ export function FocusModeView({
                 id="distraction-url-input"
                 type="text"
                 value={simulatedUrl}
-                onChange={(e) => setSimulatedUrl(e.target.value)}
+                aria-invalid={Boolean(urlValidationError)}
+                onChange={(e) => {
+                  setSimulatedUrl(e.target.value);
+                  if (urlValidationError) setUrlValidationError(null);
+                }}
                 placeholder="Örn: instagram.com veya youtube.com"
                 className="w-full min-h-[40px] sm:flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
               />
@@ -1284,6 +1293,14 @@ export function FocusModeView({
                 Kontrol Et
               </GlassActionButton>
             </form>
+            {urlValidationError && (
+              <p
+                role="alert"
+                className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
+              >
+                {urlValidationError}
+              </p>
+            )}
 
             <div className="mt-4 space-y-2">
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">

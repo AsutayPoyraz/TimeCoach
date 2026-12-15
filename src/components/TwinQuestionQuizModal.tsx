@@ -2,7 +2,7 @@
 // Özellik 15: Hata Kutusu Fotoğraftan OCR + Adım Adım Çözüm + İkiz Soru (Soru Değişimi) + Mini Quiz Modalı.
 // Statik placeholder yerine gerçek AI (ai-twin-question) ve etkileşimli ikiz soru quizi sunar.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpenCheck,
   CheckCircle2,
@@ -75,9 +75,12 @@ export function TwinQuestionQuizModal({
   const [miniAnswers, setMiniAnswers] = useState<Record<string, number>>({});
   const [isLoadingMini, setIsLoadingMini] = useState(false);
   const [sm2Rated, setSm2Rated] = useState(false);
+  const twinRequestSeqRef = useRef(0);
+  const miniQuizSeqRef = useRef(0);
 
   const generateTwinPayload = useCallback(
     async (targetCard: MistakeCard) => {
+      const seq = ++twinRequestSeqRef.current;
       setIsLoadingTwin(true);
       setTwinError(null);
       setPickedTwinOpt(null);
@@ -98,6 +101,7 @@ export function TwinQuestionQuizModal({
           imageBase64,
           mimeType,
         });
+        if (seq !== twinRequestSeqRef.current) return;
         setOcrText(res.ocrText);
         setSolutionSteps(res.solutionSteps);
         setTwinQuestion(res.twinQuestion);
@@ -109,23 +113,33 @@ export function TwinQuestionQuizModal({
           twinQuestion: res.twinQuestion,
         });
       } catch (err) {
+        if (seq !== twinRequestSeqRef.current) return;
         setTwinError(err instanceof Error ? err.message : 'İkiz soru üretilemedi.');
       } finally {
-        setIsLoadingTwin(false);
+        if (seq === twinRequestSeqRef.current) {
+          setIsLoadingTwin(false);
+        }
       }
     },
     [onSaveTwinFields]
   );
 
   useEffect(() => {
-    if (!card) return;
+    if (!card) {
+      twinRequestSeqRef.current += 1;
+      miniQuizSeqRef.current += 1;
+      return;
+    }
     setActiveTab('twin');
     setPickedTwinOpt(null);
     setIsFlipped(false);
+    setMiniQuiz(null);
     setMiniAnswers({});
     setSm2Rated(false);
 
     if (card.twinQuestion && card.solutionSteps && card.solutionSteps.length > 0) {
+      twinRequestSeqRef.current += 1;
+      setIsLoadingTwin(false);
       setOcrText(card.ocrText ?? '');
       setSolutionSteps(card.solutionSteps);
       setTwinQuestion(card.twinQuestion);
@@ -135,6 +149,7 @@ export function TwinQuestionQuizModal({
     }
 
     if (onGenerateMiniQuiz) {
+      const miniSeq = ++miniQuizSeqRef.current;
       setIsLoadingMini(true);
       void onGenerateMiniQuiz({
         dersAdi: card.dersAdi,
@@ -143,10 +158,27 @@ export function TwinQuestionQuizModal({
         hataNedeni: card.hataNedeni,
         useAi: hasActiveAiProvider,
       })
-        .then((res) => setMiniQuiz(res))
-        .catch(() => setMiniQuiz(null))
-        .finally(() => setIsLoadingMini(false));
+        .then((res) => {
+          if (miniSeq === miniQuizSeqRef.current) {
+            setMiniQuiz(res);
+          }
+        })
+        .catch(() => {
+          if (miniSeq === miniQuizSeqRef.current) {
+            setMiniQuiz(null);
+          }
+        })
+        .finally(() => {
+          if (miniSeq === miniQuizSeqRef.current) {
+            setIsLoadingMini(false);
+          }
+        });
     }
+
+    return () => {
+      twinRequestSeqRef.current += 1;
+      miniQuizSeqRef.current += 1;
+    };
   }, [card?.id]);
 
   useEffect(() => {

@@ -619,11 +619,12 @@ export function projectStudentSummaryForParent(
 ): ParentStudentSummary {
   const student = world.studentProfile;
   const blocks = world.studentBlocks;
+  const visibleBlocks = blocks.slice(-20);
   const sessions = world.studentSessions;
   const academic = world.studentAcademicState;
   const goalContract = world.goalContract;
 
-  const parentStats = computeParentSummaryFromData({ blocks, sessions, referenceDate });
+  const parentStats = computeParentSummaryFromData({ blocks: visibleBlocks, sessions, referenceDate });
   const haftalikHedefDk = resolveEffectiveWeeklyGoal({
     gunlukHedefDk: student.gunlukHedefDk,
     goalContract,
@@ -690,7 +691,7 @@ export function projectStudentSummaryForParent(
   const xray = analyzeFocusRhythm({ sessions, blocks });
   const recoveryProposal = buildParentRecoveryProposal({
     ogrenciUserId: student.id,
-    blocks,
+    blocks: visibleBlocks,
     sessions,
     academicState: academic,
     referenceDate,
@@ -737,7 +738,7 @@ export function projectStudentSummaryForParent(
     }),
     mufredatOzeti,
     haftalikBloklar: buildParentBlocksWithActualDuration({
-      blocks: blocks.slice(-20),
+      blocks: visibleBlocks,
       sessions,
     }),
   };

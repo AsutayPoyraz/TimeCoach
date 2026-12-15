@@ -142,6 +142,23 @@ export function ProfileSetupView({
     setAiKeyError(null);
   }, [selectedProvider]);
 
+  useEffect(() => {
+    setAdSoyad(profile.adSoyad);
+    setSinifDuzeyi(profile.sinifDuzeyi || '11. Sınıf');
+    setHedefSinav(profile.hedefSinav);
+    setGunlukHedefDk(profile.gunlukHedefDk);
+    setOturumSuresiDk(profile.oturumSuresiDk);
+    setMolaSuresiDk(profile.molaSuresiDk);
+  }, [
+    profile.id,
+    profile.adSoyad,
+    profile.sinifDuzeyi,
+    profile.hedefSinav,
+    profile.gunlukHedefDk,
+    profile.oturumSuresiDk,
+    profile.molaSuresiDk,
+  ]);
+
   const handleTestKey = async () => {
     if (isTestingConnection || isSavingKey) return;
     setAiKeyError(null);
@@ -167,9 +184,18 @@ export function ProfileSetupView({
       setTestOutcome(res);
       if (res.ok && selectedProvider === 'nvidia') {
         setLoadingNvidia(true);
-        await onLoadNvidiaModels(trimmed);
-        setLoadingNvidia(false);
+        try {
+          await onLoadNvidiaModels(trimmed);
+        } finally {
+          setLoadingNvidia(false);
+        }
       }
+    } catch (err) {
+      setTestOutcome({
+        ok: false,
+        message: 'Bağlantı testi başarısız oldu.',
+        detail: err instanceof Error ? err.message : undefined,
+      });
     } finally {
       setIsTestingConnection(false);
     }
@@ -196,12 +222,16 @@ export function ProfileSetupView({
       await onSaveAiConnection(selectedProvider, trimmed, selectedModel);
       if (selectedProvider === 'nvidia' && ping.ok) {
         setLoadingNvidia(true);
-        await onLoadNvidiaModels(trimmed);
-        setLoadingNvidia(false);
+        try {
+          await onLoadNvidiaModels(trimmed);
+        } finally {
+          setLoadingNvidia(false);
+        }
       }
       setApiKeyInput('');
-    } catch {
+    } catch (err) {
       setIsTestingConnection(false);
+      setAiKeyError(err instanceof Error ? err.message : 'API bağlantısı kaydedilemedi.');
     } finally {
       saveKeyLockRef.current = false;
       setIsSavingKey(false);
@@ -244,6 +274,8 @@ export function ProfileSetupView({
         oturumSuresiDk: Math.round(sessionLenNum),
         molaSuresiDk: Math.round(breakLenNum),
       });
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Profil bilgileri kaydedilemedi.');
     } finally {
       saveProfileLockRef.current = false;
       setIsSavingProfile(false);
@@ -387,9 +419,17 @@ export function ProfileSetupView({
                       contentClassName="relative z-10 inline-flex items-center gap-1"
                       disabled={loadingNvidia}
                       onClick={async () => {
+                        setAiKeyError(null);
                         setLoadingNvidia(true);
-                        await onLoadNvidiaModels(apiKeyInput.trim() || null);
-                        setLoadingNvidia(false);
+                        try {
+                          await onLoadNvidiaModels(apiKeyInput.trim() || null);
+                        } catch (err) {
+                          setAiKeyError(
+                            err instanceof Error ? err.message : 'NVIDIA modelleri yenilenemedi.'
+                          );
+                        } finally {
+                          setLoadingNvidia(false);
+                        }
                       }}
                       className="inline-flex min-h-[40px] items-center gap-1 rounded px-1.5 text-[11px] font-medium text-sky-800 hover:underline dark:text-sky-300"
                     >
@@ -782,19 +822,19 @@ export function ProfileSetupView({
               />
             </div>
           </div>
-        </section>
 
-        <div className="flex justify-end">
-          <GlassActionButton
-            type="submit"
-            variant="sky"
-            size="lg"
-            disabled={isBusy || isSavingProfile}
-          >
-            {(isBusy || isSavingProfile) && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            {isBusy || isSavingProfile ? 'Kaydediliyor...' : 'Bilgileri Kaydet'}
-          </GlassActionButton>
-        </div>
+          <div className="flex justify-end border-t border-slate-200/80 pt-4 dark:border-[#1f2633]">
+            <GlassActionButton
+              type="submit"
+              variant="sky"
+              size="lg"
+              disabled={isBusy || isSavingProfile}
+            >
+              {(isBusy || isSavingProfile) && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              {isBusy || isSavingProfile ? 'Kaydediliyor...' : 'Bilgileri Kaydet'}
+            </GlassActionButton>
+          </div>
+        </section>
       </form>
 
       {/* Bölüm 4: KVKK Aydınlatma, Veri Dışa Aktarımı ve Hesap Silme */}

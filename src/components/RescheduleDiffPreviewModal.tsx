@@ -52,6 +52,17 @@ export function RescheduleDiffPreviewModal({
     setEdited(suggestions);
   }, [suggestions]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isApplying) {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [isOpen, isApplying, onClose]);
+
   if (!isOpen) return null;
 
   const activeItems = edited;

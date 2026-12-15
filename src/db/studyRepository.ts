@@ -930,7 +930,7 @@ export async function getLinkedStudentsForParent(
       const xray = analyzeFocusRhythm({ sessions, blocks });
       const recoveryProposal = buildParentRecoveryProposal({
         ogrenciUserId: student.id,
-        blocks,
+        blocks: visibleBlocks,
         sessions,
         academicState: toolkit,
       });

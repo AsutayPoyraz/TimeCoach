@@ -77,6 +77,7 @@ export function buildFallbackExamScanner(rawText?: string): ExamScannerResponseP
     if (!dateMatch && lines.length > 1) continue;
     let isoDate = new Date(Date.now() + (parsed.length + 5) * 86400000).toISOString().slice(0, 10);
     let confidence = 0.68;
+    let remainder = line;
     if (dateMatch) {
       const token = dateMatch[1];
       if (/^\d{4}-\d{2}-\d{2}$/.test(token)) {
@@ -92,16 +93,51 @@ export function buildFallbackExamScanner(rawText?: string): ExamScannerResponseP
           confidence = 0.82;
         }
       }
+      remainder = line
+        .replace(token, ' ')
+        .replace(/^[\s\-–—:|,]+/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
     }
+
     const matchedSubject =
       knownSubjects.find((s) => line.toLocaleLowerCase('tr-TR').includes(s.toLocaleLowerCase('tr-TR'))) ??
       'Genel';
+
+    let extractedTopics: string[] = [];
+    let titleCandidate = remainder;
+
+    const parenMatch = /\(([^)]+)\)/.exec(remainder);
+    if (parenMatch) {
+      extractedTopics = parenMatch[1]
+        .split(/[,;/]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      titleCandidate = remainder.replace(parenMatch[0], ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    const sepMatch = /\s(?:—|–|-|:)\s+(.+)$/.exec(titleCandidate);
+    if (sepMatch) {
+      const rightTopics = sepMatch[1]
+        .split(/[,;/]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      if (rightTopics.length > 0) {
+        extractedTopics = rightTopics;
+        titleCandidate = titleCandidate.slice(0, sepMatch.index).trim();
+      }
+    }
+
+    const cleanTitle =
+      titleCandidate.replace(/^[\s\-–—:|,]+|[\s\-–—:|,]+$/g, '').slice(0, 60) ||
+      `${matchedSubject} Sınavı`;
+
     parsed.push({
       id: `fallback-exam-${i}`,
       subject: matchedSubject,
-      examTitle: line.slice(0, 60),
+      examTitle: cleanTitle,
       date: isoDate,
-      topics: ['Sınav Konu Tekrarı'],
+      topics: extractedTopics.length > 0 ? extractedTopics.slice(0, 8) : ['Genel Konu Tekrarı'],
       confidence,
       needsReview: confidence < 0.8,
     });

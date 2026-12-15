@@ -3,13 +3,15 @@
 // Seçilen konu ve zorlanan öğrenciler için Gemini AI (veya yerel fallback) ile 5 soruluk telafi testi +
 // 25 dk konu rehberi üretir, düzenlemeye izin verir ve tek tıkla sınıf ödevi + odak bloğu olarak yayınlar.
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   BookCheck,
+  BookmarkPlus,
   CheckCircle2,
   Loader2,
   RefreshCw,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -18,6 +20,13 @@ import type {
   RemedialPackagePayload,
 } from '../types/timecoach';
 import { callRemedialPackageAi } from '../lib/v2Service';
+import { toYmdLocal } from '../utils/academicFeatures';
+import {
+  addTeacherTemplate,
+  deleteTeacherTemplate,
+  loadTeacherTemplates,
+  type TeacherTemplateItem,
+} from '../utils/teacherTemplates';
 import type { RemedialOpenTarget } from './ClassMasteryHeatmap';
 import { GlassActionButton } from './GlassMotionControls';
 
@@ -62,27 +71,34 @@ export function RemedialPackageBuilderModal({
   const [studyGuide, setStudyGuide] = useState('');
   const [studyDurationMin, setStudyDurationMin] = useState(25);
   const [questions, setQuestions] = useState<ProofQuizQuestionItem[]>([]);
-  const [selectedGroupId, setSelectedGroupId] = useState<number>(() => {
+  const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>(() => {
     if (defaultGroupId && classGroups.some((g) => g.grupId === defaultGroupId)) {
-      return defaultGroupId;
+      return [defaultGroupId];
     }
-    return classGroups[0]?.grupId ?? 0;
+    return classGroups[0] ? [classGroups[0].grupId] : [];
   });
+  const [templates, setTemplates] = useState<TeacherTemplateItem[]>(() => loadTeacherTemplates());
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+  const [templateNotice, setTemplateNotice] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [publishedNotice, setPublishedNotice] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   useEffect(() => {
-    if (defaultGroupId && classGroups.some((g) => g.grupId === defaultGroupId)) {
-      setSelectedGroupId(defaultGroupId);
-    } else if (classGroups.length > 0 && !classGroups.some((g) => g.grupId === selectedGroupId)) {
-      setSelectedGroupId(classGroups[0].grupId);
-    }
-  }, [classGroups, defaultGroupId, selectedGroupId]);
+    const validIds = new Set(classGroups.map((g) => g.grupId));
+    setSelectedGroupIds((prev) => {
+      const filtered = prev.filter((id) => validIds.has(id));
+      if (filtered.length > 0) return filtered;
+      if (defaultGroupId && validIds.has(defaultGroupId)) return [defaultGroupId];
+      return classGroups[0] ? [classGroups[0].grupId] : [];
+    });
+  }, [classGroups, defaultGroupId, isOpen]);
 
   const generatePackage = async (target: RemedialOpenTarget) => {
+    const seq = ++requestSeqRef.current;
     setIsLoading(true);
     setErrorMsg(null);
     setPublishedNotice(null);
@@ -94,27 +110,114 @@ export function RemedialPackageBuilderModal({
         strugglingCount: Math.max(1, target.strugglingStudents.length),
         preferEdge,
       });
+      if (seq !== requestSeqRef.current) return;
       setPkg(result);
       setTitle(result.title);
       setStudyGuide(result.studyGuide);
       setStudyDurationMin(result.studyDurationMin);
       setQuestions(result.questions);
     } catch (err) {
+      if (seq !== requestSeqRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : 'Telafi paketi hazırlanamadı.');
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
   useEffect(() => {
-    if (!isOpen || !initialTarget) return;
+    if (!isOpen || !initialTarget) {
+      requestSeqRef.current += 1;
+      return;
+    }
     void generatePackage(initialTarget);
+    return () => {
+      requestSeqRef.current += 1;
+    };
   }, [isOpen, initialTarget?.topicId, initialTarget?.subject]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isLoading && !isPublishing) {
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [isOpen, isLoading, isPublishing, onClose]);
 
   if (!isOpen || !initialTarget) return null;
 
   const handleQuestionTextChange = (index: number, nextQ: string) => {
     setQuestions((prev) => prev.map((item, idx) => (idx === index ? { ...item, q: nextQ } : item)));
+  };
+
+  const remedialTemplates = templates.filter((t) => t.kind === 'remedial');
+
+  const handleSelectTemplate = (templateId: string) => {
+    setSelectedTemplateId(templateId);
+    setTemplateNotice(null);
+    setErrorMsg(null);
+    if (!templateId) return;
+    const tpl = remedialTemplates.find((item) => item.id === templateId);
+    if (!tpl) return;
+    setTitle(tpl.title);
+    if (tpl.studyGuide) setStudyGuide(tpl.studyGuide);
+    if (typeof tpl.studyDurationMin === 'number') setStudyDurationMin(tpl.studyDurationMin);
+    if (tpl.questions && tpl.questions.length > 0) setQuestions(tpl.questions);
+    setTemplateNotice(`"${tpl.name}" şablonu pakete yüklendi.`);
+  };
+
+  const handleSaveAsTemplate = () => {
+    setErrorMsg(null);
+    setTemplateNotice(null);
+    if (!title.trim()) {
+      setErrorMsg('Şablon kaydetmek için paket başlığı girin.');
+      return;
+    }
+    const nextList = addTeacherTemplate({
+      kind: 'remedial',
+      name: title.trim(),
+      title: title.trim(),
+      description: `${initialTarget.subject} · ${initialTarget.topicName} telafi paketi`,
+      subject: initialTarget.subject,
+      topicName: initialTarget.topicName,
+      studyGuide: studyGuide.trim(),
+      studyDurationMin,
+      questions,
+    });
+    setTemplates(nextList);
+    if (nextList[0]) setSelectedTemplateId(nextList[0].id);
+    setTemplateNotice(`"${title.trim()}" şablon kütüphanesine kaydedildi.`);
+  };
+
+  const handleDeleteSelectedTemplate = () => {
+    if (!selectedTemplateId) return;
+    const removed = remedialTemplates.find((t) => t.id === selectedTemplateId);
+    const nextList = deleteTeacherTemplate(selectedTemplateId);
+    setTemplates(nextList);
+    setSelectedTemplateId('');
+    setTemplateNotice(removed ? `"${removed.name}" şablonu silindi.` : 'Şablon silindi.');
+  };
+
+  const toggleGroupSelection = (grupId: number) => {
+    setErrorMsg(null);
+    setPublishedNotice(null);
+    setSelectedGroupIds((prev) =>
+      prev.includes(grupId) ? prev.filter((id) => id !== grupId) : [...prev, grupId]
+    );
+  };
+
+  const handleToggleAllGroups = () => {
+    setErrorMsg(null);
+    setPublishedNotice(null);
+    if (selectedGroupIds.length === classGroups.length) {
+      setSelectedGroupIds(classGroups[0] ? [classGroups[0].grupId] : []);
+    } else {
+      setSelectedGroupIds(classGroups.map((g) => g.grupId));
+    }
   };
 
   const handlePublish = async (e: FormEvent) => {
@@ -123,9 +226,13 @@ export function RemedialPackageBuilderModal({
     setErrorMsg(null);
     setPublishedNotice(null);
 
-    const targetGroup = classGroups.find((g) => g.grupId === selectedGroupId) ?? classGroups[0];
-    if (!targetGroup) {
+    const targetGroups = classGroups.filter((g) => selectedGroupIds.includes(g.grupId));
+    if (classGroups.length === 0) {
       setErrorMsg('Yayınlamak için önce "Sınıflar & Öğrenciler" sekmesinden en az bir sınıf grubu oluşturun.');
+      return;
+    }
+    if (targetGroups.length === 0) {
+      setErrorMsg('Lütfen yayınlamak için en az bir hedef sınıf grubu seçin.');
       return;
     }
     if (!title.trim()) {
@@ -163,31 +270,45 @@ export function RemedialPackageBuilderModal({
 
       const due = new Date();
       due.setDate(due.getDate() + 3);
+      const dueStr = toYmdLocal(due);
 
-      await onCreateAssignment({
-        grupId: targetGroup.grupId,
-        baslik: title.trim(),
-        aciklama,
-        sonTarih: due.toISOString().slice(0, 10),
-      });
+      let totalAssignedCount = 0;
+      for (const targetGroup of targetGroups) {
+        await onCreateAssignment({
+          grupId: targetGroup.grupId,
+          baslik: title.trim(),
+          aciklama,
+          sonTarih: dueStr,
+        });
 
-      let blockSummary = '';
-      if (onAssignStudyBlocks) {
-        const blockStart = new Date();
-        blockStart.setDate(blockStart.getDate() + 1);
-        blockStart.setHours(18, 0, 0, 0);
+        if (onAssignStudyBlocks) {
+          const blockStart = new Date();
+          blockStart.setDate(blockStart.getDate() + 1);
+          blockStart.setHours(18, 0, 0, 0);
 
-        const groupMemberIds = new Set((targetGroup.uyeler ?? []).map((u) => u.userId));
-        const matchingStruggling = initialTarget.strugglingStudents.filter((s) =>
-          groupMemberIds.has(s.userId)
-        );
+          const groupMemberIds = new Set((targetGroup.uyeler ?? []).map((u) => u.userId));
+          const matchingStruggling = initialTarget.strugglingStudents.filter((s) =>
+            groupMemberIds.has(s.userId)
+          );
 
-        let assignedCount = 0;
-        if (matchingStruggling.length > 0 && matchingStruggling.length < (targetGroup.uyeler?.length ?? 999)) {
-          for (const st of matchingStruggling) {
-            assignedCount += await onAssignStudyBlocks({
+          if (
+            matchingStruggling.length > 0 &&
+            matchingStruggling.length < (targetGroup.uyeler?.length ?? 999)
+          ) {
+            for (const st of matchingStruggling) {
+              totalAssignedCount += await onAssignStudyBlocks({
+                grupId: targetGroup.grupId,
+                targetStudentUserId: st.userId,
+                dersAdi: initialTarget.subject,
+                konuNotu: `Telafi Bloğu: ${initialTarget.topicName}`,
+                baslangicZamani: blockStart.toISOString(),
+                sureDk: studyDurationMin,
+                molaDk: 5,
+              });
+            }
+          } else {
+            totalAssignedCount += await onAssignStudyBlocks({
               grupId: targetGroup.grupId,
-              targetStudentUserId: st.userId,
               dersAdi: initialTarget.subject,
               konuNotu: `Telafi Bloğu: ${initialTarget.topicName}`,
               baslangicZamani: blockStart.toISOString(),
@@ -195,21 +316,17 @@ export function RemedialPackageBuilderModal({
               molaDk: 5,
             });
           }
-        } else {
-          assignedCount = await onAssignStudyBlocks({
-            grupId: targetGroup.grupId,
-            dersAdi: initialTarget.subject,
-            konuNotu: `Telafi Bloğu: ${initialTarget.topicName}`,
-            baslangicZamani: blockStart.toISOString(),
-            sureDk: studyDurationMin,
-            molaDk: 5,
-          });
         }
-        blockSummary = ` ve ${assignedCount} öğrenciye ${studyDurationMin} dk odak bloğu atandı`;
       }
 
+      const blockSummary = onAssignStudyBlocks
+        ? ` ve ${totalAssignedCount} öğrenciye ${studyDurationMin} dk odak bloğu atandı`
+        : '';
+
       setPublishedNotice(
-        `"${title.trim()}" paketi ${targetGroup.grupAdi} sınıfına ödev olarak yayınlandı${blockSummary}.`
+        targetGroups.length > 1
+          ? `"${title.trim()}" paketi ${targetGroups.length} sınıfa (${targetGroups.map((g) => g.grupAdi).join(', ')}) ödev olarak yayınlandı${blockSummary}.`
+          : `"${title.trim()}" paketi ${targetGroups[0].grupAdi} sınıfına ödev olarak yayınlandı${blockSummary}.`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Telafi paketi yayınlanamadı.');
@@ -290,8 +407,65 @@ export function RemedialPackageBuilderModal({
           </div>
         ) : (
           <form noValidate onSubmit={handlePublish} className="mt-5 space-y-4">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="sm:col-span-2">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2 dark:border-[#1f2633] dark:bg-[#0b1019]">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div className="min-w-[200px] flex-1">
+                  <label
+                    htmlFor="remedial-template-select"
+                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Şablondan Yükle
+                  </label>
+                  <select
+                    id="remedial-template-select"
+                    value={selectedTemplateId}
+                    onChange={(e) => handleSelectTemplate(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[36px]"
+                  >
+                    <option value="">Kayıtlı telafi şablonu seçin ({remedialTemplates.length})</option>
+                    {remedialTemplates.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {tpl.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <GlassActionButton
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={handleSaveAsTemplate}
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Şablon Olarak Kaydet
+                  </GlassActionButton>
+                  {selectedTemplateId && (
+                    <GlassActionButton
+                      type="button"
+                      variant="danger"
+                      size="xs"
+                      onClick={handleDeleteSelectedTemplate}
+                      aria-label="Seçili şablonu sil"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Şablonu Sil
+                    </GlassActionButton>
+                  )}
+                </div>
+              </div>
+              {templateNotice && (
+                <p
+                  role="status"
+                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-900 dark:border-emerald-700/50 dark:bg-emerald-950/35 dark:text-emerald-200"
+                >
+                  {templateNotice}
+                </p>
+              )}
+            </div>
+
+            <div className="grid gap-3">
+              <div>
                 <label
                   htmlFor="remedial-title"
                   className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
@@ -307,29 +481,54 @@ export function RemedialPackageBuilderModal({
                 />
               </div>
 
-              <div>
-                <label
-                  htmlFor="remedial-group"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                >
-                  Hedef Sınıf Grubu
-                </label>
-                <select
-                  id="remedial-group"
-                  value={selectedGroupId || ''}
-                  onChange={(e) => setSelectedGroupId(Number(e.target.value))}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[38px]"
-                >
-                  {classGroups.length === 0 ? (
-                    <option value="">Sınıf grubu yok</option>
-                  ) : (
-                    classGroups.map((g) => (
-                      <option key={g.grupId} value={g.grupId}>
-                        {g.grupAdi} ({g.uyeSayisi} üye)
-                      </option>
-                    ))
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Hedef Sınıflar (Çoklu Atama · {selectedGroupIds.length}/{classGroups.length})
+                  </span>
+                  {classGroups.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleToggleAllGroups}
+                      className="text-[11px] font-semibold text-sky-700 hover:underline dark:text-sky-400"
+                    >
+                      {selectedGroupIds.length === classGroups.length
+                        ? 'Tek Sınıfa Düşür'
+                        : 'Tümünü Seç'}
+                    </button>
                   )}
-                </select>
+                </div>
+                {classGroups.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Henüz sınıf grubu oluşturulmamış.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {classGroups.map((g) => {
+                      const checked = selectedGroupIds.includes(g.grupId);
+                      return (
+                        <label
+                          key={g.grupId}
+                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors min-h-[34px] ${
+                            checked
+                              ? 'border-sky-600 bg-sky-50 text-sky-950 dark:border-sky-500 dark:bg-sky-950/40 dark:text-sky-100'
+                              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleGroupSelection(g.grupId)}
+                            className="h-3.5 w-3.5 rounded accent-sky-700"
+                          />
+                          <span>
+                            {g.grupAdi} ({g.uyeSayisi} üye)
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -444,7 +643,9 @@ export function RemedialPackageBuilderModal({
                 )}
                 {isPublishing
                   ? 'Yayınlanıyor...'
-                  : 'Sınıf Ödevi & Odak Bloğu Olarak Yayınla'}
+                  : selectedGroupIds.length > 1
+                    ? `${selectedGroupIds.length} Sınıfa Ödev & Odak Bloğu Yayınla`
+                    : 'Sınıf Ödevi & Odak Bloğu Olarak Yayınla'}
               </GlassActionButton>
             </div>
           </form>

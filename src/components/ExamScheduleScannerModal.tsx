@@ -243,7 +243,7 @@ export function ExamScheduleScannerModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="tc-glass-panel max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl shadow-2xl"
+        className="tc-glass-panel max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl shadow-2xl"
       >
         <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
@@ -398,16 +398,16 @@ export function ExamScheduleScannerModal({
               </div>
 
               {/* ParsedExamReviewTable */}
-              <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#1f2633]">
-                <table className="w-full text-left text-xs">
+              <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-[#1f2633]">
+                <table className="w-full table-fixed text-left text-xs">
                   <thead className="bg-slate-50 text-slate-600 dark:bg-[#07090d] dark:text-slate-300">
                     <tr>
-                      <th className="px-3 py-2.5 font-semibold">Ders</th>
-                      <th className="px-3 py-2.5 font-semibold">Sınav Adı</th>
-                      <th className="px-3 py-2.5 font-semibold">Tarih</th>
-                      <th className="px-3 py-2.5 font-semibold">Konular</th>
-                      <th className="px-3 py-2.5 font-semibold">Güven</th>
-                      <th className="px-3 py-2.5 font-semibold text-right">Sil</th>
+                      <th className="w-[15%] px-2.5 py-2.5 font-semibold">Ders</th>
+                      <th className="w-[24%] px-2.5 py-2.5 font-semibold">Sınav Adı</th>
+                      <th className="w-[18%] px-2.5 py-2.5 font-semibold">Tarih</th>
+                      <th className="w-[26%] px-2.5 py-2.5 font-semibold">Konular</th>
+                      <th className="w-[10%] px-2 py-2.5 font-semibold">Güven</th>
+                      <th className="w-[7%] px-2 py-2.5 font-semibold text-right">Sil</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-[#1f2633]">
@@ -422,34 +422,38 @@ export function ExamScheduleScannerModal({
                               : 'bg-white dark:bg-[#11161f]'
                           }
                         >
-                          <td className="px-2.5 py-2">
+                          <td className="px-2 py-2 align-middle">
                             <input
                               type="text"
                               value={row.subject}
+                              aria-label="Ders adı"
                               onChange={(e) => updateRow(row.id, { subject: e.target.value })}
-                              className="w-28 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                              className="w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                             />
                           </td>
-                          <td className="px-2.5 py-2">
+                          <td className="px-2 py-2 align-middle">
                             <input
                               type="text"
                               value={row.examTitle}
+                              aria-label="Sınav adı"
                               onChange={(e) => updateRow(row.id, { examTitle: e.target.value })}
-                              className="w-40 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                              className="w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                             />
                           </td>
-                          <td className="px-2.5 py-2">
+                          <td className="px-2 py-2 align-middle">
                             <input
                               type="date"
                               value={row.date}
+                              aria-label="Sınav tarihi"
                               onChange={(e) => updateRow(row.id, { date: e.target.value })}
-                              className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                              className="w-full min-w-0 rounded-md border border-slate-300 bg-white px-1.5 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                             />
                           </td>
-                          <td className="px-2.5 py-2">
+                          <td className="px-2 py-2 align-middle">
                             <input
                               type="text"
                               value={row.topics.join(', ')}
+                              aria-label="Sınav konuları"
                               onChange={(e) =>
                                 updateRow(row.id, {
                                   topics: e.target.value
@@ -458,13 +462,13 @@ export function ExamScheduleScannerModal({
                                     .filter(Boolean),
                                 })
                               }
-                              className="w-40 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                              className="w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
                             />
                           </td>
-                          <td className="px-2.5 py-2 font-mono-tabular whitespace-nowrap">
+                          <td className="px-2 py-2 font-mono-tabular whitespace-nowrap align-middle">
                             {isLow ? (
                               <span className="inline-flex items-center gap-1 font-semibold text-amber-800 dark:text-amber-300">
-                                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                 %{Math.round(row.confidence * 100)}
                               </span>
                             ) : (
@@ -473,7 +477,7 @@ export function ExamScheduleScannerModal({
                               </span>
                             )}
                           </td>
-                          <td className="px-2.5 py-2 text-right">
+                          <td className="px-2 py-2 text-right align-middle">
                             <GlassInteractiveButton
                               contentClassName="relative z-10 inline-flex items-center justify-center"
                               onClick={() => removeRow(row.id)}

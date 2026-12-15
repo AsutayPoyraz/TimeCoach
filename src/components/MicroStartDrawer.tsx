@@ -2,7 +2,7 @@
 // Özellik 3: "2 Dakikada Başla" (Micro-Start) çekmecesi + TwoMinuteTimerRing SVG halkası.
 // 120 saniye içinde masaya oturtan 3 somut adım üretir ve süre sonunda 25 dk ana odak oturumuna geçirir.
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Flame, Loader2, Pause, Play, RefreshCw, X } from 'lucide-react';
 import type { MicroStartStep, StudyBlock } from '../types/timecoach';
 import { callMicroStepsAi, logMicroStartSession } from '../lib/v2Service';
@@ -83,28 +83,53 @@ export function MicroStartDrawer({
   const [remainingSeconds, setRemainingSeconds] = useState(TOTAL_MICRO_SECONDS);
   const [isRunning, setIsRunning] = useState(true);
   const [finished, setFinished] = useState(false);
+  const [stepsError, setStepsError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
-  const loadSteps = async (target: StudyBlock) => {
-    setLoading(true);
-    const res = await callMicroStepsAi({
-      subject: target.dersAdi,
-      topic: target.konuNotu,
-      energyScore,
-      preferEdge,
-    });
-    setSteps(res.steps);
-    setSource(res.source);
-    setLoading(false);
-  };
+  const loadSteps = useCallback(
+    async (target: StudyBlock) => {
+      const seq = ++requestSeqRef.current;
+      setLoading(true);
+      setStepsError(null);
+      try {
+        const res = await callMicroStepsAi({
+          subject: target.dersAdi,
+          topic: target.konuNotu,
+          energyScore,
+          preferEdge,
+        });
+        if (seq !== requestSeqRef.current) return;
+        setSteps(res.steps);
+        setSource(res.source);
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        setStepsError(
+          err instanceof Error ? err.message : 'Mikro başlangıç adımları yüklenemedi.'
+        );
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [energyScore, preferEdge]
+  );
 
   useEffect(() => {
-    if (!block) return;
+    if (!block) {
+      requestSeqRef.current += 1;
+      return;
+    }
     setCheckedSteps([]);
     setRemainingSeconds(TOTAL_MICRO_SECONDS);
     setIsRunning(true);
     setFinished(false);
+    setStepsError(null);
     void loadSteps(block);
-  }, [block?.blockId]);
+    return () => {
+      requestSeqRef.current += 1;
+    };
+  }, [block?.blockId, loadSteps]);
 
   useEffect(() => {
     if (!block || !isRunning || finished) return;
@@ -121,6 +146,27 @@ export function MicroStartDrawer({
     }, 1000);
     return () => window.clearInterval(id);
   }, [block, isRunning, finished]);
+
+  const handleCloseWithoutConvert = useCallback(() => {
+    if (!block) return;
+    logMicroStartSession({
+      blockId: block.blockId,
+      stepsCount: checkedSteps.length,
+      convertedToFullSession: false,
+    });
+    onClose();
+  }, [block, checkedSteps.length, onClose]);
+
+  useEffect(() => {
+    if (!block) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleCloseWithoutConvert();
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [block, handleCloseWithoutConvert]);
 
   if (!block) return null;
 
@@ -140,15 +186,6 @@ export function MicroStartDrawer({
       convertedToFullSession: true,
     });
     onLaunchFullFocus(block, 25);
-  };
-
-  const handleCloseWithoutConvert = () => {
-    logMicroStartSession({
-      blockId: block.blockId,
-      stepsCount: checkedSteps.length,
-      convertedToFullSession: false,
-    });
-    onClose();
   };
 
   return (
@@ -245,7 +282,24 @@ export function MicroStartDrawer({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {source === 'fallback' && (
+              {stepsError && (
+                <div
+                  role="alert"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200"
+                >
+                  <span>{stepsError}</span>
+                  <GlassInteractiveButton
+                    contentClassName="relative z-10 inline-flex items-center gap-1"
+                    onClick={() => void loadSteps(block)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-semibold underline"
+                  >
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    Tekrar Dene
+                  </GlassInteractiveButton>
+                </div>
+              )}
+
+              {source === 'fallback' && !stepsError && (
                 <div className="flex items-center justify-between rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200">
                   <span>Yerel başlangıç adımları yüklendi.</span>
                   <GlassInteractiveButton
