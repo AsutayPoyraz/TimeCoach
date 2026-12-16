@@ -3603,15 +3603,51 @@ async function startServer() {
   if (hasDatabaseConfig()) {
     try {
       const pool = createPool();
-      await pool.query(`
-        ALTER TABLE IF EXISTS focus_sessions ADD COLUMN IF NOT EXISTS mola_verilen_dk INTEGER NOT NULL DEFAULT 0;
-        ALTER TABLE IF EXISTS odak_onay_istekleri ADD COLUMN IF NOT EXISTS mola_verilen_dk INTEGER NOT NULL DEFAULT 0;
-        ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_hedefi TEXT;
-        ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_teslim_edildi BOOLEAN NOT NULL DEFAULT FALSE;
-        ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_teslim_tarihi TIMESTAMPTZ;
-      `);
+      const expectedColumns: Array<{ table: string; column: string; ddl: string }> = [
+        {
+          table: 'focus_sessions',
+          column: 'mola_verilen_dk',
+          ddl: 'ALTER TABLE IF EXISTS focus_sessions ADD COLUMN IF NOT EXISTS mola_verilen_dk INTEGER NOT NULL DEFAULT 0;',
+        },
+        {
+          table: 'odak_onay_istekleri',
+          column: 'mola_verilen_dk',
+          ddl: 'ALTER TABLE IF EXISTS odak_onay_istekleri ADD COLUMN IF NOT EXISTS mola_verilen_dk INTEGER NOT NULL DEFAULT 0;',
+        },
+        {
+          table: 'veli_hedef_sozlesmeleri',
+          column: 'odul_hedefi',
+          ddl: 'ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_hedefi TEXT;',
+        },
+        {
+          table: 'veli_hedef_sozlesmeleri',
+          column: 'odul_teslim_edildi',
+          ddl: 'ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_teslim_edildi BOOLEAN NOT NULL DEFAULT FALSE;',
+        },
+        {
+          table: 'veli_hedef_sozlesmeleri',
+          column: 'odul_teslim_tarihi',
+          ddl: 'ALTER TABLE IF EXISTS veli_hedef_sozlesmeleri ADD COLUMN IF NOT EXISTS odul_teslim_tarihi TIMESTAMPTZ;',
+        },
+      ];
+
+      const { rows } = await pool.query<{ table_name: string; column_name: string }>(
+        `SELECT table_name, column_name
+         FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND table_name IN ('focus_sessions', 'odak_onay_istekleri', 'veli_hedef_sozlesmeleri')`
+      );
+      const existingSet = new Set(rows.map((r) => `${r.table_name}.${r.column_name}`));
+      const missingDdls = expectedColumns
+        .filter((c) => !existingSet.has(`${c.table}.${c.column}`))
+        .map((c) => c.ddl);
+
+      if (missingDdls.length > 0) {
+        await pool.query(missingDdls.join('\n'));
+      }
     } catch (schemaErr) {
-      console.warn('[Schema Check] Ek kolon kontrolü atlandı:', schemaErr);
+      const msg = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+      console.log(`[Schema Check] Ek kolon kontrolü atlandı: ${msg}`);
     }
   }
 

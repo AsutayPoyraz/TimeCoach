@@ -3,7 +3,23 @@
 // D4 Sınıf / Dershane Grupları + Ödev Değerlendirme yönetimi.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, BookCheck, CalendarPlus, Download, Filter, Loader2, MessageSquare, Printer, Send, ShieldCheck, Sparkles } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import {
+  AlertTriangle,
+  BookCheck,
+  CalendarPlus,
+  Download,
+  FileText,
+  Filter,
+  Loader2,
+  MessageSquare,
+  Printer,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  X,
+} from 'lucide-react';
 import type {
   AssignmentAiReviewResult,
   ClassAssignmentSubmission,
@@ -21,6 +37,10 @@ import {
 import { computeGroupFilteredTeacherStats } from '../utils/phase3Features';
 import { buildMicroInterventionAssignmentDraft } from '../utils/smartFeatures';
 import { buildTeacherEarlyWarningRadar } from '../utils/coachingInsights';
+import {
+  computeTeacherPrintableReport,
+  formatTeacherGoalProposalMessageBody,
+} from '../utils/jointGoalReport';
 import { formatDateTime24h } from '../utils/timeFormat';
 import { ClassGroupsView } from './ClassGroupsView';
 import { ClassMasteryHeatmap, type RemedialOpenTarget } from './ClassMasteryHeatmap';
@@ -122,6 +142,14 @@ interface TeacherDashboardViewProps {
     body: string;
   }) => void;
   onClearMessageDraft?: () => void;
+  onProposeJointGoal?: (input: {
+    ogrenciUserId: number;
+    ogrenciAdSoyad?: string | null;
+    haftalikOdakHedefDk: number;
+    haftalikBlokHedef: number;
+    odulHedefi?: string | null;
+    note: string;
+  }) => Promise<void>;
 }
 
 export function TeacherDashboardView({
@@ -156,6 +184,7 @@ export function TeacherDashboardView({
   initialMessageDraft = null,
   onPrepareParentMessage,
   onClearMessageDraft,
+  onProposeJointGoal,
 }: TeacherDashboardViewProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<number | 'all'>('all');
   const [msgTargetStudentId, setMsgTargetStudentId] = useState<string>(
@@ -172,6 +201,16 @@ export function TeacherDashboardView({
   const [interventionError, setInterventionError] = useState<string | null>(null);
   const [remedialTarget, setRemedialTarget] = useState<RemedialOpenTarget | null>(null);
   const [remedialDefaultGroupId, setRemedialDefaultGroupId] = useState<number | undefined>(undefined);
+  const [showTeacherReportModal, setShowTeacherReportModal] = useState(false);
+  const [showGoalProposalModal, setShowGoalProposalModal] = useState(false);
+  const [proposalStudentId, setProposalStudentId] = useState<string>('');
+  const [proposalGoalMinutes, setProposalGoalMinutes] = useState<number>(900);
+  const [proposalGoalBlocks, setProposalGoalBlocks] = useState<number>(14);
+  const [proposalReward, setProposalReward] = useState<string>('Hafta sonu 2 saat serbest zaman');
+  const [proposalNote, setProposalNote] = useState<string>('');
+  const [proposalBusy, setProposalBusy] = useState(false);
+  const [proposalError, setProposalError] = useState<string | null>(null);
+  const [analyticsNotice, setAnalyticsNotice] = useState<string | null>(null);
   const msgLockRef = useRef(false);
   const interventionLockRef = useRef(false);
 
@@ -371,6 +410,87 @@ export function TeacherDashboardView({
     URL.revokeObjectURL(url);
   };
 
+  const teacherPrintableReport = useMemo(
+    () =>
+      computeTeacherPrintableReport({
+        teacherName: profile.adSoyad,
+        groupName: selectedGroupName,
+        stats: reconciledStats,
+        earlyWarningItems: earlyWarningRadar.items,
+        totalStudentsInGroups: uniqueStudents.length,
+      }),
+    [earlyWarningRadar.items, profile.adSoyad, reconciledStats, selectedGroupName, uniqueStudents.length]
+  );
+
+  const handlePrintTeacherReport = () => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    document.body.classList.add('tc-printing-teacher-report');
+    const cleanup = () => {
+      document.body.classList.remove('tc-printing-teacher-report');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+    window.setTimeout(cleanup, 1200);
+  };
+
+  const handleSubmitGoalProposal = async (e: FormEvent) => {
+    e.preventDefault();
+    if (proposalBusy) return;
+    setProposalError(null);
+    const targetId = Number(proposalStudentId || uniqueStudents[0]?.userId);
+    const targetStudent = uniqueStudents.find((s) => s.userId === targetId) ?? uniqueStudents[0] ?? null;
+    if (!targetStudent) {
+      setProposalError('Ortak hedef önerebilmek için sınıf grubunda en az bir öğrenci olmalıdır.');
+      return;
+    }
+    if (!Number.isFinite(proposalGoalMinutes) || proposalGoalMinutes < 60 || proposalGoalMinutes > 3000) {
+      setProposalError('Haftalık odak hedefi 60 ile 3000 dakika arasında olmalıdır.');
+      return;
+    }
+    if (!Number.isFinite(proposalGoalBlocks) || proposalGoalBlocks < 1 || proposalGoalBlocks > 50) {
+      setProposalError('Haftalık blok hedefi 1 ile 50 arasında olmalıdır.');
+      return;
+    }
+    setProposalBusy(true);
+    try {
+      const noteText =
+        proposalNote.trim() ||
+        `${targetStudent.adSoyad} için bu hafta ${Math.round(proposalGoalMinutes)} dk odak (${Math.round(proposalGoalBlocks)} blok) hedefini öneriyorum.`;
+      if (onProposeJointGoal) {
+        await onProposeJointGoal({
+          ogrenciUserId: targetStudent.userId,
+          ogrenciAdSoyad: targetStudent.adSoyad,
+          haftalikOdakHedefDk: Math.round(proposalGoalMinutes),
+          haftalikBlokHedef: Math.round(proposalGoalBlocks),
+          odulHedefi: proposalReward.trim() || null,
+          note: noteText,
+        });
+      } else if (onSendParentTeacherMessage) {
+        await onSendParentTeacherMessage({
+          ogrenciUserId: targetStudent.userId,
+          ogrenciAdSoyad: targetStudent.adSoyad,
+          baslik: 'Ortak Hedef Önerisi',
+          icerik: formatTeacherGoalProposalMessageBody({
+            haftalikOdakHedefDk: Math.round(proposalGoalMinutes),
+            haftalikBlokHedef: Math.round(proposalGoalBlocks),
+            odulHedefi: proposalReward.trim() || null,
+            note: noteText,
+          }),
+        });
+      }
+      setShowGoalProposalModal(false);
+      setProposalNote('');
+      setAnalyticsNotice(
+        `${targetStudent.adSoyad} için ${Math.round(proposalGoalMinutes)} dk (${Math.round(proposalGoalBlocks)} blok) ortak hedef önerisi öğrenci ve veliye iletildi.`
+      );
+    } catch (err) {
+      setProposalError(err instanceof Error ? err.message : 'Ortak hedef önerisi gönderilemedi.');
+    } finally {
+      setProposalBusy(false);
+    }
+  };
+
   const sectionTitle =
     activeSection === 'assignments'
       ? 'Ödevler & Değerlendirme'
@@ -429,6 +549,22 @@ export function TeacherDashboardView({
 
             {activeSection === 'analytics' && (
               <>
+                {(onProposeJointGoal || onSendParentTeacherMessage) && uniqueStudents.length > 0 && (
+                  <GlassActionButton
+                    type="button"
+                    variant="sky"
+                    size="md"
+                    data-testid="teacher-propose-goal-btn"
+                    onClick={() => {
+                      setProposalStudentId(String(uniqueStudents[0].userId));
+                      setProposalError(null);
+                      setShowGoalProposalModal(true);
+                    }}
+                  >
+                    <Target className="h-3.5 w-3.5" aria-hidden="true" />
+                    Ortak Hedef Öner
+                  </GlassActionButton>
+                )}
                 <GlassActionButton
                   type="button"
                   variant="secondary"
@@ -436,22 +572,39 @@ export function TeacherDashboardView({
                   onClick={handleDownloadClassReport}
                 >
                   <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                  Sınıf Raporu İndir
+                  HTML İndir
                 </GlassActionButton>
                 <GlassActionButton
                   type="button"
                   variant="primary"
                   size="md"
-                  onClick={() => window.print()}
+                  data-testid="open-teacher-report-btn"
+                  onClick={() => setShowTeacherReportModal(true)}
                 >
-                  <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                  Yazdır
+                  <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                  Gelişim Karnesi (PDF)
                 </GlassActionButton>
               </>
             )}
           </div>
         )}
       </div>
+
+      {analyticsNotice && activeSection === 'analytics' && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-200"
+        >
+          <span>{analyticsNotice}</span>
+          <button
+            type="button"
+            onClick={() => setAnalyticsNotice(null)}
+            className="rounded px-2 py-0.5 text-[11px] hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
+          >
+            Kapat
+          </button>
+        </div>
+      )}
 
       {activeSection === 'analytics' && (
         <div className="space-y-6">
@@ -1001,6 +1154,281 @@ export function TeacherDashboardView({
         onAssignStudyBlocks={onAssignStudyBlocks}
         onClose={() => setRemedialTarget(null)}
       />
+
+      {showTeacherReportModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="teacher-report-title"
+            onClick={() => setShowTeacherReportModal(false)}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3 sm:p-4 backdrop-blur-xs"
+          >
+          <div
+            id="teacher-report-card"
+            onClick={(e) => e.stopPropagation()}
+            className="tc-glass-panel tc-opaque-popover !bg-white dark:!bg-[#0b111c] max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl shadow-2xl"
+          >
+            <div className="h-[2px] w-full bg-sky-500 print:hidden" aria-hidden="true" />
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-[#1f2633]">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                  TimeCoach AI · Öğretmen &amp; Sınıf Gelişim Karnesi
+                </p>
+                <h2
+                  id="teacher-report-title"
+                  className="mt-0.5 font-display text-lg font-bold text-slate-900 dark:text-white"
+                >
+                  {teacherPrintableReport.groupName}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                  Öğretmen: {teacherPrintableReport.teacherName} · {teacherPrintableReport.generatedAtLabel}
+                </p>
+              </div>
+              <GlassActionButton
+                type="button"
+                variant="secondary"
+                iconOnly
+                onClick={() => setShowTeacherReportModal(false)}
+                aria-label="Öğretmen karnesini kapat"
+                className="print:hidden"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </GlassActionButton>
+            </div>
+
+            <div className="space-y-5 p-6">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Öğrenci Sayısı</p>
+                  <p className="mt-1 font-mono-tabular text-xl font-bold text-slate-900 dark:text-white">
+                    {teacherPrintableReport.totalStudents}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Ort. Tamamlanma</p>
+                  <p className="mt-1 font-mono-tabular text-xl font-bold text-emerald-700 dark:text-emerald-400">
+                    %{teacherPrintableReport.avgCompletionPct}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Ort. Odak / Hafta</p>
+                  <p className="mt-1 font-mono-tabular text-xl font-bold text-sky-800 dark:text-sky-300">
+                    {teacherPrintableReport.avgWeeklyFocusDk} dk
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Erken Uyarı</p>
+                  <p className="mt-1 font-mono-tabular text-xl font-bold text-amber-700 dark:text-amber-400">
+                    {teacherPrintableReport.earlyWarningCount} öğrenci
+                  </p>
+                </div>
+              </div>
+
+              {teacherPrintableReport.subjectBreakdown.length > 0 && (
+                <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-[#1f2633]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-600 dark:bg-[#07090d] dark:text-slate-300">
+                      <tr>
+                        <th className="px-3.5 py-2.5 font-semibold">Ders</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Tamamlanan / Planlı</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Oran</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-[#1f2633]">
+                      {teacherPrintableReport.subjectBreakdown.map((row) => (
+                        <tr key={row.dersAdi} className="bg-white dark:bg-[#11161f]">
+                          <td className="px-3.5 py-2 font-semibold text-slate-900 dark:text-white">
+                            {row.dersAdi}
+                          </td>
+                          <td className="px-3.5 py-2 font-mono-tabular text-slate-600 dark:text-slate-300">
+                            {row.tamamlananSayisi} / {row.blokSayisi}
+                          </td>
+                          <td className="px-3.5 py-2 font-mono-tabular font-bold text-sky-800 dark:text-sky-300">
+                            %{row.pct}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200 pt-4 dark:border-[#1f2633] print:hidden">
+                <GlassActionButton
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  onClick={handleDownloadClassReport}
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  HTML İndir
+                </GlassActionButton>
+                <GlassActionButton
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  onClick={handlePrintTeacherReport}
+                >
+                  <Printer className="h-4 w-4" aria-hidden="true" />
+                  PDF Olarak Yazdır / Kaydet
+                </GlassActionButton>
+              </div>
+            </div>
+          </div>
+        </div>,
+          document.body
+        )}
+
+      {showGoalProposalModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="teacher-goal-proposal-title"
+            onClick={() => !proposalBusy && setShowGoalProposalModal(false)}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3 sm:p-4 backdrop-blur-xs"
+          >
+          <form
+            noValidate
+            onSubmit={handleSubmitGoalProposal}
+            onClick={(e) => e.stopPropagation()}
+            className="tc-glass-panel tc-opaque-popover !bg-white dark:!bg-[#0b111c] w-full max-w-lg overflow-hidden rounded-2xl shadow-2xl"
+          >
+            <div className="h-[2px] w-full bg-sky-500" aria-hidden="true" />
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
+              <h2
+                id="teacher-goal-proposal-title"
+                className="font-display text-base font-bold text-slate-900 dark:text-white"
+              >
+                Öğrenci &amp; Veli İçin Ortak Hedef Öner
+              </h2>
+              <GlassActionButton
+                variant="secondary"
+                iconOnly
+                disabled={proposalBusy}
+                onClick={() => setShowGoalProposalModal(false)}
+                aria-label="Ortak hedef penceresini kapat"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </GlassActionButton>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                Önerdiğiniz haftalık hedef hem velinin sözleşme kutusuna hem de öğrencinin program ekranına onay talebi olarak iletilir.
+              </p>
+
+              {proposalError && (
+                <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/35 dark:text-red-200">
+                  {proposalError}
+                </p>
+              )}
+
+              <div>
+                <label htmlFor="proposal-student-select" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Öğrenci
+                </label>
+                <select
+                  id="proposal-student-select"
+                  value={proposalStudentId || String(uniqueStudents[0]?.userId ?? '')}
+                  onChange={(e) => setProposalStudentId(e.target.value)}
+                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                >
+                  {uniqueStudents.map((st) => (
+                    <option key={st.userId} value={String(st.userId)}>
+                      {st.adSoyad}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="proposal-minutes" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Önerilen Haftalık Odak (dk)
+                  </label>
+                  <input
+                    id="proposal-minutes"
+                    type="number"
+                    min={60}
+                    max={3000}
+                    step={30}
+                    value={proposalGoalMinutes}
+                    onChange={(e) => setProposalGoalMinutes(Number(e.target.value))}
+                    className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="proposal-blocks" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Önerilen Blok Sayısı
+                  </label>
+                  <input
+                    id="proposal-blocks"
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={proposalGoalBlocks}
+                    onChange={(e) => setProposalGoalBlocks(Number(e.target.value))}
+                    className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="proposal-reward" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Ödül Önerisi (Opsiyonel)
+                </label>
+                <input
+                  id="proposal-reward"
+                  type="text"
+                  value={proposalReward}
+                  onChange={(e) => setProposalReward(e.target.value)}
+                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="proposal-note" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Öğretmen Gerekçe / Koçluk Notu
+                </label>
+                <input
+                  id="proposal-note"
+                  type="text"
+                  value={proposalNote}
+                  onChange={(e) => setProposalNote(e.target.value)}
+                  placeholder="Örn: Deneme temposunu korumak için 3 ek Matematik bloğu öneriyorum."
+                  className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <GlassActionButton
+                  variant="secondary"
+                  size="md"
+                  disabled={proposalBusy}
+                  onClick={() => setShowGoalProposalModal(false)}
+                >
+                  İptal
+                </GlassActionButton>
+                <GlassActionButton
+                  type="submit"
+                  variant="primary"
+                  size="md"
+                  data-testid="submit-teacher-goal-proposal-btn"
+                  disabled={proposalBusy}
+                >
+                  {proposalBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  Ortak Hedefi Gönder
+                </GlassActionButton>
+              </div>
+            </div>
+          </form>
+        </div>,
+          document.body
+        )}
     </div>
   );
 }

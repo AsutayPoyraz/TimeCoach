@@ -35,12 +35,20 @@ import type {
   ExamCalendarEvent,
   FocusSession,
   ParentGoalContract,
+  PeakEnergySlot,
   StudyBlock,
   SubjectPreference,
   UserProfile,
   WeeklyAnalysis,
   WeeklyAvailability,
 } from '../types/timecoach';
+import {
+  ENERGY_WINDOW_PRESETS,
+  buildWeeklyScheduleIcs,
+  optimizeBlocksForEnergyWindow,
+  resolveEnergyWindow,
+} from '../utils/calendarAndEnergy';
+import { buildStudentGoalResponsePatch } from '../utils/jointGoalReport';
 import {
   CURRICULUM_CATALOG,
   buildPrintableScheduleHtml,
@@ -150,6 +158,13 @@ interface WeeklyPlannerViewProps {
     }>
   ) => Promise<unknown>;
   onApplyRescueWeek?: (suggestions: RescuedBlockSuggestion[]) => Promise<void>;
+  onSaveGoalContract?: (input: {
+    ogrenciUserId: number;
+    haftalikOdakHedefDk?: number;
+    haftalikBlokHedef?: number;
+    ogrenciNotu?: string;
+    ogrenciOnayi?: boolean;
+  }) => Promise<ParentGoalContract>;
 }
 
 type FilterMode = 'today' | 'week';
@@ -202,6 +217,7 @@ export function WeeklyPlannerView({
   onSendSampleNudge,
   onBulkAddBlocks,
   onApplyRescueWeek,
+  onSaveGoalContract,
 }: WeeklyPlannerViewProps) {
   const reduceMotion = useReducedMotionPref();
   const initialAvail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
@@ -270,11 +286,23 @@ export function WeeklyPlannerView({
   const [musaitGunler, setMusaitGunler] = useState<number[]>(initialAvail.musaitGunler);
   const [baslangicSaati, setBaslangicSaati] = useState(initialAvail.baslangicSaati);
   const [bitisSaati, setBitisSaati] = useState(initialAvail.bitisSaati);
+  const [peakEnergySlot, setPeakEnergySlot] = useState<PeakEnergySlot>(
+    initialAvail.peakEnergySlot ?? 'aksam'
+  );
   const [dersler, setDersler] = useState<SubjectPreference[]>(initialAvail.dersler);
   const [sitelerText, setSitelerText] = useState(
     initialAvail.dikkatDagiticiSiteler.join(', ')
   );
   const [smartBalance, setSmartBalance] = useState(true);
+  const [isOptimizingEnergy, setIsOptimizingEnergy] = useState(false);
+  const [isRespondingGoal, setIsRespondingGoal] = useState(false);
+  const [showGoalAdjust, setShowGoalAdjust] = useState(false);
+  const [goalAdjustMins, setGoalAdjustMins] = useState<number>(
+    goalContract?.haftalikOdakHedefDk ?? 900
+  );
+  const [goalStudentNote, setGoalStudentNote] = useState<string>(
+    goalContract?.ogrenciNotu ?? ''
+  );
   const [reminderNotice, setReminderNotice] = useState<string | null>(null);
   const [showReminderExplain, setShowReminderExplain] = useState(false);
   const [planConfigError, setPlanConfigError] = useState<string | null>(null);
@@ -376,9 +404,17 @@ export function WeeklyPlannerView({
     setMusaitGunler(avail.musaitGunler);
     setBaslangicSaati(avail.baslangicSaati);
     setBitisSaati(avail.bitisSaati);
+    setPeakEnergySlot(avail.peakEnergySlot ?? 'aksam');
     setDersler(avail.dersler);
     setSitelerText(avail.dikkatDagiticiSiteler.join(', '));
   }, [profile.haftalikMusaitlik]);
+
+  useEffect(() => {
+    if (goalContract) {
+      setGoalAdjustMins(goalContract.haftalikOdakHedefDk);
+      setGoalStudentNote(goalContract.ogrenciNotu ?? '');
+    }
+  }, [goalContract]);
 
   useEffect(() => {
     if (scrollToConfigTrigger > 0) {
@@ -471,6 +507,7 @@ export function WeeklyPlannerView({
           dersler: validSubjects,
           dikkatDagiticiSiteler:
             parsedSites.length > 0 ? parsedSites : DEFAULT_AVAILABILITY.dikkatDagiticiSiteler,
+          peakEnergySlot,
         },
         smartBalance
       );
@@ -955,6 +992,81 @@ export function WeeklyPlannerView({
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadIcsSchedule = () => {
+    const ics = buildWeeklyScheduleIcs({
+      blocks,
+      studentName: profile.adSoyad,
+    });
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `timecoach-program-${toYmdLocal(new Date())}.ics`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    setMoveStatusNotice('.ics takvim dosyası indirildi; Google/Apple/Outlook takvimine aktarabilirsin.');
+  };
+
+  const handleOptimizeForEnergy = async () => {
+    if (!onUpdateBlock || isOptimizingEnergy) return;
+    setPlannerActionError(null);
+    setMoveStatusNotice(null);
+    setIsOptimizingEnergy(true);
+    try {
+      const avail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
+      const plan = optimizeBlocksForEnergyWindow({
+        blocks,
+        availability: {
+          ...avail,
+          peakEnergySlot,
+        },
+        presetId: peakEnergySlot,
+      });
+      for (const ch of plan.updates) {
+        await onUpdateBlock(ch.blockId, {
+          baslangicZamani: ch.newIso,
+        });
+      }
+      setMoveStatusNotice(plan.summary);
+    } catch (err) {
+      setPlannerActionError(
+        err instanceof Error ? err.message : 'Enerji-saati optimizasyonu uygulanamadı.'
+      );
+    } finally {
+      setIsOptimizingEnergy(false);
+    }
+  };
+
+  const handleRespondToJointGoal = async (accept: boolean) => {
+    if (!goalContract || !onSaveGoalContract || isRespondingGoal) return;
+    setPlannerActionError(null);
+    setMoveStatusNotice(null);
+    setIsRespondingGoal(true);
+    try {
+      const payload = buildStudentGoalResponsePatch({
+        current: goalContract,
+        accept,
+        adjustedMinutes: accept ? goalContract.haftalikOdakHedefDk : goalAdjustMins,
+        studentNote: goalStudentNote,
+      });
+      await onSaveGoalContract(payload);
+      setShowGoalAdjust(false);
+      setMoveStatusNotice(
+        accept
+          ? `Ortak haftalık hedef (${payload.haftalikOdakHedefDk} dk) onaylandı!`
+          : `Haftalık hedef ${payload.haftalikOdakHedefDk} dk olarak güncellendi ve onaylandı.`
+      );
+    } catch (err) {
+      setPlannerActionError(
+        err instanceof Error ? err.message : 'Ortak hedef yanıtı kaydedilemedi.'
+      );
+    } finally {
+      setIsRespondingGoal(false);
+    }
+  };
+
   const handleAddSchoolExam = (e: FormEvent) => {
     e.preventDefault();
     setExamFormError(null);
@@ -1065,6 +1177,19 @@ export function WeeklyPlannerView({
                   >
                     <FileText className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
                     Haftalık İlerleme Karnesi (PDF)
+                  </GlassInteractiveButton>
+                  <GlassInteractiveButton
+                    role="menuitem"
+                    data-testid="export-ics-btn"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      handleDownloadIcsSchedule();
+                    }}
+                    contentClassName="relative z-10 flex w-full items-center gap-2"
+                    className="flex min-h-[40px] w-full items-center rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-sky-50 dark:text-slate-100 dark:hover:bg-sky-950/50"
+                  >
+                    <CalendarClock className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                    Takvime Aktar (.ics)
                   </GlassInteractiveButton>
                   <GlassInteractiveButton
                     role="menuitem"
@@ -1549,7 +1674,41 @@ export function WeeklyPlannerView({
           ]}
         />
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onUpdateBlock && (
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="energy-window-select" className="sr-only">
+                En dinç enerji penceresi
+              </label>
+              <select
+                id="energy-window-select"
+                aria-label="En dinç enerji penceresi"
+                value={peakEnergySlot}
+                onChange={(e) => setPeakEnergySlot(e.target.value as PeakEnergySlot)}
+                className="min-h-[36px] rounded-full border border-slate-300 bg-white/90 px-3 py-1 text-xs font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-100"
+              >
+                {ENERGY_WINDOW_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    Enerji: {preset.shortLabel}
+                  </option>
+                ))}
+              </select>
+              <GlassActionButton
+                variant="sky"
+                size="sm"
+                data-testid="optimize-energy-btn"
+                disabled={isOptimizingEnergy || blocks.length === 0}
+                onClick={() => void handleOptimizeForEnergy()}
+              >
+                {isOptimizingEnergy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Enerji Saatine Optimize Et
+              </GlassActionButton>
+            </div>
+          )}
           {onApplyAutopilotPlan && (
             <GlassActionButton
               variant="emerald"
@@ -1565,6 +1724,107 @@ export function WeeklyPlannerView({
           </p>
         </div>
       </div>
+
+      {/* Ortak Hedef Önerisi — Öğrenci Onay / Uyarlama Kartı */}
+      {goalContract && goalContract.veliOnayi && !goalContract.ogrenciOnayi && onSaveGoalContract && (
+        <section
+          aria-label="Ortak haftalık hedef önerisi"
+          data-testid="student-joint-goal-proposal"
+          className="tc-glass-panel rounded-2xl border border-amber-300/80 p-5 space-y-3 print:hidden dark:border-amber-500/40"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                Ortak Haftalık Hedef Önerisi · Senin Onayını Bekliyor
+              </p>
+              <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                Önerilen Hedef: {goalContract.haftalikOdakHedefDk} dk Odak · {goalContract.haftalikBlokHedef} Blok
+                {goalContract.odulHedefi ? ` · Ödül: ${goalContract.odulHedefi}` : ''}
+              </h2>
+              {goalContract.veliNotu && (
+                <p className="text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                  {goalContract.veliNotu}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <GlassActionButton
+                variant="secondary"
+                size="sm"
+                disabled={isRespondingGoal}
+                onClick={() => setShowGoalAdjust((v) => !v)}
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                {showGoalAdjust ? 'Vazgeç' : 'Hedefi Uyarla'}
+              </GlassActionButton>
+              <GlassActionButton
+                variant="emerald"
+                size="sm"
+                data-testid="student-accept-goal-btn"
+                disabled={isRespondingGoal}
+                onClick={() => void handleRespondToJointGoal(true)}
+              >
+                {isRespondingGoal ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Ortak Hedefi Onayla
+              </GlassActionButton>
+            </div>
+          </div>
+
+          {showGoalAdjust && (
+            <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 sm:grid-cols-3 sm:items-end dark:border-[#1f2633] dark:bg-[#07090d]">
+              <div>
+                <label
+                  htmlFor="student-goal-adjust-mins"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Haftalık Dakika Hedefim
+                </label>
+                <input
+                  id="student-goal-adjust-mins"
+                  type="number"
+                  min={120}
+                  max={3000}
+                  step={30}
+                  value={goalAdjustMins}
+                  onChange={(e) => setGoalAdjustMins(Number(e.target.value))}
+                  className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="student-goal-adjust-note"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Notun (Veliye Yansır)
+                </label>
+                <input
+                  id="student-goal-adjust-note"
+                  type="text"
+                  value={goalStudentNote}
+                  onChange={(e) => setGoalStudentNote(e.target.value)}
+                  placeholder="Örn: Bu hafta sınav haftası olduğu için 840 dk ideal."
+                  className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                />
+              </div>
+              <div className="flex justify-end">
+                <GlassActionButton
+                  variant="primary"
+                  size="sm"
+                  disabled={isRespondingGoal}
+                  onClick={() => void handleRespondToJointGoal(false)}
+                >
+                  Uyarla &amp; Onayla
+                </GlassActionButton>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {plannerActionError && (
         <div
@@ -2019,6 +2279,36 @@ export function WeeklyPlannerView({
                       onChange={setBitisSaati}
                     />
                   </div>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <span className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    En Dinç Olduğun Enerji Penceresi (Zor dersleri bu saatlere yerleştirir)
+                  </span>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {ENERGY_WINDOW_PRESETS.map((preset) => {
+                      const active = peakEnergySlot === preset.id;
+                      return (
+                        <GlassInteractiveButton
+                          key={preset.id}
+                          aria-pressed={active}
+                          onClick={() => setPeakEnergySlot(preset.id)}
+                          contentClassName="relative z-10 text-left space-y-0.5"
+                          className={`rounded-xl border px-3 py-2 text-xs transition-colors ${
+                            active
+                              ? 'border-sky-600 bg-sky-100/80 text-slate-950 font-semibold dark:border-sky-400 dark:bg-sky-950/60 dark:text-white'
+                              : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-sky-400 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300'
+                          }`}
+                        >
+                          <p className="font-semibold">{preset.label}</p>
+                          <p className="text-[11px] font-normal opacity-80">{preset.shortLabel}</p>
+                        </GlassInteractiveButton>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Seçili pencere: <strong>{resolveEnergyWindow(null, peakEnergySlot).label}</strong>
+                  </p>
                 </div>
               </section>
 

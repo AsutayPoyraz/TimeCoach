@@ -484,7 +484,7 @@ export function GlassSegmentedControl<T extends string>({
 
       const dist = Math.hypot(ev.clientX - g.startX, ev.clientY - g.startY);
       if (!g.didDrag) {
-        if (dist < 4) return;
+        if (dist < 7) return;
         g.didDrag = true;
         setIsSettling(false);
         setIsScrubbing(true);
@@ -701,7 +701,7 @@ export function GlassSegmentedControl<T extends string>({
             transition={reduceMotion ? { duration: 0.01 } : GLASS_SPRING}
             className={`relative z-20 overflow-hidden rounded-full font-semibold whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 disabled:opacity-50 ${buttonPaddingClass} ${
               isHighlighted
-                ? 'bg-sky-700 text-white shadow-sm dark:bg-sky-800 dark:text-white'
+                ? 'text-white'
                 : 'text-slate-700 hover:text-slate-950 dark:text-slate-300/90 dark:hover:text-white'
             }`}
           >

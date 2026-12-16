@@ -60,6 +60,7 @@ export function StudentExamsPage({
       <TrialExamsSection
         exams={academicState.trialExams}
         mistakeCards={academicState.mistakeCards}
+        userUid={profile.uid}
         hedefNet={academicState.hedefNet}
         onUpdateTargetNet={onUpdateTargetNet}
         onAddExam={onAddTrialExam}
@@ -104,6 +105,10 @@ interface StudentReviewPageProps {
   }) => Promise<MiniQuizResult>;
   onUpdateCurriculumStatus: (topicId: string, status: CurriculumTopicStatus) => void;
   onAddTopicBlock: (dersAdi: string, topic: string) => Promise<void>;
+  onBoostSubjectBlock?: (
+    dersAdi: string,
+    options?: { konuNotu?: string; sureDk?: number }
+  ) => Promise<void>;
 }
 
 export function StudentReviewPage({
@@ -121,6 +126,7 @@ export function StudentReviewPage({
   onGenerateMiniQuiz,
   onUpdateCurriculumStatus,
   onAddTopicBlock,
+  onBoostSubjectBlock,
 }: StudentReviewPageProps) {
   const [subTab, setSubTab] = useState<'mistakes' | 'curriculum'>(initialSubTab);
 
@@ -176,6 +182,7 @@ export function StudentReviewPage({
               onDeleteCard={onDeleteMistakeCard}
               onScheduleReview={onScheduleMistakeReview}
               onGenerateMiniQuiz={onGenerateMiniQuiz}
+              onBoostSubjectBlock={onBoostSubjectBlock}
             />
           ) : (
             <CurriculumProgressSection

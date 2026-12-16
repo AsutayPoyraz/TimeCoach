@@ -329,7 +329,7 @@ export function SidebarShell({
 
       const dist = Math.hypot(ev.clientX - g.startX, ev.clientY - g.startY);
       if (!g.didDrag) {
-        if (dist < 5) return;
+        if (dist < 7) return;
         g.didDrag = true;
         setIsNavScrubbing(true);
         setScrubHoverId(g.currentHoverId);
@@ -576,7 +576,7 @@ export function SidebarShell({
                   contentClassName="relative z-20 flex w-full items-center justify-between gap-2"
                   className={`z-20 flex w-full items-center rounded-xl px-2.5 py-1.5 text-left text-[12.5px] min-h-[36px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                     highlighted
-                      ? 'bg-sky-700 font-semibold text-white dark:bg-sky-800'
+                      ? 'font-semibold text-white'
                       : 'font-medium text-slate-700 hover:bg-slate-100/85 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-white/[0.05] dark:hover:text-white'
                   }`}
                 >
@@ -644,7 +644,7 @@ export function SidebarShell({
                 contentClassName="relative z-20 flex w-full items-center gap-2.5"
                 className={`z-20 flex w-full items-center rounded-xl px-3 py-2 text-left text-xs font-semibold min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500 ${
                   currentScreen === 'profile'
-                    ? 'bg-sky-700 text-white dark:bg-sky-800'
+                    ? 'text-white'
                     : 'text-slate-700 hover:bg-slate-100/85 hover:text-slate-950 dark:text-slate-200 dark:hover:bg-white/[0.06] dark:hover:text-white'
                 }`}
               >

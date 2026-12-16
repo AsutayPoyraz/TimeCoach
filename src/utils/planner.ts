@@ -4,6 +4,11 @@
 // LLM API'si yalnızca program optimizasyonu ve koçluk mesajları için kullanılır.
 
 import type { BlockSource, SubjectPreference, WeeklyAvailability } from '../types/timecoach';
+import {
+  classifySubjectCognitiveLoad,
+  isMinuteInEnergyWindow,
+  resolveEnergyWindow,
+} from './calendarAndEnergy.ts';
 
 export interface GeneratedBlockDraft {
   dersAdi: string;
@@ -246,13 +251,36 @@ export function generateWeeklySchedule(params: {
         break;
       }
 
-      // Kalan kotası olan ve bir önceki bloktan farklı bir ders seç (ders çeşitliliği kuralı)
-      let chosen = pool.find(
-        (item) => item.remainingMinutes > 0 && item.dersAdi !== lastSubjectForDay
-      );
-      if (!chosen) {
-        chosen = pool.find((item) => item.remainingMinutes > 0);
-      }
+      // Kalan kotası olan ve bir önceki bloktan farklı bir ders seç (ders çeşitliliği + enerji penceresi kuralı)
+      const peakSpec = availability.peakEnergySlot
+        ? resolveEnergyWindow(availability)
+        : null;
+      const inPeak =
+        peakSpec !== null &&
+        isMinuteInEnergyWindow(currentMinuteOfDay, peakSpec.startHour, peakSpec.endHour);
+
+      const candidateFilter = (item: QuotaPoolEntry, requireDiffDay: boolean) =>
+        item.remainingMinutes > 0 && (!requireDiffDay || item.dersAdi !== lastSubjectForDay);
+
+      const pickPreferred = (requireDiffDay: boolean): QuotaPoolEntry | undefined => {
+        const candidates = pool.filter((item) => candidateFilter(item, requireDiffDay));
+        if (candidates.length === 0) return undefined;
+        if (!peakSpec) return candidates[0];
+        if (inPeak) {
+          return (
+            candidates.find(
+              (c) => classifySubjectCognitiveLoad(c.dersAdi) === 'yuksek_bilissel'
+            ) ?? candidates[0]
+          );
+        }
+        return (
+          candidates.find(
+            (c) => classifySubjectCognitiveLoad(c.dersAdi) !== 'yuksek_bilissel'
+          ) ?? candidates[0]
+        );
+      };
+
+      let chosen = pickPreferred(true) ?? pickPreferred(false);
       if (!chosen) {
         // Tüm haftalık kotalar dolduysa günlük hedefi dengeli doldurmak için sıradan seç
         chosen = pool[rotationIndex % pool.length];

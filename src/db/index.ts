@@ -47,11 +47,32 @@ export const createPool = () => {
       database,
       ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
       max: 10,
+      idleTimeoutMillis: 20000,
       connectionTimeoutMillis: 15000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10000,
+      allowExitOnIdle: true,
     });
 
     global._postgresPool.on('error', (err) => {
-      console.error('Unexpected error on idle SQL pool client:', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      const isTransientIdleDisconnect =
+        /Connection terminated unexpectedly|terminating connection|ECONNRESET|EPIPE|ETIMEDOUT/i.test(
+          msg
+        ) ||
+        code === '57P01' ||
+        code === '57P02' ||
+        code === '57P03' ||
+        code === 'ECONNRESET';
+      if (isTransientIdleDisconnect) {
+        console.log(`[SQL Pool] Boştaki bağlantı havuz tarafından yenilendi (${msg}).`);
+        return;
+      }
+      console.warn(`[SQL Pool] Boştaki istemci uyarısı: ${msg}`);
     });
   }
   return global._postgresPool;

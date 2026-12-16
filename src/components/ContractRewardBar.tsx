@@ -59,15 +59,32 @@ export function ContractRewardBar({
           </h2>
         </div>
 
-        <span
-          className={`font-mono-tabular text-xs font-bold shrink-0 ${
-            progress.odulTeslimEdildi || progress.isGoalReached
-              ? 'text-emerald-800 dark:text-emerald-300'
-              : 'text-sky-800 dark:text-sky-300'
-          }`}
-        >
-          %{progress.pct} Tamamlandı
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          {goalContract && (
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                goalContract.ogrenciOnayi && goalContract.veliOnayi
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+              }`}
+            >
+              {goalContract.ogrenciOnayi && goalContract.veliOnayi
+                ? 'Ortak Onaylı'
+                : goalContract.veliOnayi
+                ? 'Öğrenci Onayı Bekleniyor'
+                : 'Veli Onayı Bekleniyor'}
+            </span>
+          )}
+          <span
+            className={`font-mono-tabular text-xs font-bold shrink-0 ${
+              progress.odulTeslimEdildi || progress.isGoalReached
+                ? 'text-emerald-800 dark:text-emerald-300'
+                : 'text-sky-800 dark:text-sky-300'
+            }`}
+          >
+            %{progress.pct} Tamamlandı
+          </span>
+        </div>
       </div>
 
       <div

@@ -55,6 +55,10 @@ import {
   type AppScreen,
 } from './utils/navigation';
 import { readStoredDemoSession } from './utils/phase3Features';
+import {
+  buildJointGoalProposalPatch,
+  formatTeacherGoalProposalMessageBody,
+} from './utils/jointGoalReport';
 import { canAccessCapability } from './utils/security';
 import type { StudyBlock } from './types/timecoach';
 
@@ -755,6 +759,40 @@ function AppContent() {
                     navigateToScreen('teacher_messages');
                   }}
                   onClearMessageDraft={() => setTeacherMessageDraft(null)}
+                  onProposeJointGoal={async ({
+                    ogrenciUserId,
+                    ogrenciAdSoyad,
+                    haftalikOdakHedefDk,
+                    haftalikBlokHedef,
+                    odulHedefi,
+                    note,
+                  }) => {
+                    const messageBody = formatTeacherGoalProposalMessageBody({
+                      haftalikOdakHedefDk,
+                      haftalikBlokHedef,
+                      odulHedefi,
+                      note,
+                    });
+                    await sendParentTeacherMessage({
+                      ogrenciUserId,
+                      ogrenciAdSoyad: ogrenciAdSoyad ?? null,
+                      baslik: 'Ortak Haftalık Hedef Önerisi',
+                      icerik: messageBody,
+                    });
+                    if (authMode === 'demo') {
+                      const proposal = buildJointGoalProposalPatch({
+                        ogrenciUserId,
+                        proposerRole: 'ogretmen',
+                        haftalikOdakHedefDk,
+                        haftalikBlokHedef,
+                        odulHedefi,
+                        note,
+                      });
+                      if (proposal.ok && proposal.patch) {
+                        await saveGoalContract(proposal.patch);
+                      }
+                    }
+                  }}
                 />
               </GlassPanelTransition>
             ) : (
@@ -804,6 +842,7 @@ function AppContent() {
                     nudgePreview={remindersDueSummary.previewNudge}
                     onToggleReminders={toggleReminders}
                     onSendSampleNudge={sendSampleNudgeNow}
+                    onSaveGoalContract={saveGoalContract}
                   />
                 )}
 
@@ -834,6 +873,7 @@ function AppContent() {
                   onGenerateMiniQuiz={generateMiniQuiz}
                   onUpdateCurriculumStatus={updateCurriculumTopicStatus}
                   onAddTopicBlock={handleAddCurriculumTopicBlock}
+                  onBoostSubjectBlock={handleBoostSubjectBlock}
                 />
               )}
 

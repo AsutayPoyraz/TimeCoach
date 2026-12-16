@@ -17,12 +17,17 @@ export interface SubjectPreference {
   oncelik: 'yuksek' | 'orta' | 'normal';
 }
 
+export type PeakEnergySlot = 'sabah' | 'ogle' | 'aksam' | 'ozel';
+
 export interface WeeklyAvailability {
   musaitGunler: number[]; // 0 = Pazartesi, 6 = Pazar
   baslangicSaati: string; // "HH:mm"
   bitisSaati: string; // "HH:mm"
   dersler: SubjectPreference[];
   dikkatDagiticiSiteler: string[];
+  peakEnergySlot?: PeakEnergySlot;
+  peakStartHour?: number;
+  peakEndHour?: number;
 }
 
 export interface UserProfile {

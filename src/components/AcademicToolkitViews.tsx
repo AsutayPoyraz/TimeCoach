@@ -5,6 +5,7 @@
 // 3. YKS / LGS / Lise Müfredatı Konu İlerleme Haritası
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
   CalendarPlus,
@@ -16,8 +17,10 @@ import {
   RotateCcw,
   Sparkles,
   Target,
+  Timer,
   Trash2,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import {
   GlassActionButton,
@@ -56,10 +59,12 @@ import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileRea
 import { callTwinQuestionAi, uploadMistakeImageToStorage } from '../lib/v2Service';
 import { RecallQualityButtons, SpacedRepetitionQueue } from './SpacedRepetitionQueue';
 import { TwinQuestionQuizModal } from './TwinQuestionQuizModal';
+import { ExamTempoSimulator } from './ExamTempoSimulator';
 
 interface TrialExamsSectionProps {
   exams: TrialExamRecord[];
   mistakeCards?: MistakeCard[];
+  userUid?: string;
   hedefNet?: number | null;
   onUpdateTargetNet?: (hedefNet: number | null) => void;
   onAddExam: (input: {
@@ -85,6 +90,7 @@ const DEFAULT_ROWS_BY_TYPE: Record<TrialExamType, string[]> = {
 export function TrialExamsSection({
   exams,
   mistakeCards = [],
+  userUid = 'local-user',
   hedefNet,
   onUpdateTargetNet,
   onAddExam,
@@ -114,7 +120,7 @@ export function TrialExamsSection({
   const [isBoosting, setIsBoosting] = useState(false);
   const [radarNotice, setRadarNotice] = useState<string | null>(null);
   const [radarError, setRadarError] = useState<string | null>(null);
-  const [subView, setSubView] = useState<'chart' | 'simulator'>('chart');
+  const [subView, setSubView] = useState<'chart' | 'simulator' | 'tempo'>('chart');
   const [simDeltas, setSimDeltas] = useState<Record<string, number>>({});
   const examLockRef = useRef(false);
   const boostLockRef = useRef(false);
@@ -488,8 +494,8 @@ export function TrialExamsSection({
         )}
       </section>
 
-      {/* Alt Görünüm Sekmeleri: Net Grafiği / Net Simülatörü */}
-      <GlassSegmentedControl<'chart' | 'simulator'>
+      {/* Alt Görünüm Sekmeleri: Net Grafiği / Net Simülatörü / Tempo & Turlama */}
+      <GlassSegmentedControl<'chart' | 'simulator' | 'tempo'>
         ariaLabel="Deneme analizi alt görünümleri"
         roleMode="tablist"
         layout="wrap"
@@ -498,6 +504,7 @@ export function TrialExamsSection({
         options={[
           { id: 'chart', label: 'Net Grafiği' },
           { id: 'simulator', label: 'Net Simülatörü' },
+          { id: 'tempo', label: 'Tempo & Turlama' },
         ]}
       />
 
@@ -727,7 +734,7 @@ export function TrialExamsSection({
         )}
       </section>
       </GlassPanelTransition>
-      ) : (
+      ) : subView === 'simulator' ? (
       <GlassPanelTransition key="exam-simulator">
       <section
         aria-label="Akıllı Sınav Koçluğu Net Simülatörü"
@@ -870,6 +877,14 @@ export function TrialExamsSection({
           Not: Bu hesaplama geçmiş ÖSYM/MEB katsayılarına dayalı tahmini bir Senaryo simülasyonudur; resmî yerleştirme sıralamaları yılın standart sapmasına göre farklılık gösterebilir.
         </p>
       </section>
+      </GlassPanelTransition>
+      ) : (
+      <GlassPanelTransition key="exam-tempo">
+        <ExamTempoSimulator
+          cards={mistakeCards}
+          userUid={userUid}
+          onBoostSubjectBlock={onBoostSubjectBlock}
+        />
       </GlassPanelTransition>
       )}
 
@@ -1196,6 +1211,10 @@ interface MistakeBoxSectionProps {
     hataNedeni?: MistakeReason;
     useAi?: boolean;
   }) => Promise<MiniQuizResult>;
+  onBoostSubjectBlock?: (
+    dersAdi: string,
+    options?: { konuNotu?: string; sureDk?: number }
+  ) => Promise<void>;
 }
 
 const DIFFICULTY_LABELS: Record<MistakeDifficulty, string> = {
@@ -1217,8 +1236,10 @@ export function MistakeBoxSection({
   onDeleteCard,
   onScheduleReview,
   onGenerateMiniQuiz,
+  onBoostSubjectBlock,
 }: MistakeBoxSectionProps) {
   const [showForm, setShowForm] = useState(false);
+  const [showTempoModal, setShowTempoModal] = useState(false);
   const [dersAdi, setDersAdi] = useState('Matematik');
   const [konu, setKonu] = useState('');
   const [hataNedeni, setHataNedeni] = useState<MistakeReason>('dikkat_hatasi');
@@ -1425,14 +1446,25 @@ export function MistakeBoxSection({
             Yapamadığın soruları hata türüyle sakla; 3., 7. ve 21. günlerde tek tıkla programına 25 dk tekrar bloğu ekle.
           </p>
         </div>
-        <GlassActionButton
-          variant="primary"
-          size="md"
-          onClick={() => setShowForm((v) => !v)}
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {showForm ? 'Formu Kapat' : 'Yanlış Soru Ekle'}
-        </GlassActionButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <GlassActionButton
+            variant="sky"
+            size="md"
+            data-testid="open-mistake-tempo-btn"
+            onClick={() => setShowTempoModal(true)}
+          >
+            <Timer className="h-4 w-4" aria-hidden="true" />
+            Tempo &amp; Turlama Provası
+          </GlassActionButton>
+          <GlassActionButton
+            variant="primary"
+            size="md"
+            onClick={() => setShowForm((v) => !v)}
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {showForm ? 'Formu Kapat' : 'Yanlış Soru Ekle'}
+          </GlassActionButton>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 dark:border-[#1f2633] dark:bg-[#1f2633] md:grid-cols-3">
@@ -1880,6 +1912,44 @@ export function MistakeBoxSection({
           onClose={() => setActiveQuizCard(null)}
         />
       )}
+
+      {showTempoModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Sınav Temposu ve Turlama Simülatörü"
+            onClick={() => setShowTempoModal(false)}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3 sm:p-4 backdrop-blur-xs"
+          >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="tc-glass-panel tc-opaque-popover !bg-white dark:!bg-[#0b111c] max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl p-4 sm:p-5 shadow-2xl space-y-3"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-[#1f2633]">
+              <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                Yanlış Kutusu · Tempo &amp; Turlama Provası
+              </p>
+              <GlassActionButton
+                variant="secondary"
+                iconOnly
+                aria-label="Tempo simülatörünü kapat"
+                onClick={() => setShowTempoModal(false)}
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </GlassActionButton>
+            </div>
+            <ExamTempoSimulator
+              cards={cards}
+              userUid={userUid}
+              onBoostSubjectBlock={onBoostSubjectBlock}
+              compact
+            />
+          </div>
+        </div>,
+          document.body
+        )}
     </div>
   );
 }

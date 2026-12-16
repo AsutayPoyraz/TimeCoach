@@ -3,6 +3,7 @@
 // 6 haneli davet koduyla öğrenci bağlama ve haftalık ilerleme özeti.
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   Award,
@@ -17,6 +18,7 @@ import {
   Clock,
   Download,
   FileSignature,
+  FileText,
   Gift,
   GraduationCap,
   History,
@@ -29,6 +31,7 @@ import {
   Printer,
   Send,
   ShieldCheck,
+  Sparkles,
   TrendingDown,
   TrendingUp,
   UserMinus,
@@ -43,11 +46,13 @@ import type {
   ParentTeacherMessage,
   UserProfile,
 } from '../types/timecoach';
-import {
-  buildWeeklyProgressReportHtml,
-  toYmdLocal,
-} from '../utils/academicFeatures';
+import { toYmdLocal } from '../utils/academicFeatures';
 import { resolveEffectiveWeeklyGoal } from '../utils/crossRoleSync';
+import {
+  buildParentPrintableReportHtml,
+  computeParentPrintableReport,
+  parseTeacherGoalProposalMessage,
+} from '../utils/jointGoalReport';
 import {
   classifyParentBlockStatus,
   summarizeParentBlocks,
@@ -171,6 +176,8 @@ export function ParentDashboardView({
   const [messageError, setMessageError] = useState<string | null>(null);
   const [messageSuccess, setMessageSuccess] = useState<string | null>(null);
   const [isSendingMessage, setIsSendingMessage] = useState(false);
+  const [applyingProposalMsgId, setApplyingProposalMsgId] = useState<number | null>(null);
+  const [proposalBannerNotice, setProposalBannerNotice] = useState<string | null>(null);
   const redeemLockRef = useRef(false);
   const resolveLockRef = useRef(false);
   const unlinkLockRef = useRef(false);
@@ -585,6 +592,7 @@ export function ParentDashboardView({
               <ParentStudentCard
                 key={`overview-${activeStudent.baglantiId}`}
                 student={activeStudent}
+                parentName={profile.adSoyad}
                 section="overview"
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
@@ -615,6 +623,7 @@ export function ParentDashboardView({
               <ParentStudentCard
                 key={`schedule-${activeStudent.baglantiId}`}
                 student={activeStudent}
+                parentName={profile.adSoyad}
                 section="schedule"
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
@@ -640,6 +649,7 @@ export function ParentDashboardView({
               <ParentStudentCard
                 key={`academic-${activeStudent.baglantiId}`}
                 student={activeStudent}
+                parentName={profile.adSoyad}
                 section="academic"
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
@@ -886,6 +896,7 @@ export function ParentDashboardView({
               <ParentStudentCard
                 key={`contract-${activeStudent.baglantiId}`}
                 student={activeStudent}
+                parentName={profile.adSoyad}
                 section="contract"
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
@@ -1040,6 +1051,15 @@ export function ParentDashboardView({
               </form>
             )}
 
+            {proposalBannerNotice && (
+              <p
+                role="status"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/35 dark:text-emerald-200"
+              >
+                {proposalBannerNotice}
+              </p>
+            )}
+
             {parentTeacherMessages.length === 0 ? (
               <p className="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
                 Henüz öğretmenle paylaşılan bir mesaj bulunmuyor.
@@ -1048,10 +1068,15 @@ export function ParentDashboardView({
               <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#1f2633] dark:border-[#1f2633]">
                 {parentTeacherMessages.map((msg) => {
                   const isFromTeacher = msg.gonderenRol === 'ogretmen';
+                  const parsedProposal = parseTeacherGoalProposalMessage(msg);
+                  const targetStudent =
+                    (msg.ogrenciUserId
+                      ? linkedStudents.find((s) => s.ogrenciUserId === msg.ogrenciUserId)
+                      : null) ?? activeStudent;
                   return (
                     <div
                       key={msg.mesajId}
-                      className="flex flex-col gap-1.5 px-4 py-3 text-xs dark:bg-[#07090d]"
+                      className="flex flex-col gap-2 px-4 py-3 text-xs dark:bg-[#07090d]"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1082,7 +1107,55 @@ export function ParentDashboardView({
                           {formatDateTime24h(msg.createdAt)}
                         </span>
                       </div>
-                      <p className="leading-relaxed text-slate-700 dark:text-slate-200">{msg.icerik}</p>
+                      <p className="leading-relaxed text-slate-700 dark:text-slate-200">
+                        {parsedProposal ? parsedProposal.note : msg.icerik}
+                      </p>
+                      {parsedProposal && targetStudent && onSaveGoalContract && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/75 px-3 py-2 dark:border-sky-500/35 dark:bg-[#0f1b2b]">
+                          <div className="font-mono-tabular text-[11px] font-semibold text-sky-900 dark:text-sky-200">
+                            Öğretmen Hedef Önerisi: {parsedProposal.haftalikOdakHedefDk} dk ·{' '}
+                            {parsedProposal.haftalikBlokHedef} blok
+                            {parsedProposal.odulHedefi ? ` · Ödül: ${parsedProposal.odulHedefi}` : ''}
+                          </div>
+                          <GlassActionButton
+                            type="button"
+                            variant="sky"
+                            size="xs"
+                            data-testid="apply-teacher-goal-proposal-btn"
+                            disabled={applyingProposalMsgId === msg.mesajId}
+                            onClick={async () => {
+                              setProposalBannerNotice(null);
+                              setApplyingProposalMsgId(msg.mesajId);
+                              try {
+                                await onSaveGoalContract({
+                                  ogrenciUserId: targetStudent.ogrenciUserId,
+                                  haftalikOdakHedefDk: parsedProposal.haftalikOdakHedefDk,
+                                  haftalikBlokHedef: parsedProposal.haftalikBlokHedef,
+                                  veliNotu: `Öğretmen Önerisi: ${parsedProposal.note}`,
+                                  odulHedefi:
+                                    parsedProposal.odulHedefi ??
+                                    targetStudent.goalContract?.odulHedefi ??
+                                    null,
+                                  veliOnayi: true,
+                                  ogrenciOnayi: false,
+                                });
+                                setProposalBannerNotice(
+                                  `${targetStudent.adSoyad} için önerilen ortak hedef sözleşmeye uygulandı ve öğrenci onayına sunuldu.`
+                                );
+                              } finally {
+                                setApplyingProposalMsgId(null);
+                              }
+                            }}
+                          >
+                            {applyingProposalMsgId === msg.mesajId ? (
+                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Sparkles className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            Sözleşmeye Uygula &amp; Öğrenci Onayına Sun
+                          </GlassActionButton>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1134,6 +1207,7 @@ export function ParentDashboardView({
 
 function ParentStudentCard({
   student,
+  parentName = 'Veli',
   section = 'overview',
   onSaveGoalContract,
   onApproveRecoveryPlan,
@@ -1141,6 +1215,7 @@ function ParentStudentCard({
   onOpenAcademic,
 }: {
   student: ParentStudentSummary;
+  parentName?: string;
   section?: 'overview' | 'schedule' | 'academic' | 'contract';
   onSaveGoalContract?: (input: {
     ogrenciUserId: number;
@@ -1168,6 +1243,12 @@ function ParentStudentCard({
     [student.haftalikBloklar]
   );
   const [blockFilter, setBlockFilter] = useState<'all' | 'completed' | 'missed' | 'pending'>('all');
+  const [showParentReportModal, setShowParentReportModal] = useState(false);
+
+  const parentReportData = useMemo(
+    () => computeParentPrintableReport({ student, parentName }),
+    [parentName, student]
+  );
 
   const initialContract = student.goalContract;
   const [contractGoalMin, setContractGoalMin] = useState<number>(
@@ -1253,11 +1334,7 @@ function ParentStudentCard({
   const trend = student.dikkatTrendi ?? 'stabil';
 
   const handleDownloadWeeklyReport = () => {
-    const html = buildWeeklyProgressReportHtml({
-      title: `${student.adSoyad} · Haftalık Çalışma Karnesi`,
-      subtitle: `${student.sinifDuzeyi} · ${student.hedefSinav} · Günlük Hedef: ${student.gunlukHedefDk} dk`,
-      studentSummary: student,
-    });
+    const html = buildParentPrintableReportHtml(parentReportData);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1267,6 +1344,18 @@ function ParentStudentCard({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const handlePrintParentReport = () => {
+    if (typeof document === 'undefined') return;
+    document.body.classList.add('tc-printing-parent-report');
+    const cleanup = () => {
+      document.body.classList.remove('tc-printing-parent-report');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+    window.setTimeout(cleanup, 1200);
   };
 
   const handleApproveRecovery = async (useEdited: boolean) => {
@@ -1317,8 +1406,7 @@ function ParentStudentCard({
     }
   };
 
-  const handleSaveContract = async (e: FormEvent) => {
-    e.preventDefault();
+  const saveContractInternal = async (proposeToStudent: boolean) => {
     if (!onSaveGoalContract || contractLockRef.current) return;
     setContractError(null);
     setContractNotice(null);
@@ -1332,24 +1420,44 @@ function ParentStudentCard({
       return;
     }
 
+    const nextMin = Math.round(Number(contractGoalMin));
+    const nextBlocks = Math.round(Number(contractGoalBlocks));
+    const targetsChanged =
+      !initialContract ||
+      initialContract.haftalikOdakHedefDk !== nextMin ||
+      initialContract.haftalikBlokHedef !== nextBlocks;
+
     contractLockRef.current = true;
     setIsSavingContract(true);
     try {
       await onSaveGoalContract({
         ogrenciUserId: student.ogrenciUserId,
-        haftalikOdakHedefDk: Math.round(Number(contractGoalMin)),
-        haftalikBlokHedef: Math.round(Number(contractGoalBlocks)),
+        haftalikOdakHedefDk: nextMin,
+        haftalikBlokHedef: nextBlocks,
         veliNotu: contractParentNote.trim(),
         odulHedefi: contractRewardGoal.trim() || null,
-        veliOnayi: contractParentApproved,
+        veliOnayi: proposeToStudent ? true : contractParentApproved,
+        ...(proposeToStudent || targetsChanged ? { ogrenciOnayi: false } : {}),
       });
-      setContractNotice('Haftalık hedef sözleşmesi ve ödül tanımı başarıyla güncellendi.');
+      if (proposeToStudent) {
+        setContractParentApproved(true);
+      }
+      setContractNotice(
+        proposeToStudent
+          ? 'Ortak hedef önerisi güncellendi ve öğrencinin programında onayına sunuldu.'
+          : 'Haftalık hedef sözleşmesi ve ödül tanımı başarıyla güncellendi.'
+      );
     } catch {
       setContractError('Sözleşme kaydedilemedi, lütfen tekrar deneyin.');
     } finally {
       contractLockRef.current = false;
       setIsSavingContract(false);
     }
+  };
+
+  const handleSaveContract = async (e: FormEvent) => {
+    e.preventDefault();
+    await saveContractInternal(false);
   };
 
   const handleDeliverRewardSafe = async () => {
@@ -1381,12 +1489,34 @@ function ParentStudentCard({
           </p>
         </div>
         {section === 'overview' && (
-          <span className="font-mono-tabular text-xs font-medium text-slate-500 dark:text-slate-400">
-            Toplam {counts.totalBlocks} çalışma bloğu
-          </span>
+          <div className="flex flex-wrap items-center gap-2.5 print:hidden">
+            <span className="font-mono-tabular text-xs font-medium text-slate-500 dark:text-slate-400">
+              Toplam {counts.totalBlocks} çalışma bloğu
+            </span>
+            <GlassActionButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="open-parent-report-btn"
+              onClick={() => setShowParentReportModal(true)}
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              Gelişim Karnesi (PDF)
+            </GlassActionButton>
+          </div>
         )}
         {section === 'academic' && (
           <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <GlassActionButton
+              type="button"
+              variant="secondary"
+              size="sm"
+              data-testid="open-parent-report-btn"
+              onClick={() => setShowParentReportModal(true)}
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              Gelişim Karnesi (PDF)
+            </GlassActionButton>
             <GlassActionButton
               type="button"
               variant="secondary"
@@ -1400,7 +1530,7 @@ function ParentStudentCard({
               type="button"
               variant="primary"
               size="sm"
-              onClick={() => window.print()}
+              onClick={handlePrintParentReport}
             >
               <Printer className="h-3.5 w-3.5" aria-hidden="true" />
               Yazdır
@@ -2293,6 +2423,18 @@ function ParentStudentCard({
               )}
 
               <GlassActionButton
+                type="button"
+                variant="secondary"
+                size="md"
+                data-testid="propose-joint-goal-btn"
+                disabled={isSavingContract}
+                onClick={() => void saveContractInternal(true)}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Öğrenci Onayına Öner
+              </GlassActionButton>
+
+              <GlassActionButton
                 type="submit"
                 variant="sky"
                 size="md"
@@ -2320,6 +2462,154 @@ function ParentStudentCard({
           )}
         </form>
       )}
+
+      {showParentReportModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="parent-report-title"
+            onClick={() => setShowParentReportModal(false)}
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-3 sm:p-4 backdrop-blur-xs"
+          >
+            <div
+              id="parent-report-card"
+              onClick={(e) => e.stopPropagation()}
+              className="tc-glass-panel tc-opaque-popover !bg-white dark:!bg-[#0b111c] max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl shadow-2xl"
+            >
+              <div className="h-[2px] w-full bg-sky-500 print:hidden" aria-hidden="true" />
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4 dark:border-[#1f2633]">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
+                    TimeCoach AI · Veli Gelişim &amp; Güven Karnesi
+                  </p>
+                  <h2
+                    id="parent-report-title"
+                    className="mt-0.5 font-display text-base sm:text-lg font-bold text-slate-900 dark:text-white"
+                  >
+                    {parentReportData.studentName} ({parentReportData.sinifDuzeyi} · {parentReportData.hedefSinav})
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                    Veli: {parentReportData.parentName} · {parentReportData.generatedAtLabel}
+                  </p>
+                </div>
+                <GlassActionButton
+                  type="button"
+                  variant="secondary"
+                  iconOnly
+                  onClick={() => setShowParentReportModal(false)}
+                  aria-label="Veli karnesini kapat"
+                  className="print:hidden shrink-0"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </GlassActionButton>
+              </div>
+
+              <div className="space-y-4 p-4 sm:space-y-5 sm:p-6">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Haftalık Odak / Hedef</p>
+                  <p className="mt-1 font-mono-tabular text-lg font-bold text-slate-900 dark:text-white">
+                    {parentReportData.weeklyFocusMinutes} / {parentReportData.weeklyTargetMinutes} dk (%{parentReportData.completionPct})
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Tamamlanan / Geciken Blok</p>
+                  <p className="mt-1 font-mono-tabular text-lg font-bold text-emerald-700 dark:text-emerald-400">
+                    {parentReportData.completedBlocks} / {parentReportData.totalBlocks} (Geciken: {parentReportData.missedOrDelayedBlocks})
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Dikkat Ritim Trendi</p>
+                  <p className="mt-1 font-mono-tabular text-lg font-bold text-sky-800 dark:text-sky-300">
+                    {parentReportData.distractionTrendLabel} ({parentReportData.distractionWarnings} uyarı)
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/75 p-4 text-xs space-y-1.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+                <p className="text-slate-800 dark:text-slate-200">
+                  <strong>Ortak Hedef Sözleşmesi:</strong> {parentReportData.contractSummaryLabel}
+                </p>
+                {parentReportData.latestExamLabel && (
+                  <p className="text-slate-700 dark:text-slate-300">
+                    <strong>Son Deneme:</strong> {parentReportData.latestExamLabel}
+                  </p>
+                )}
+                {parentReportData.curriculumPct !== null && (
+                  <p className="text-slate-700 dark:text-slate-300">
+                    <strong>Müfredat İlerlemesi:</strong> %{parentReportData.curriculumPct}
+                  </p>
+                )}
+                {parentReportData.mistakeSummaryLabel && (
+                  <p className="text-slate-700 dark:text-slate-300">
+                    <strong>Yanlış Kutusu Eğilimi:</strong> {parentReportData.mistakeSummaryLabel}
+                  </p>
+                )}
+                <p className="pt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Mahremiyet koruması: Öğrencinin AI Koç sohbetleri ve bireysel soru notları bu rapora dahil edilmez.
+                </p>
+              </div>
+
+              {parentReportData.recentBlocks.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-[#1f2633]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-600 dark:bg-[#07090d] dark:text-slate-300">
+                      <tr>
+                        <th className="px-3.5 py-2.5 font-semibold">Ders</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Tarih / Saat</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Süre</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Durum</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-[#1f2633]">
+                      {parentReportData.recentBlocks.map((blk) => (
+                        <tr key={blk.blockId} className="bg-white dark:bg-[#11161f]">
+                          <td className="px-3.5 py-2 font-semibold text-slate-900 dark:text-white">
+                            {blk.dersAdi}
+                          </td>
+                          <td className="px-3.5 py-2 font-mono-tabular text-slate-600 dark:text-slate-300">
+                            {blk.dateLabel}
+                          </td>
+                          <td className="px-3.5 py-2 font-mono-tabular text-slate-600 dark:text-slate-300">
+                            {blk.sureDk} dk
+                          </td>
+                          <td className="px-3.5 py-2 font-semibold text-sky-800 dark:text-sky-300">
+                            {blk.durumLabel}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-200 pt-4 dark:border-[#1f2633] print:hidden">
+                <GlassActionButton
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  onClick={handleDownloadWeeklyReport}
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  HTML İndir
+                </GlassActionButton>
+                <GlassActionButton
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  onClick={handlePrintParentReport}
+                >
+                  <Printer className="h-4 w-4" aria-hidden="true" />
+                  PDF Olarak Yazdır / Kaydet
+                </GlassActionButton>
+              </div>
+            </div>
+          </div>
+        </div>,
+          document.body
+        )}
     </section>
   );
 }
