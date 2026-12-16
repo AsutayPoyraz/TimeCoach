@@ -29,10 +29,34 @@ export interface LiquidLensGeometry {
   hoveredId: string | null;
 }
 
+export const TOUCH_HOLD_DELAY_MS = 110;
+export const SCRUB_DRAG_THRESHOLD_PX = 5;
+
 export function clampNumber(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   if (min > max) return min;
   return Math.min(max, Math.max(min, value));
+}
+
+export function hasExceededScrubDragThreshold(
+  dx: number,
+  dy: number,
+  thresholdPx = SCRUB_DRAG_THRESHOLD_PX
+): boolean {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
+  return Math.hypot(dx, dy) >= Math.max(1, thresholdPx);
+}
+
+export function shouldCommitScrubNavigation(params: {
+  didDrag: boolean;
+  didHold: boolean;
+  targetId: string | null;
+  currentId: string;
+}): boolean {
+  const { didDrag, didHold, targetId, currentId } = params;
+  if (!targetId) return false;
+  if (!didDrag && !didHold) return false;
+  return targetId !== currentId;
 }
 
 /**

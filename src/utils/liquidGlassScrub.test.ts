@@ -87,3 +87,43 @@ test('computeLiquidLensGeometry tracks pointer smoothly, clamps inside track, an
   assert.ok(rightEdge !== null);
   assert.equal(Math.round(rightEdge.x + rightEdge.width), 432);
 });
+
+test('hasExceededScrubDragThreshold and shouldCommitScrubNavigation handle hold and drag cleanly', async () => {
+  const {
+    SCRUB_DRAG_THRESHOLD_PX,
+    hasExceededScrubDragThreshold,
+    shouldCommitScrubNavigation,
+  } = await import('./liquidGlassScrub');
+
+  assert.equal(hasExceededScrubDragThreshold(2, 2), false);
+  assert.equal(hasExceededScrubDragThreshold(0, SCRUB_DRAG_THRESHOLD_PX), true);
+  assert.equal(hasExceededScrubDragThreshold(Number.NaN, 10), false);
+
+  assert.equal(
+    shouldCommitScrubNavigation({
+      didDrag: false,
+      didHold: false,
+      targetId: 'focus',
+      currentId: 'planner',
+    }),
+    false
+  );
+  assert.equal(
+    shouldCommitScrubNavigation({
+      didDrag: false,
+      didHold: true,
+      targetId: 'focus',
+      currentId: 'planner',
+    }),
+    true
+  );
+  assert.equal(
+    shouldCommitScrubNavigation({
+      didDrag: true,
+      didHold: false,
+      targetId: 'planner',
+      currentId: 'planner',
+    }),
+    false
+  );
+});

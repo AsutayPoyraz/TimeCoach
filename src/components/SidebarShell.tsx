@@ -45,7 +45,12 @@ import {
   useSpring,
 } from 'motion/react';
 import type { UserRole } from '../types/timecoach';
-import type { ScrubSegmentRect } from '../utils/liquidGlassScrub';
+import {
+  TOUCH_HOLD_DELAY_MS,
+  hasExceededScrubDragThreshold,
+  shouldCommitScrubNavigation,
+  type ScrubSegmentRect,
+} from '../utils/liquidGlassScrub';
 import {
   getDefaultScreenForRole,
   getRoleLabel,
@@ -113,6 +118,7 @@ export function SidebarShell({
   );
   const [a11yExpanded, setA11yExpanded] = useState(false);
   const [isNavScrubbing, setIsNavScrubbing] = useState(false);
+  const [scrubTarget, setScrubTarget] = useState<'desktop' | 'mobile' | null>(null);
   const [scrubHoverId, setScrubHoverId] = useState<AppScreen | null>(null);
 
   const reduceMotion = useReducedMotionPref();
@@ -120,8 +126,12 @@ export function SidebarShell({
   const mobileNavLayoutId = useId();
 
   const desktopNavRef = useRef<HTMLElement | null>(null);
+  const mobileNavRef = useRef<HTMLElement | null>(null);
+  const backdropPointerDownTargetRef = useRef<EventTarget | null>(null);
   const suppressNavClickRef = useRef(false);
   const settleTimerRef = useRef<number | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const suppressClearTimerRef = useRef<number | null>(null);
   const currentScreenRef = useRef(currentScreen);
   currentScreenRef.current = currentScreen;
   const onNavigateRef = useRef(onNavigate);
@@ -132,9 +142,11 @@ export function SidebarShell({
   const gestureRef = useRef<{
     active: boolean;
     pointerId: number;
+    isMobileDrawer: boolean;
     startX: number;
     startY: number;
     didDrag: boolean;
+    didHold: boolean;
     lastY: number;
     lastTime: number;
     trackLeft: number;
@@ -160,11 +172,29 @@ export function SidebarShell({
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
       }
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
+      if (suppressClearTimerRef.current !== null) {
+        window.clearTimeout(suppressClearTimerRef.current);
+      }
     };
   }, []);
 
   useEffect(() => {
-    if (!mobileOpen) return;
+    if (!mobileOpen) {
+      if (gestureRef.current?.isMobileDrawer) {
+        gestureRef.current = null;
+      }
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+      setIsNavScrubbing((prev) => (scrubTarget === 'mobile' ? false : prev));
+      setScrubTarget((prev) => (prev === 'mobile' ? null : prev));
+      setScrubHoverId((prev) => (scrubTarget === 'mobile' ? null : prev));
+      return;
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMobileOpen(false);
@@ -172,7 +202,7 @@ export function SidebarShell({
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [mobileOpen]);
+  }, [mobileOpen, scrubTarget]);
 
   const toggleDesktopCollapsed = useCallback((nextCollapsed: boolean) => {
     setDesktopCollapsed(nextCollapsed);
@@ -254,14 +284,15 @@ export function SidebarShell({
     if (suppressNavClickRef.current) {
       e?.preventDefault();
       e?.stopPropagation();
+      suppressNavClickRef.current = false;
       return;
     }
     setMobileOpen(false);
     onNavigate(screen);
   };
 
-  const measureDesktopNavSegments = useCallback(() => {
-    const navEl = desktopNavRef.current;
+  const measureNavSegments = useCallback((isMobileDrawer: boolean) => {
+    const navEl = isMobileDrawer ? mobileNavRef.current : desktopNavRef.current;
     if (!navEl) return null;
     const trackRect = navEl.getBoundingClientRect();
     const buttons = navEl.querySelectorAll<HTMLElement>('[data-nav-id]');
@@ -278,23 +309,33 @@ export function SidebarShell({
         height: r.height,
       });
     });
-    return { trackRect, segments };
+    return { navEl, trackRect, segments };
   }, []);
 
-  const handleDesktopNavPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
-    // Dokunmatik dikey kaydırmayı engellememek için sürükleme yalnızca fare/kalem ile başlar
-    if (e.pointerType === 'touch') return;
+  const handleNavPointerDown = (
+    e: ReactPointerEvent<HTMLElement>,
+    isMobileDrawer: boolean
+  ) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
-    const measured = measureDesktopNavSegments();
+    const measured = measureNavSegments(isMobileDrawer);
     if (!measured || measured.segments.length < 2) return;
 
     if (settleTimerRef.current !== null) {
       window.clearTimeout(settleTimerRef.current);
       settleTimerRef.current = null;
     }
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (suppressClearTimerRef.current !== null) {
+      window.clearTimeout(suppressClearTimerRef.current);
+      suppressClearTimerRef.current = null;
+    }
+    suppressNavClickRef.current = false;
 
-    const { trackRect, segments } = measured;
+    const { navEl, trackRect, segments } = measured;
     const activeSeg =
       segments.find((s) => s.id === currentScreenRef.current) ?? segments[0];
 
@@ -307,12 +348,16 @@ export function SidebarShell({
     glintX.set(50);
     glintY.set(35);
 
+    const targetSide: 'desktop' | 'mobile' = isMobileDrawer ? 'mobile' : 'desktop';
+
     gestureRef.current = {
       active: true,
       pointerId: e.pointerId,
+      isMobileDrawer,
       startX: e.clientX,
       startY: e.clientY,
       didDrag: false,
+      didHold: false,
       lastY: e.clientY,
       lastTime: performance.now(),
       trackLeft: trackRect.left,
@@ -323,33 +368,13 @@ export function SidebarShell({
       currentHoverId: (activeSeg.id as AppScreen) ?? currentScreenRef.current,
     };
 
-    const handleWindowMove = (ev: PointerEvent) => {
+    const updateLensForPointer = (clientX: number, clientY: number, velocityY: number) => {
       const g = gestureRef.current;
-      if (!g || !g.active || ev.pointerId !== g.pointerId) return;
-
-      const dist = Math.hypot(ev.clientX - g.startX, ev.clientY - g.startY);
-      if (!g.didDrag) {
-        if (dist < 7) return;
-        g.didDrag = true;
-        setIsNavScrubbing(true);
-        setScrubHoverId(g.currentHoverId);
-        try {
-          desktopNavRef.current?.setPointerCapture(ev.pointerId);
-        } catch {
-          // Sentetik olaylarda yoksay
-        }
-      }
-
-      const now = performance.now();
-      const dt = Math.max(8, now - g.lastTime);
-      const velocityY = ((ev.clientY - g.lastY) / dt) * 1000;
-      g.lastY = ev.clientY;
-      g.lastTime = now;
-
+      if (!g) return;
       const geo = computeVerticalNavLensGeometry({
         pointer: {
-          x: ev.clientX - g.trackLeft,
-          y: ev.clientY - g.trackTop,
+          x: clientX - g.trackLeft,
+          y: clientY - g.trackTop,
         },
         trackWidth: g.trackWidth,
         trackHeight: g.trackHeight,
@@ -385,7 +410,57 @@ export function SidebarShell({
       }
     };
 
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      const g = gestureRef.current;
+      if (!g || !g.active || g.didDrag) return;
+      g.didHold = true;
+      setScrubTarget(targetSide);
+      setIsNavScrubbing(true);
+      setScrubHoverId(g.currentHoverId);
+      try {
+        navEl.setPointerCapture(g.pointerId);
+      } catch {
+        // Sentetik olaylarda yoksay
+      }
+      updateLensForPointer(g.startX, g.startY, 0);
+    }, TOUCH_HOLD_DELAY_MS);
+
+    const handleWindowMove = (ev: PointerEvent) => {
+      const g = gestureRef.current;
+      if (!g || !g.active || ev.pointerId !== g.pointerId) return;
+
+      if (!g.didDrag) {
+        if (!hasExceededScrubDragThreshold(ev.clientX - g.startX, ev.clientY - g.startY)) return;
+        if (holdTimerRef.current !== null) {
+          window.clearTimeout(holdTimerRef.current);
+          holdTimerRef.current = null;
+        }
+        g.didDrag = true;
+        setScrubTarget(targetSide);
+        setIsNavScrubbing(true);
+        setScrubHoverId(g.currentHoverId);
+        try {
+          navEl.setPointerCapture(ev.pointerId);
+        } catch {
+          // Sentetik olaylarda yoksay
+        }
+      }
+
+      const now = performance.now();
+      const dt = Math.max(8, now - g.lastTime);
+      const velocityY = ((ev.clientY - g.lastY) / dt) * 1000;
+      g.lastY = ev.clientY;
+      g.lastTime = now;
+
+      updateLensForPointer(ev.clientX, ev.clientY, velocityY);
+    };
+
     const cleanupListeners = () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
       window.removeEventListener('pointermove', handleWindowMove);
       window.removeEventListener('pointerup', handleWindowEnd);
       window.removeEventListener('pointercancel', handleWindowEnd);
@@ -397,26 +472,34 @@ export function SidebarShell({
       cleanupListeners();
 
       try {
-        if (desktopNavRef.current?.hasPointerCapture(ev.pointerId)) {
-          desktopNavRef.current.releasePointerCapture(ev.pointerId);
+        if (navEl.hasPointerCapture(ev.pointerId)) {
+          navEl.releasePointerCapture(ev.pointerId);
         }
       } catch {
         // yoksay
       }
 
-      const wasDrag = g.didDrag;
+      const wasHeldOrDragged = g.didDrag || g.didHold;
+      const wasMobile = g.isMobileDrawer;
       const targetId = g.currentHoverId ?? currentScreenRef.current;
       const finalSeg =
         g.segments.find((s) => s.id === targetId) ?? g.segments[0];
+      const willNavigate = shouldCommitScrubNavigation({
+        didDrag: g.didDrag,
+        didHold: g.didHold,
+        targetId,
+        currentId: currentScreenRef.current,
+      });
       gestureRef.current = null;
 
-      if (wasDrag) {
+      if (wasHeldOrDragged) {
         suppressNavClickRef.current = true;
-        window.requestAnimationFrame(() => {
+        suppressClearTimerRef.current = window.setTimeout(() => {
           suppressNavClickRef.current = false;
-        });
+          suppressClearTimerRef.current = null;
+        }, 140);
 
-        if (targetId !== currentScreenRef.current) {
+        if (willNavigate) {
           onNavigateRef.current(targetId);
         }
 
@@ -428,7 +511,11 @@ export function SidebarShell({
           lensScaleX.jump(1);
           lensScaleY.jump(1);
           setIsNavScrubbing(false);
+          setScrubTarget(null);
           setScrubHoverId(null);
+          if (wasMobile && willNavigate) {
+            setMobileOpen(false);
+          }
         } else {
           lensX.set(finalSeg.left);
           lensY.set(finalSeg.top);
@@ -441,12 +528,17 @@ export function SidebarShell({
 
           settleTimerRef.current = window.setTimeout(() => {
             setIsNavScrubbing(false);
+            setScrubTarget(null);
             setScrubHoverId(null);
             settleTimerRef.current = null;
+            if (wasMobile && willNavigate) {
+              setMobileOpen(false);
+            }
           }, 180);
         }
       } else {
         setIsNavScrubbing(false);
+        setScrubTarget(null);
         setScrubHoverId(null);
       }
     };
@@ -458,7 +550,8 @@ export function SidebarShell({
 
   const renderSidebarBody = (isMobileDrawer: boolean) => {
     const navLayoutId = `tc-sidebar-pill-${isMobileDrawer ? mobileNavLayoutId : desktopNavLayoutId}`;
-    const scrubActiveHere = !isMobileDrawer && isNavScrubbing;
+    const scrubActiveHere =
+      isNavScrubbing && scrubTarget === (isMobileDrawer ? 'mobile' : 'desktop');
 
     return (
       <div className="tc-sidebar-shell flex h-full w-full flex-col rounded-2xl overflow-hidden">
@@ -529,10 +622,12 @@ export function SidebarShell({
         {/* Orta & Alt Kaydırılabilir Gövde (kısa ekranlarda taşma/kesilme olmaz) */}
         <div className="flex flex-1 min-h-0 flex-col justify-between overflow-y-auto">
           <nav
-            ref={isMobileDrawer ? undefined : desktopNavRef}
-            onPointerDown={isMobileDrawer ? undefined : handleDesktopNavPointerDown}
+            ref={isMobileDrawer ? mobileNavRef : desktopNavRef}
+            onPointerDown={(e) => handleNavPointerDown(e, isMobileDrawer)}
+            onContextMenu={(e) => e.preventDefault()}
+            data-nav-scrubbing={scrubActiveHere ? 'true' : 'false'}
             aria-label="Ana gezinme"
-            className="relative space-y-0.5 px-3 py-2 select-none"
+            className="relative space-y-0.5 px-3 py-2 touch-none select-none [-webkit-touch-callout:none]"
           >
             {scrubActiveHere && (
               <motion.span
@@ -571,6 +666,8 @@ export function SidebarShell({
                   isActive={!scrubActiveHere && active}
                   activeLayoutId={navLayoutId}
                   activePillClassName="tc-glass-active-pill"
+                  tapScale={scrubActiveHere ? 1 : 0.968}
+                  hoverY={scrubActiveHere ? 0 : -0.5}
                   onClick={(e) => handleSelectScreen(item.id, e)}
                   aria-current={active ? 'page' : undefined}
                   contentClassName="relative z-20 flex w-full items-center justify-between gap-2"
@@ -791,7 +888,19 @@ export function SidebarShell({
             animate={{ opacity: 1 }}
             exit={reduceMotion ? undefined : { opacity: 0 }}
             transition={{ duration: 0.2 }}
-            onClick={() => setMobileOpen(false)}
+            onPointerDown={(e) => {
+              backdropPointerDownTargetRef.current = e.target;
+            }}
+            onClick={(e) => {
+              if (
+                e.target === e.currentTarget &&
+                backdropPointerDownTargetRef.current === e.currentTarget &&
+                !suppressNavClickRef.current
+              ) {
+                setMobileOpen(false);
+              }
+              backdropPointerDownTargetRef.current = null;
+            }}
             className="fixed inset-0 z-50 flex bg-black/60 p-2.5 backdrop-blur-xs md:hidden"
           >
             <motion.div

@@ -23,7 +23,10 @@ import {
 } from 'motion/react';
 import { useThemeA11y } from '../hooks/useThemeA11y';
 import {
+  TOUCH_HOLD_DELAY_MS,
   computeLiquidLensGeometry,
+  hasExceededScrubDragThreshold,
+  shouldCommitScrubNavigation,
   type ScrubSegmentRect,
 } from '../utils/liquidGlassScrub';
 
@@ -239,7 +242,7 @@ export function GlassInteractiveButton({
       disabled={disabled}
       onClick={handleClick}
       whileHover={reduceMotion || disabled || hoverY === 0 ? undefined : { y: hoverY }}
-      whileTap={reduceMotion || disabled ? undefined : { scale: tapScale }}
+      whileTap={reduceMotion || disabled || tapScale === 1 ? undefined : { scale: tapScale }}
       transition={reduceMotion ? { duration: 0.01 } : GLASS_SPRING}
       className={`tc-glass-interactive relative overflow-hidden isolate select-none ${
         sheen && !reduceMotion ? 'tc-glass-sheen' : ''
@@ -330,6 +333,8 @@ export function GlassSegmentedControl<T extends string>({
   const rippleCounterRef = useRef(1);
   const timerRef = useRef<number | null>(null);
   const settleTimerRef = useRef<number | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const suppressClearTimerRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
 
   const valueRef = useRef(value);
@@ -345,6 +350,7 @@ export function GlassSegmentedControl<T extends string>({
     startX: number;
     startY: number;
     didDrag: boolean;
+    didHold: boolean;
     lastX: number;
     lastTime: number;
     trackLeft: number;
@@ -373,6 +379,12 @@ export function GlassSegmentedControl<T extends string>({
       }
       if (settleTimerRef.current !== null) {
         window.clearTimeout(settleTimerRef.current);
+      }
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
+      if (suppressClearTimerRef.current !== null) {
+        window.clearTimeout(suppressClearTimerRef.current);
       }
     };
   }, []);
@@ -445,6 +457,15 @@ export function GlassSegmentedControl<T extends string>({
       window.clearTimeout(settleTimerRef.current);
       settleTimerRef.current = null;
     }
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (suppressClearTimerRef.current !== null) {
+      window.clearTimeout(suppressClearTimerRef.current);
+      suppressClearTimerRef.current = null;
+    }
+    suppressClickRef.current = false;
 
     const { trackRect, segments } = measured;
     const activeSeg =
@@ -468,6 +489,7 @@ export function GlassSegmentedControl<T extends string>({
       startX: e.clientX,
       startY: e.clientY,
       didDrag: false,
+      didHold: false,
       lastX: e.clientX,
       lastTime: performance.now(),
       trackLeft: trackRect.left,
@@ -478,34 +500,13 @@ export function GlassSegmentedControl<T extends string>({
       currentHoverId: valueRef.current,
     };
 
-    const handleWindowMove = (ev: PointerEvent) => {
+    const activateLensAtPoint = (clientX: number, clientY: number, velocityX: number) => {
       const g = gestureRef.current;
-      if (!g || !g.active || ev.pointerId !== g.pointerId) return;
-
-      const dist = Math.hypot(ev.clientX - g.startX, ev.clientY - g.startY);
-      if (!g.didDrag) {
-        if (dist < 7) return;
-        g.didDrag = true;
-        setIsSettling(false);
-        setIsScrubbing(true);
-        setScrubHoverId(valueRef.current);
-        try {
-          trackRef.current?.setPointerCapture(ev.pointerId);
-        } catch {
-          // Sentetik olaylarda yoksay
-        }
-      }
-
-      const now = performance.now();
-      const dt = Math.max(8, now - g.lastTime);
-      const velocityX = ((ev.clientX - g.lastX) / dt) * 1000;
-      g.lastX = ev.clientX;
-      g.lastTime = now;
-
+      if (!g) return;
       const geo = computeLiquidLensGeometry({
         pointer: {
-          x: ev.clientX - g.trackLeft,
-          y: ev.clientY - g.trackTop,
+          x: clientX - g.trackLeft,
+          y: clientY - g.trackTop,
         },
         trackWidth: g.trackWidth,
         trackHeight: g.trackHeight,
@@ -538,14 +539,64 @@ export function GlassSegmentedControl<T extends string>({
         const nextId = geo.hoveredId as T;
         g.currentHoverId = nextId;
         setScrubHoverId(nextId);
-        triggerRipple(nextId, ev.clientX, ev.clientY);
+        triggerRipple(nextId, clientX, clientY);
         if (nextId !== valueRef.current) {
           onChangeRef.current(nextId);
         }
       }
     };
 
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      const g = gestureRef.current;
+      if (!g || !g.active || g.didDrag) return;
+      g.didHold = true;
+      setIsSettling(false);
+      setIsScrubbing(true);
+      setScrubHoverId(g.currentHoverId ?? valueRef.current);
+      try {
+        trackRef.current?.setPointerCapture(g.pointerId);
+      } catch {
+        // Sentetik olaylarda yoksay
+      }
+      activateLensAtPoint(g.startX, g.startY, 0);
+    }, TOUCH_HOLD_DELAY_MS);
+
+    const handleWindowMove = (ev: PointerEvent) => {
+      const g = gestureRef.current;
+      if (!g || !g.active || ev.pointerId !== g.pointerId) return;
+
+      if (!g.didDrag) {
+        if (!hasExceededScrubDragThreshold(ev.clientX - g.startX, ev.clientY - g.startY)) return;
+        if (holdTimerRef.current !== null) {
+          window.clearTimeout(holdTimerRef.current);
+          holdTimerRef.current = null;
+        }
+        g.didDrag = true;
+        setIsSettling(false);
+        setIsScrubbing(true);
+        setScrubHoverId(g.currentHoverId ?? valueRef.current);
+        try {
+          trackRef.current?.setPointerCapture(ev.pointerId);
+        } catch {
+          // Sentetik olaylarda yoksay
+        }
+      }
+
+      const now = performance.now();
+      const dt = Math.max(8, now - g.lastTime);
+      const velocityX = ((ev.clientX - g.lastX) / dt) * 1000;
+      g.lastX = ev.clientX;
+      g.lastTime = now;
+
+      activateLensAtPoint(ev.clientX, ev.clientY, velocityX);
+    };
+
     const cleanupListeners = () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
       window.removeEventListener('pointermove', handleWindowMove);
       window.removeEventListener('pointerup', handleWindowEnd);
       window.removeEventListener('pointercancel', handleWindowEnd);
@@ -564,7 +615,7 @@ export function GlassSegmentedControl<T extends string>({
         // yoksay
       }
 
-      const wasDrag = g.didDrag;
+      const wasHeldOrDragged = g.didDrag || g.didHold;
       const targetId = g.currentHoverId ?? valueRef.current;
       const finalSeg =
         g.segments.find((s) => s.id === targetId && !s.disabled) ??
@@ -573,11 +624,23 @@ export function GlassSegmentedControl<T extends string>({
 
       gestureRef.current = null;
 
-      if (wasDrag) {
+      if (wasHeldOrDragged) {
         suppressClickRef.current = true;
-        window.requestAnimationFrame(() => {
+        suppressClearTimerRef.current = window.setTimeout(() => {
           suppressClickRef.current = false;
-        });
+          suppressClearTimerRef.current = null;
+        }, 140);
+
+        if (
+          shouldCommitScrubNavigation({
+            didDrag: g.didDrag,
+            didHold: g.didHold,
+            targetId,
+            currentId: valueRef.current,
+          })
+        ) {
+          onChangeRef.current(targetId);
+        }
 
         setIsSettling(true);
         if (reduceMotionRef.current) {
@@ -623,6 +686,7 @@ export function GlassSegmentedControl<T extends string>({
     if (suppressClickRef.current) {
       e.preventDefault();
       e.stopPropagation();
+      suppressClickRef.current = false;
       return;
     }
     if (opt.disabled) return;
@@ -645,8 +709,9 @@ export function GlassSegmentedControl<T extends string>({
       role={roleMode}
       aria-label={ariaLabel}
       onPointerDown={handleTrackPointerDown}
+      onContextMenu={(e) => e.preventDefault()}
       data-scrubbing={isScrubbing ? 'true' : 'false'}
-      className={`tc-glass-track relative gap-1 ${trackRadiusClass} p-1 touch-none select-none ${containerLayoutClass} ${className}`}
+      className={`tc-glass-track relative gap-1 ${trackRadiusClass} p-1 touch-none select-none [-webkit-touch-callout:none] ${containerLayoutClass} ${className}`}
     >
       {/* Sürükleme / Kaydırma sırasında parmağı/fareyi takip eden Liquid Glass Mercek */}
       {isScrubbing && (
