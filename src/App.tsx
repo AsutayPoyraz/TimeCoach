@@ -458,7 +458,7 @@ function AppContent() {
   if (parsedRoute.kind === 'not_found') {
     const defaultScreen = profile ? getDefaultScreenForRole(profile.rol) : 'planner';
     const returnPath =
-      authMode === 'unauthenticated' || !profile ? '/giris' : getPathForScreen(defaultScreen);
+      authMode === 'unauthenticated' || !profile ? '/giris' : getRouteForScreen(defaultScreen);
     return (
       <div
         className={`min-h-screen flex flex-col transition-colors ${

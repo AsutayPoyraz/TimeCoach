@@ -133,7 +133,7 @@ export function ExamTempoSimulator({
               elapsedSec: Math.max(1, elapsedByQuestion[q.id] ?? 1),
               recommendedSec: q.recommendedSec,
               touredOut: Boolean(touredIds[q.id]),
-              tourSolved: touredIds[q.id] ? 2 : 1,
+              tourSolved: touredIds[q.id] ? (2 as const) : (1 as const),
             };
           }),
         };

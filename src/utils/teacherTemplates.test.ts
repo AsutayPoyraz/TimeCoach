@@ -107,18 +107,18 @@ test('#27 projectTeacherPilotStats counts sessions per subject consistently with
   world.peerProfiles = {};
   world.classGroups = [
     {
-      sinifId: 1,
+      grupId: 1,
       ogretmenUserId: 901,
-      sinifAdi: 'Test Sınıfı',
-      katilimKodu: 'TST123',
+      ogretmenAdSoyad: 'Ahmet Kaya (Öğretmen)',
+      grupAdi: 'Test Sınıfı',
+      davetKodu: 'TST123',
       createdAt: '2026-12-01T10:00:00.000Z',
-      ogrenciSayisi: 1,
+      uyeSayisi: 1,
+      assignments: [],
       uyeler: [
         {
           userId: studentId,
           adSoyad: world.studentProfile.adSoyad,
-          sinifDuzeyi: world.studentProfile.sinifDuzeyi,
-          hedefSinav: world.studentProfile.hedefSinav,
         },
       ],
     },

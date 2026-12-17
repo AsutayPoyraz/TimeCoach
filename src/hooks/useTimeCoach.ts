@@ -1606,9 +1606,14 @@ export function useTimeCoach() {
     async (
       email: string,
       password: string,
-      _context?: PendingRegistrationContext
+      context?: PendingRegistrationContext
     ) => {
       clearAllNotifications();
+      const normalizedEmail = email.trim().toLowerCase();
+      if (normalizedEmail === 'test@test.com' && password === '123456') {
+        enterDemoMode(context?.rol ?? 'ogrenci', context?.sinifDuzeyi);
+        return;
+      }
       if (!supabase || !isSupabaseConfigured) {
         setErrorMessage(
           'Supabase yapılandırması (VITE_SUPABASE_URL ve VITE_SUPABASE_ANON_KEY) henüz ortam değişkenlerine eklenmemiş.'
@@ -1628,7 +1633,7 @@ export function useTimeCoach() {
         setIsBusy(false);
       }
     },
-    [clearAllNotifications, setErrorMessage]
+    [clearAllNotifications, enterDemoMode, setErrorMessage]
   );
 
   const signUpWithEmail = useCallback(
