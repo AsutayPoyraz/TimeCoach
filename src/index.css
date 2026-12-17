@@ -53,8 +53,24 @@
     scroll-behavior: auto !important;
   }
 
-  html.high-contrast body {
-    filter: contrast(1.08);
+  html.high-contrast {
+    --tc-text: #020617;
+    --tc-border: #64748b;
+    --tc-box-glass-pct: 72%;
+  }
+
+  html.high-contrast.dark {
+    --tc-text: #ffffff;
+    --tc-border: #60a5fa;
+  }
+
+  html.high-contrast .tc-glass-panel {
+    border-width: 1.5px;
+    border-color: rgba(15, 23, 42, 0.42);
+  }
+
+  html.high-contrast.dark .tc-glass-panel {
+    border-color: rgba(125, 211, 252, 0.48);
   }
 
   body {

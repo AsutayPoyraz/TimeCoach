@@ -22,6 +22,57 @@ export function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+export async function requireAuthenticatedEdgePost(req: Request): Promise<Response | null> {
+  if (req.method !== 'POST') {
+    return jsonResponse(
+      { error: 'Yalnızca POST istekleri kabul edilir.', code: 'METHOD_NOT_ALLOWED' },
+      405
+    );
+  }
+
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim().replace(/\/+$/, '');
+  const supabaseKey =
+    Deno.env.get('SUPABASE_ANON_KEY')?.trim() ||
+    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')?.trim() ||
+    '';
+
+  if (supabaseUrl && supabaseKey) {
+    const authHeader = req.headers.get('authorization')?.trim() ?? '';
+    const token = authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader.slice('bearer '.length).trim()
+      : '';
+    if (!token || token.length < 16) {
+      return jsonResponse(
+        { error: 'Yetkilendirme belirteci eksik.', code: 'UNAUTHORIZED' },
+        401
+      );
+    }
+
+    try {
+      const verifyRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          apikey: supabaseKey,
+        },
+      });
+      if (!verifyRes.ok) {
+        return jsonResponse(
+          { error: 'Oturum doğrulanamadı.', code: 'UNAUTHORIZED' },
+          401
+        );
+      }
+    } catch {
+      return jsonResponse(
+        { error: 'Kimlik doğrulama servisine ulaşılamadı.', code: 'AUTH_SERVICE_UNAVAILABLE' },
+        503
+      );
+    }
+  }
+
+  return null;
+}
+
 export class ByokMissingKeyError extends Error {
   readonly code = 'USER_API_KEY_REQUIRED';
 
@@ -62,10 +113,10 @@ export function edgeErrorResponse(err: unknown, fallbackMessage: string): Respon
       400
     );
   }
-  return jsonResponse(
-    { error: err instanceof Error ? err.message : fallbackMessage },
-    502
-  );
+  const msg = err instanceof Error ? err.message : '';
+  const safeMsg =
+    msg && !msg.includes('UPSTREAM_') && msg.length <= 180 ? msg : fallbackMessage;
+  return jsonResponse({ error: safeMsg }, 502);
 }
 
 function resolveOpenAiCompatibleEndpoint(provider: Exclude<SupportedByokProvider, 'gemini'>): {

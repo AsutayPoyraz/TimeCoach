@@ -52,8 +52,12 @@ import {
   isValidYmdDate,
   summarizeTrialExams,
   toYmdLocal,
+  validateTrialExamRows,
 } from '../utils/academicFeatures';
-import { simulateWhatIfExamOutcome } from '../utils/phase4Features';
+import {
+  computeWhatIfSliderBounds,
+  simulateWhatIfExamOutcome,
+} from '../utils/phase4Features';
 import { computeMistakeRootCauseReport } from '../utils/coachingInsights';
 import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
 import { callTwinQuestionAi, uploadMistakeImageToStorage } from '../lib/v2Service';
@@ -243,20 +247,9 @@ export function TrialExamsSection({
       setFormError('En az bir ders sonucu girmelisiniz.');
       return;
     }
-    const invalidRow = validRows.find(
-      (r) =>
-        r.dogru < 0 ||
-        r.dogru > 120 ||
-        r.yanlis < 0 ||
-        r.yanlis > 120 ||
-        r.bos < 0 ||
-        r.bos > 120 ||
-        !Number.isFinite(r.dogru) ||
-        !Number.isFinite(r.yanlis) ||
-        !Number.isFinite(r.bos)
-    );
-    if (invalidRow) {
-      setFormError(`${invalidRow.dersAdi} satırında Doğru, Yanlış ve Boş sayıları 0 ile 120 arasında olmalıdır.`);
+    const rowCheck = validateTrialExamRows(sinavTipi, validRows);
+    if (!rowCheck.ok) {
+      setFormError(rowCheck.error ?? 'Geçersiz deneme sınavı soru dağılımı.');
       return;
     }
 
@@ -827,9 +820,11 @@ export function TrialExamsSection({
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {whatIfOutcome.subjects.map((sub) => {
             const sliderId = `sim-slider-${sub.dersAdi.replace(/\s+/g, '-').toLowerCase()}`;
-            const minDelta = -Math.min(10, Math.floor(sub.baseNet));
-            const maxDelta = Math.max(0, Math.round((sub.maxQuestions - sub.baseNet) * 2) / 2);
-            const rawDelta = simDeltas[sub.dersAdi] ?? 0;
+            const bounds = computeWhatIfSliderBounds(sub.baseNet, sub.maxQuestions);
+            const rawDelta = Math.max(
+              bounds.minDelta,
+              Math.min(bounds.maxDelta, simDeltas[sub.dersAdi] ?? 0)
+            );
 
             return (
               <div
@@ -851,9 +846,10 @@ export function TrialExamsSection({
                 <input
                   id={sliderId}
                   type="range"
-                  min={minDelta}
-                  max={Math.max(1, maxDelta)}
+                  min={bounds.minDelta}
+                  max={bounds.maxDelta}
                   step={0.5}
+                  disabled={bounds.disabled}
                   value={rawDelta}
                   onChange={(e) =>
                     setSimDeltas((prev) => ({
@@ -861,12 +857,12 @@ export function TrialExamsSection({
                       [sub.dersAdi]: Number(e.target.value),
                     }))
                   }
-                  className="w-full accent-sky-700 cursor-pointer"
+                  className="w-full accent-sky-700 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <div className="flex justify-between font-mono-tabular text-[10px] text-slate-500 dark:text-slate-400">
-                  <span>{minDelta} net</span>
+                  <span>{bounds.minDelta} net</span>
                   <span>Mevcut: {sub.baseNet}</span>
-                  <span>Tavan: {sub.maxQuestions} soru</span>
+                  <span>+{bounds.maxDelta} (Tavan: {sub.maxQuestions})</span>
                 </div>
               </div>
             );

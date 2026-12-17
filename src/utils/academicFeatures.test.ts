@@ -26,6 +26,7 @@ import {
   isValidYmdDate,
   parseMiniQuizJsonResponse,
   summarizeTrialExams,
+  validateTrialExamRows,
 } from './academicFeatures.ts';
 import { generateWeeklySchedule } from './planner.ts';
 
@@ -482,6 +483,26 @@ test('computeStudentWeeklyReportMetrics and buildStudentWeeklyProgressReportHtml
   const html = buildStudentWeeklyProgressReportHtml(metrics);
   assert.equal(html.includes('Deniz &lt;Yılmaz&gt;'), true);
   assert.equal(html.includes('Deneme &lt;1&gt;'), true);
+});
+
+test('#20 validateTrialExamRows enforces non-negative counts and per-subject question ceilings', () => {
+  assert.deepEqual(
+    validateTrialExamRows('TYT', [
+      { dersAdi: 'Türkçe', dogru: 30, yanlis: 5, bos: 5 },
+      { dersAdi: 'Matematik', dogru: 25, yanlis: 4, bos: 11 },
+    ]),
+    { ok: true }
+  );
+  const exceedRes = validateTrialExamRows('TYT', [
+    { dersAdi: 'Türkçe', dogru: 35, yanlis: 6, bos: 0 },
+  ]);
+  assert.equal(exceedRes.ok, false);
+  assert.match(exceedRes.error ?? '', /40/);
+
+  const negRes = validateTrialExamRows('LGS', [
+    { dersAdi: 'Matematik', dogru: -1, yanlis: 0, bos: 21 },
+  ]);
+  assert.equal(negRes.ok, false);
 });
 
 

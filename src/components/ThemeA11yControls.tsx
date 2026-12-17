@@ -124,7 +124,7 @@ export function ThemeA11yControls({
 
   useEffect(() => {
     if (!showViewMenu || variant === 'sidebar-inline') return;
-    const handlePointerDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setShowViewMenu(false);
       }
@@ -134,10 +134,10 @@ export function ThemeA11yControls({
         setShowViewMenu(false);
       }
     };
-    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [showViewMenu, variant]);

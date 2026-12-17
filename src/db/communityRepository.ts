@@ -330,6 +330,7 @@ export async function listPendingFocusApprovalsForParent(
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
+    molaVerilenDk: row.molaVerilenDk ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     markCompleted: row.markCompleted,
@@ -395,6 +396,7 @@ export async function listFocusApprovalHistoryForParent(
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
+    molaVerilenDk: row.molaVerilenDk ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     markCompleted: row.markCompleted,
@@ -448,8 +450,17 @@ export async function resolveFocusApprovalRequest(params: {
       veliNotu: params.veliNotu?.trim() || null,
       yanitlanmaZamani: new Date(),
     })
-    .where(eq(odakOnayIstekleri.istekId, params.istekId))
+    .where(
+      and(
+        eq(odakOnayIstekleri.istekId, params.istekId),
+        eq(odakOnayIstekleri.durum, 'bekliyor')
+      )
+    )
     .returning();
+
+  if (updatedRows.length === 0) {
+    return { alreadyResolved: true as const, request: reqRow };
+  }
 
   let recorded: Awaited<ReturnType<typeof recordFocusSession>> = null;
   if (params.decision === 'onaylandi') {
@@ -463,7 +474,7 @@ export async function resolveFocusApprovalRequest(params: {
       engellenenUygulamaSayisi: reqRow.engellenenUygulamaSayisi,
       kesintiNedeni: reqRow.kesintiNedeni,
       veliOnayDurumu: 'onaylandi',
-      markCompleted: true,
+      markCompleted: Boolean(reqRow.markCompleted),
     });
   }
 

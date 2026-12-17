@@ -65,6 +65,21 @@ export interface LiveTranscriptItem {
   timestamp: string;
 }
 
+import type { LiveToolExecutionOutcome } from '../utils/liveCoachTools';
+import type { GeneratedBlockDraft } from '../utils/planner';
+
+export interface LiveStateSyncPayload {
+  profile?: UserProfile;
+  blocks?: StudyBlock[];
+  summary?: string;
+  focusBlock?: StudyBlock;
+  addedDraft?: Omit<StudyBlock, 'blockId' | 'userId'>;
+  deletedBlockIds?: number[];
+  replacedRulePlan?: GeneratedBlockDraft[];
+  opsMutation?: LiveToolExecutionOutcome['opsMutation'];
+  sourceTransport?: 'direct' | 'bridge';
+}
+
 interface UseGeminiLiveCoachParams {
   isDemoMode: boolean;
   accessToken: string | null;
@@ -72,13 +87,7 @@ interface UseGeminiLiveCoachParams {
   profile: UserProfile;
   blocks: StudyBlock[];
   sessions: FocusSession[];
-  onStateSync: (payload: {
-    profile?: UserProfile;
-    blocks?: StudyBlock[];
-    summary?: string;
-    focusBlock?: StudyBlock;
-    addedDraft?: Omit<StudyBlock, 'blockId' | 'userId'>;
-  }) => void;
+  onStateSync: (payload: LiveStateSyncPayload) => void;
 }
 
 interface DirectGeminiLiveMessage {
@@ -148,6 +157,9 @@ export function useGeminiLiveCoach({
 
   const isMutedRef = useRef(false);
   const stateRef = useRef<LiveConnectionState>('idle');
+  const speakingCooldownUntilRef = useRef(0);
+  const recognitionPausedForSpeechRef = useRef(false);
+  const recognitionResumeTimerRef = useRef<number | null>(null);
   const latestSnapshotRef = useRef({ profile, blocks, sessions });
   const onStateSyncRef = useRef(onStateSync);
 
@@ -167,6 +179,49 @@ export function useGeminiLiveCoach({
 
   useEffect(() => {
     stateRef.current = connectionState;
+    const recognition = recognitionRef.current;
+    if (!recognition) return;
+
+    if (connectionState === 'speaking') {
+      speakingCooldownUntilRef.current = Number.MAX_SAFE_INTEGER;
+      if (recognitionResumeTimerRef.current !== null) {
+        window.clearTimeout(recognitionResumeTimerRef.current);
+        recognitionResumeTimerRef.current = null;
+      }
+      if (!recognitionPausedForSpeechRef.current) {
+        recognitionPausedForSpeechRef.current = true;
+        try {
+          recognition.stop();
+        } catch {
+          // zaten durmuş olabilir
+        }
+      }
+      return;
+    }
+
+    if (recognitionPausedForSpeechRef.current) {
+      speakingCooldownUntilRef.current = Date.now() + 350;
+      if (recognitionResumeTimerRef.current !== null) {
+        window.clearTimeout(recognitionResumeTimerRef.current);
+      }
+      recognitionResumeTimerRef.current = window.setTimeout(() => {
+        recognitionResumeTimerRef.current = null;
+        if (
+          recognitionRef.current === recognition &&
+          recognitionPausedForSpeechRef.current &&
+          stateRef.current !== 'speaking' &&
+          stateRef.current !== 'idle' &&
+          wsRef.current?.readyState === WebSocket.OPEN
+        ) {
+          recognitionPausedForSpeechRef.current = false;
+          try {
+            recognition.start();
+          } catch {
+            // zaten dinliyorsa yoksay
+          }
+        }
+      }, 360);
+    }
   }, [connectionState]);
 
   useEffect(() => {
@@ -213,6 +268,13 @@ export function useGeminiLiveCoach({
 
   const cleanupAudioAndSocket = useCallback(() => {
     stopPlaybackQueue();
+
+    if (recognitionResumeTimerRef.current !== null) {
+      window.clearTimeout(recognitionResumeTimerRef.current);
+      recognitionResumeTimerRef.current = null;
+    }
+    recognitionPausedForSpeechRef.current = false;
+    speakingCooldownUntilRef.current = 0;
 
     if (recognitionRef.current) {
       try {
@@ -469,11 +531,19 @@ export function useGeminiLiveCoach({
         };
         waveformRafRef.current = window.requestAnimationFrame(tickWaveform);
 
-        const useDirectGeminiWs = !isGemmaVoice && Boolean(liveTokenData?.directWsUrl);
+        const directWsBase =
+          liveTokenData?.directWsBaseUrl ||
+          'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+        const resolvedDirectWsUrl =
+          !isGemmaVoice && userGeminiKey && liveTokenData?.mode === 'byok_direct'
+            ? `${directWsBase}?key=${encodeURIComponent(userGeminiKey)}`
+            : !isGemmaVoice && liveTokenData?.directWsUrl
+              ? liveTokenData.directWsUrl
+              : null;
 
-        if (useDirectGeminiWs && liveTokenData?.directWsUrl) {
+        if (resolvedDirectWsUrl) {
           transportModeRef.current = 'direct';
-          const ws = new WebSocket(liveTokenData.directWsUrl);
+          const ws = new WebSocket(resolvedDirectWsUrl);
           wsRef.current = ws;
 
           ws.onopen = () => {
@@ -577,6 +647,10 @@ export function useGeminiLiveCoach({
                       summary: outcome.summary,
                       focusBlock: outcome.focusBlock,
                       addedDraft: outcome.addedDraft,
+                      deletedBlockIds: outcome.deletedBlockIds,
+                      replacedRulePlan: outcome.replacedRulePlan,
+                      opsMutation: outcome.opsMutation,
+                      sourceTransport: 'direct',
                     });
                   }
                   functionResponses.push({
@@ -613,10 +687,13 @@ export function useGeminiLiveCoach({
         } else {
           transportModeRef.current = 'bridge';
           const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          const liveTokenParam = liveTokenData?.token
+            ? `&liveToken=${encodeURIComponent(liveTokenData.token)}`
+            : '';
           const query =
             isDemoMode || !accessToken
-              ? 'demo=1'
-              : `token=${encodeURIComponent(accessToken)}`;
+              ? `demo=1${liveTokenParam}`
+              : `token=${encodeURIComponent(accessToken)}${liveTokenParam}`;
           const ws = new WebSocket(`${wsProto}//${window.location.host}/ws/live?${query}`);
           wsRef.current = ws;
 
@@ -695,6 +772,7 @@ export function useGeminiLiveCoach({
                   blocks: msg.blocks,
                   summary: msg.summary,
                   focusBlock: msg.focusBlock,
+                  sourceTransport: 'bridge',
                 });
                 return;
               }
@@ -782,7 +860,13 @@ export function useGeminiLiveCoach({
                 recognition.continuous = true;
                 recognition.interimResults = false;
                 recognition.onresult = (event) => {
-                  if (isMutedRef.current) return;
+                  if (
+                    isMutedRef.current ||
+                    stateRef.current === 'speaking' ||
+                    Date.now() < speakingCooldownUntilRef.current
+                  ) {
+                    return;
+                  }
                   for (let i = event.resultIndex; i < event.results.length; i += 1) {
                     const res = event.results[i];
                     if (res?.isFinal) {
@@ -800,6 +884,8 @@ export function useGeminiLiveCoach({
                 recognition.onend = () => {
                   if (
                     recognitionRef.current === recognition &&
+                    !recognitionPausedForSpeechRef.current &&
+                    stateRef.current !== 'speaking' &&
                     wsRef.current?.readyState === WebSocket.OPEN
                   ) {
                     try {

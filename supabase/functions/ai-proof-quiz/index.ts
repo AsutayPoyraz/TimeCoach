@@ -1,12 +1,20 @@
 // supabase/functions/ai-proof-quiz/index.ts
 // Generates a 3-question multiple-choice Proof-of-Study quiz from the studied subject and topic notes.
 
-import { callGeminiJson, corsHeaders, edgeErrorResponse, jsonResponse } from '../_shared/gemini.ts';
+import {
+  callGeminiJson,
+  corsHeaders,
+  edgeErrorResponse,
+  jsonResponse,
+  requireAuthenticatedEdgePost,
+} from '../_shared/gemini.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  const authError = await requireAuthenticatedEdgePost(req);
+  if (authError) return authError;
 
   try {
     const body = (await req.json()) as {

@@ -18,9 +18,11 @@ import type {
   ClassGroupSummary,
   ProofQuizQuestionItem,
   RemedialPackagePayload,
+  StudyBlock,
 } from '../types/timecoach';
 import { callRemedialPackageAi } from '../lib/v2Service';
 import { toYmdLocal } from '../utils/academicFeatures';
+import { pickNextOpenStudySlot } from '../utils/coachingInsights';
 import {
   addTeacherTemplate,
   deleteTeacherTemplate,
@@ -70,6 +72,7 @@ export function RemedialPackageBuilderModal({
   const [title, setTitle] = useState('');
   const [studyGuide, setStudyGuide] = useState('');
   const [studyDurationMin, setStudyDurationMin] = useState(25);
+  const [studyDurationInput, setStudyDurationInput] = useState('25');
   const [questions, setQuestions] = useState<ProofQuizQuestionItem[]>([]);
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[]>(() => {
     if (defaultGroupId && classGroups.some((g) => g.grupId === defaultGroupId)) {
@@ -86,6 +89,7 @@ export function RemedialPackageBuilderModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [publishedNotice, setPublishedNotice] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
+  const scheduledSlotsRef = useRef<StudyBlock[]>([]);
 
   useEffect(() => {
     const validIds = new Set(classGroups.map((g) => g.grupId));
@@ -114,7 +118,9 @@ export function RemedialPackageBuilderModal({
       setPkg(result);
       setTitle(result.title);
       setStudyGuide(result.studyGuide);
-      setStudyDurationMin(result.studyDurationMin);
+      const clampedDur = Math.max(15, Math.min(60, Math.round(result.studyDurationMin || 25)));
+      setStudyDurationMin(clampedDur);
+      setStudyDurationInput(String(clampedDur));
       setQuestions(result.questions);
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
@@ -154,6 +160,45 @@ export function RemedialPackageBuilderModal({
     setQuestions((prev) => prev.map((item, idx) => (idx === index ? { ...item, q: nextQ } : item)));
   };
 
+  const handleQuestionOptionChange = (qIdx: number, optIdx: number, nextText: string) => {
+    setQuestions((prev) =>
+      prev.map((item, idx) =>
+        idx === qIdx
+          ? {
+              ...item,
+              options: item.options.map((opt, oIdx) => (oIdx === optIdx ? nextText : opt)),
+            }
+          : item
+      )
+    );
+  };
+
+  const handleCorrectIndexChange = (qIdx: number, nextCorrectIdx: number) => {
+    setQuestions((prev) =>
+      prev.map((item, idx) =>
+        idx === qIdx ? { ...item, correct_index: nextCorrectIdx } : item
+      )
+    );
+  };
+
+  const handleExplanationChange = (qIdx: number, nextExplanation: string) => {
+    setQuestions((prev) =>
+      prev.map((item, idx) =>
+        idx === qIdx ? { ...item, explanation: nextExplanation } : item
+      )
+    );
+  };
+
+  const resolveClampedDuration = (): number => {
+    const parsed = Number(studyDurationInput);
+    const clamped = Number.isFinite(parsed)
+      ? Math.max(15, Math.min(60, Math.round(parsed)))
+      : studyDurationMin;
+    setStudyDurationMin(clamped);
+    setStudyDurationInput(String(clamped));
+    return clamped;
+  };
+
   const remedialTemplates = templates.filter((t) => t.kind === 'remedial');
 
   const handleSelectTemplate = (templateId: string) => {
@@ -165,7 +210,11 @@ export function RemedialPackageBuilderModal({
     if (!tpl) return;
     setTitle(tpl.title);
     if (tpl.studyGuide) setStudyGuide(tpl.studyGuide);
-    if (typeof tpl.studyDurationMin === 'number') setStudyDurationMin(tpl.studyDurationMin);
+    if (typeof tpl.studyDurationMin === 'number') {
+      const clampedDur = Math.max(15, Math.min(60, Math.round(tpl.studyDurationMin)));
+      setStudyDurationMin(clampedDur);
+      setStudyDurationInput(String(clampedDur));
+    }
     if (tpl.questions && tpl.questions.length > 0) setQuestions(tpl.questions);
     setTemplateNotice(`"${tpl.name}" şablonu pakete yüklendi.`);
   };
@@ -177,6 +226,7 @@ export function RemedialPackageBuilderModal({
       setErrorMsg('Şablon kaydetmek için paket başlığı girin.');
       return;
     }
+    const clampedDur = resolveClampedDuration();
     const nextList = addTeacherTemplate({
       kind: 'remedial',
       name: title.trim(),
@@ -185,7 +235,7 @@ export function RemedialPackageBuilderModal({
       subject: initialTarget.subject,
       topicName: initialTarget.topicName,
       studyGuide: studyGuide.trim(),
-      studyDurationMin,
+      studyDurationMin: clampedDur,
       questions,
     });
     setTemplates(nextList);
@@ -240,6 +290,7 @@ export function RemedialPackageBuilderModal({
       return;
     }
 
+    const effectiveDurationMin = resolveClampedDuration();
     setIsPublishing(true);
     try {
       const targetNames =
@@ -261,7 +312,7 @@ export function RemedialPackageBuilderModal({
         `Konu: ${initialTarget.subject} · ${initialTarget.topicName}`,
         `Öncelikli Öğrenciler: ${targetNames}`,
         '',
-        `Çalışma Rehberi (${studyDurationMin} dk):`,
+        `Çalışma Rehberi (${effectiveDurationMin} dk):`,
         studyGuide.trim(),
         '',
         `Telafi Tarama Soruları (${questions.length} Soru):`,
@@ -273,6 +324,31 @@ export function RemedialPackageBuilderModal({
       const dueStr = toYmdLocal(due);
 
       let totalAssignedCount = 0;
+      const allocateSlotIso = (targetKey: string): string => {
+        const existingForTarget = scheduledSlotsRef.current.filter(
+          (b) => b.konuNotu === targetKey
+        );
+        const slot = pickNextOpenStudySlot({
+          existingBlocks: existingForTarget,
+          durationDk: effectiveDurationMin,
+          dayOffset: 1,
+          preferredStartHour: 18,
+        });
+        const iso = slot.toISOString();
+        scheduledSlotsRef.current.push({
+          blockId: Date.now() + scheduledSlotsRef.current.length + 1,
+          userId: 0,
+          dersAdi: initialTarget.subject,
+          konuNotu: targetKey,
+          baslangicZamani: iso,
+          sureDk: effectiveDurationMin,
+          molaDk: 5,
+          durum: 'bekliyor',
+          kaynak: 'ai_oneri',
+        });
+        return iso;
+      };
+
       for (const targetGroup of targetGroups) {
         await onCreateAssignment({
           grupId: targetGroup.grupId,
@@ -282,10 +358,6 @@ export function RemedialPackageBuilderModal({
         });
 
         if (onAssignStudyBlocks) {
-          const blockStart = new Date();
-          blockStart.setDate(blockStart.getDate() + 1);
-          blockStart.setHours(18, 0, 0, 0);
-
           const groupMemberIds = new Set((targetGroup.uyeler ?? []).map((u) => u.userId));
           const matchingStruggling = initialTarget.strugglingStudents.filter((s) =>
             groupMemberIds.has(s.userId)
@@ -296,23 +368,25 @@ export function RemedialPackageBuilderModal({
             matchingStruggling.length < (targetGroup.uyeler?.length ?? 999)
           ) {
             for (const st of matchingStruggling) {
+              const slotIso = allocateSlotIso(`student-${st.userId}`);
               totalAssignedCount += await onAssignStudyBlocks({
                 grupId: targetGroup.grupId,
                 targetStudentUserId: st.userId,
                 dersAdi: initialTarget.subject,
                 konuNotu: `Telafi Bloğu: ${initialTarget.topicName}`,
-                baslangicZamani: blockStart.toISOString(),
-                sureDk: studyDurationMin,
+                baslangicZamani: slotIso,
+                sureDk: effectiveDurationMin,
                 molaDk: 5,
               });
             }
           } else {
+            const slotIso = allocateSlotIso(`group-${targetGroup.grupId}`);
             totalAssignedCount += await onAssignStudyBlocks({
               grupId: targetGroup.grupId,
               dersAdi: initialTarget.subject,
               konuNotu: `Telafi Bloğu: ${initialTarget.topicName}`,
-              baslangicZamani: blockStart.toISOString(),
-              sureDk: studyDurationMin,
+              baslangicZamani: slotIso,
+              sureDk: effectiveDurationMin,
               molaDk: 5,
             });
           }
@@ -320,7 +394,7 @@ export function RemedialPackageBuilderModal({
       }
 
       const blockSummary = onAssignStudyBlocks
-        ? ` ve ${totalAssignedCount} öğrenciye ${studyDurationMin} dk odak bloğu atandı`
+        ? ` ve ${totalAssignedCount} öğrenciye ${effectiveDurationMin} dk odak bloğu atandı`
         : '';
 
       setPublishedNotice(
@@ -560,8 +634,18 @@ export function RemedialPackageBuilderModal({
                   type="number"
                   min={15}
                   max={60}
-                  value={studyDurationMin}
-                  onChange={(e) => setStudyDurationMin(Number(e.target.value) || 25)}
+                  value={studyDurationInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setStudyDurationInput(val);
+                    const num = Number(val);
+                    if (Number.isFinite(num) && num >= 15 && num <= 60) {
+                      setStudyDurationMin(Math.round(num));
+                    }
+                  }}
+                  onBlur={() => {
+                    resolveClampedDuration();
+                  }}
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 min-h-[38px]"
                 />
               </div>
@@ -585,22 +669,54 @@ export function RemedialPackageBuilderModal({
                       className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
                     />
                     <div className="grid gap-1.5 sm:grid-cols-2">
-                      {item.options.map((opt, optIdx) => (
-                        <div
-                          key={optIdx}
-                          className={`rounded-md border px-2.5 py-1 text-[11px] ${
-                            optIdx === item.correct_index
-                              ? 'border-emerald-400 bg-emerald-50 font-semibold text-emerald-950 dark:border-emerald-600/50 dark:bg-emerald-950/35 dark:text-emerald-200'
-                              : 'border-slate-200 bg-white text-slate-700 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-300'
-                          }`}
-                        >
-                          {String.fromCharCode(65 + optIdx)}) {opt}
-                        </div>
-                      ))}
+                      {item.options.map((opt, optIdx) => {
+                        const letter = String.fromCharCode(65 + optIdx);
+                        const isCorrect = optIdx === item.correct_index;
+                        return (
+                          <div
+                            key={optIdx}
+                            className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] ${
+                              isCorrect
+                                ? 'border-emerald-400 bg-emerald-50 font-semibold text-emerald-950 dark:border-emerald-600/50 dark:bg-emerald-950/35 dark:text-emerald-200'
+                                : 'border-slate-200 bg-white text-slate-700 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-300'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name={`remedial-q-${idx}-correct`}
+                              aria-label={`Soru ${idx + 1} doğru şık ${letter}`}
+                              checked={isCorrect}
+                              onChange={() => handleCorrectIndexChange(idx, optIdx)}
+                              className="h-3.5 w-3.5 shrink-0 accent-emerald-600 cursor-pointer"
+                            />
+                            <span className="font-mono-tabular font-bold shrink-0">{letter})</span>
+                            <input
+                              type="text"
+                              value={opt}
+                              aria-label={`Soru ${idx + 1} şık ${letter}`}
+                              onChange={(e) =>
+                                handleQuestionOptionChange(idx, optIdx, e.target.value)
+                              }
+                              className="min-w-0 flex-1 bg-transparent text-[11px] focus:outline-none"
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Açıklama: {item.explanation}
-                    </p>
+                    <div>
+                      <label className="sr-only" htmlFor={`remedial-exp-${idx}`}>
+                        Soru {idx + 1} açıklaması
+                      </label>
+                      <input
+                        id={`remedial-exp-${idx}`}
+                        type="text"
+                        value={item.explanation}
+                        aria-label={`Soru ${idx + 1} açıklaması`}
+                        onChange={(e) => handleExplanationChange(idx, e.target.value)}
+                        placeholder="Çözüm açıklaması..."
+                        className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-600 focus:border-sky-600 focus:outline-none dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-300"
+                      />
+                    </div>
                   </div>
                 ))}
               </div>

@@ -21,6 +21,7 @@ interface SmartBreakOverlayProps {
   isOpen: boolean;
   durationMinutes: number;
   subjectName?: string;
+  studentId?: string | number;
   onFinishBreak: () => void;
 }
 
@@ -30,6 +31,7 @@ export function SmartBreakOverlay({
   isOpen,
   durationMinutes,
   subjectName,
+  studentId,
   onFinishBreak,
 }: SmartBreakOverlayProps) {
   const [remainingSeconds, setRemainingSeconds] = useState(durationMinutes * 60);
@@ -46,7 +48,7 @@ export function SmartBreakOverlay({
     if (!isOpen) return;
     setRemainingSeconds(Math.max(1, durationMinutes) * 60);
     const pullUnread = () => {
-      const cheers = listParentCheers().filter((c) => !c.seenAt);
+      const cheers = listParentCheers(studentId).filter((c) => !c.seenAt);
       if (cheers.length > 0) {
         setUnreadCheer(cheers[0]);
         markParentCheerSeen(cheers[0].id);
@@ -56,7 +58,7 @@ export function SmartBreakOverlay({
     pullUnread();
     window.addEventListener(V2_DATA_UPDATED_EVENT, pullUnread);
     return () => window.removeEventListener(V2_DATA_UPDATED_EVENT, pullUnread);
-  }, [durationMinutes, isOpen]);
+  }, [durationMinutes, isOpen, studentId]);
 
   useEffect(() => {
     if (!isOpen) return;

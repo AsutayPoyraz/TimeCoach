@@ -3,7 +3,7 @@
 // ve Teacher Pilot istatistikleri için CRUD veritabanı işlemleri.
 
 import { randomInt } from 'node:crypto';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   academicToolkits,
@@ -1707,6 +1707,30 @@ export async function assignTeacherStudyBlocks(
   return { assignedCount: targetIds.length };
 }
 
+export async function isTeacherOfStudent(
+  teacherUserId: number,
+  studentUserId: number
+): Promise<boolean> {
+  const ownedGroups = await db
+    .select({ grupId: sinifGruplari.grupId })
+    .from(sinifGruplari)
+    .where(eq(sinifGruplari.ogretmenUserId, teacherUserId));
+
+  if (ownedGroups.length === 0) return false;
+  const ownedIds = ownedGroups.map((g) => g.grupId);
+  const membership = await db
+    .select({ id: grupUyeleri.id })
+    .from(grupUyeleri)
+    .where(
+      and(
+        inArray(grupUyeleri.grupId, ownedIds),
+        eq(grupUyeleri.ogrenciUserId, studentUserId)
+      )
+    )
+    .limit(1);
+  return membership.length > 0;
+}
+
 export async function listParentTeacherMessagesForUser(params: {
   userId: number;
   rol: 'veli' | 'ogretmen';
@@ -1738,28 +1762,31 @@ export async function listParentTeacherMessagesForUser(params: {
     }
   }
 
-  const allMessages = await db
+  const whereClause =
+    allowedStudentIds.length > 0
+      ? or(
+          eq(veliOgretmenMesajlari.gonderenUserId, params.userId),
+          inArray(veliOgretmenMesajlari.ogrenciUserId, allowedStudentIds)
+        )
+      : eq(veliOgretmenMesajlari.gonderenUserId, params.userId);
+
+  const scopedMessages = await db
     .select()
     .from(veliOgretmenMesajlari)
+    .where(whereClause)
     .orderBy(desc(veliOgretmenMesajlari.createdAt))
     .limit(80);
 
-  return allMessages
-    .filter(
-      (m) =>
-        m.gonderenUserId === params.userId ||
-        (m.ogrenciUserId !== null && allowedStudentIds.includes(m.ogrenciUserId))
-    )
-    .map((m) => ({
-      mesajId: m.mesajId,
-      gonderenRol: m.gonderenRol as 'veli' | 'ogretmen',
-      gonderenAdSoyad: m.gonderenAdSoyad,
-      ogrenciUserId: m.ogrenciUserId ?? null,
-      ogrenciAdSoyad: m.ogrenciAdSoyad ?? null,
-      baslik: m.baslik ?? null,
-      icerik: m.icerik,
-      createdAt: (m.createdAt ?? new Date()).toISOString(),
-    }));
+  return scopedMessages.map((m) => ({
+    mesajId: m.mesajId,
+    gonderenRol: m.gonderenRol as 'veli' | 'ogretmen',
+    gonderenAdSoyad: m.gonderenAdSoyad,
+    ogrenciUserId: m.ogrenciUserId ?? null,
+    ogrenciAdSoyad: m.ogrenciAdSoyad ?? null,
+    baslik: m.baslik ?? null,
+    icerik: m.icerik,
+    createdAt: (m.createdAt ?? new Date()).toISOString(),
+  }));
 }
 
 export async function createParentTeacherMessage(params: {

@@ -48,27 +48,31 @@ export function QuickCheerBar({
   studentId,
   studentName,
 }: QuickCheerBarProps) {
-  const [cheers, setCheers] = useState<ParentCheerBadge[]>(() => listParentCheers());
+  const [cheers, setCheers] = useState<ParentCheerBadge[]>(() =>
+    listParentCheers(studentId)
+  );
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    const syncCheers = () => setCheers(listParentCheers());
+    setCheers(listParentCheers(studentId));
+    setNotice(null);
+    const syncCheers = () => setCheers(listParentCheers(studentId));
     window.addEventListener(V2_DATA_UPDATED_EVENT, syncCheers);
     window.addEventListener('storage', syncCheers);
     return () => {
       window.removeEventListener(V2_DATA_UPDATED_EVENT, syncCheers);
       window.removeEventListener('storage', syncCheers);
     };
-  }, []);
+  }, [studentId]);
 
   const handleSend = (preset: (typeof CHEER_PRESETS)[number]) => {
-    const next = sendParentCheer({
+    sendParentCheer({
       parentId,
       studentId,
       badgeType: preset.badgeType,
       message: preset.message,
     });
-    setCheers(next);
+    setCheers(listParentCheers(studentId));
     setNotice(`"${preset.label}" tebrik rozeti ${studentName} öğrencisinin mola ekranına gönderildi.`);
   };
 

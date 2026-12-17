@@ -60,6 +60,7 @@ export interface VerifiedSupabaseUser {
   uid: string;
   email: string;
   name?: string;
+  rol?: 'ogrenci' | 'veli' | 'ogretmen';
   kvkkAcceptedAt?: string | null;
 }
 
@@ -82,6 +83,11 @@ export async function verifySupabaseAccessToken(
     (typeof meta.ad_soyad === 'string' && meta.ad_soyad) ||
     (typeof meta.name === 'string' && meta.name) ||
     undefined;
+  const rawRole = typeof meta.rol === 'string' ? meta.rol.trim() : undefined;
+  const rol =
+    rawRole === 'ogrenci' || rawRole === 'veli' || rawRole === 'ogretmen'
+      ? rawRole
+      : undefined;
   const kvkkAcceptedAt =
     typeof meta.kvkk_accepted_at === 'string' && meta.kvkk_accepted_at.trim()
       ? meta.kvkk_accepted_at
@@ -91,6 +97,7 @@ export async function verifySupabaseAccessToken(
     uid: data.user.id,
     email: data.user.email ?? 'ogrenci@timecoach.app',
     name: nameCandidate,
+    rol,
     kvkkAcceptedAt,
   };
 }

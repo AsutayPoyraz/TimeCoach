@@ -6,6 +6,7 @@ import {
   buildEnergyAwareNudgeCopy,
   buildVoiceSchedulePreview,
   computeRoomSocialSyncState,
+  computeWhatIfSliderBounds,
   evaluateWellnessScheduleAdaptation,
   markDailyCheckinHandledToday,
   parseTurkishVoiceScheduleCommand,
@@ -310,3 +311,19 @@ test('5.5 Enerji durumuna duyarlı yargılamayan Nudge metni üretir', () => {
   assert.equal(gentle.tone, 'gentle_low_energy');
   assert.match(gentle.body, /Enerjin düşükken/i);
 });
+
+test('#20 computeWhatIfSliderBounds keeps slider min/max valid even at boundaries', () => {
+  const full = computeWhatIfSliderBounds(40, 40);
+  assert.equal(full.maxDelta, 0);
+  assert.equal(full.minDelta, -15);
+  assert.equal(full.disabled, false);
+
+  const zero = computeWhatIfSliderBounds(0, 20);
+  assert.equal(zero.minDelta, 0);
+  assert.equal(zero.maxDelta, 20);
+  assert.equal(zero.disabled, false);
+
+  const zeroCap = computeWhatIfSliderBounds(0, 0);
+  assert.equal(zeroCap.disabled, true);
+});
+

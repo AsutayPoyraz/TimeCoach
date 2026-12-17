@@ -86,6 +86,8 @@ interface ParentDashboardViewProps {
   authMode: 'supabase' | 'demo';
   activeSection?: ParentDashboardSection;
   linkedStudents: ParentStudentSummary[];
+  selectedStudentId?: number | null;
+  onSelectStudentId?: (studentId: number) => void;
   pendingFocusApprovals: FocusApprovalRequest[];
   approvalHistory?: FocusApprovalRequest[];
   parentTeacherMessages?: ParentTeacherMessage[];
@@ -142,6 +144,8 @@ export function ParentDashboardView({
   authMode,
   activeSection = 'overview',
   linkedStudents,
+  selectedStudentId,
+  onSelectStudentId,
   pendingFocusApprovals,
   approvalHistory = [],
   parentTeacherMessages = [],
@@ -167,7 +171,7 @@ export function ParentDashboardView({
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [resolvingId, setResolvingId] = useState<number | null>(null);
   const [activeStudentId, setActiveStudentId] = useState<number | null>(
-    () => linkedStudents[0]?.ogrenciUserId ?? null
+    () => selectedStudentId ?? linkedStudents[0]?.ogrenciUserId ?? null
   );
   const [confirmUnlinkBaglantiId, setConfirmUnlinkBaglantiId] = useState<number | null>(null);
   const [unlinkingBaglantiId, setUnlinkingBaglantiId] = useState<number | null>(null);
@@ -178,6 +182,7 @@ export function ParentDashboardView({
   const [isSendingMessage, setIsSendingMessage] = useState(false);
   const [applyingProposalMsgId, setApplyingProposalMsgId] = useState<number | null>(null);
   const [proposalBannerNotice, setProposalBannerNotice] = useState<string | null>(null);
+  const [proposalBannerError, setProposalBannerError] = useState<string | null>(null);
   const redeemLockRef = useRef(false);
   const resolveLockRef = useRef(false);
   const unlinkLockRef = useRef(false);
@@ -211,6 +216,24 @@ export function ParentDashboardView({
         ),
     [approvalHistory]
   );
+
+  useEffect(() => {
+    if (selectedStudentId !== undefined && selectedStudentId !== null) {
+      setActiveStudentId(selectedStudentId);
+    }
+  }, [selectedStudentId]);
+
+  useEffect(() => {
+    if (linkedStudents.length === 0) {
+      setActiveStudentId(null);
+      return;
+    }
+    if (!linkedStudents.some((s) => s.ogrenciUserId === activeStudentId)) {
+      const nextId = linkedStudents[0].ogrenciUserId;
+      setActiveStudentId(nextId);
+      onSelectStudentId?.(nextId);
+    }
+  }, [activeStudentId, linkedStudents, onSelectStudentId]);
 
   const activeStudent = useMemo(
     () =>
@@ -340,7 +363,9 @@ export function ParentDashboardView({
             size="sm"
             value={String(activeStudent.ogrenciUserId)}
             onChange={(val) => {
-              setActiveStudentId(Number(val));
+              const nextId = Number(val);
+              setActiveStudentId(nextId);
+              onSelectStudentId?.(nextId);
               setConfirmUnlinkBaglantiId(null);
             }}
             options={linkedStudents.map((student) => ({
@@ -670,10 +695,10 @@ export function ParentDashboardView({
             >
               <div>
                 <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                  Erken Oturum Kapatmada Veli Onayı İste
+                  Odak Oturumu Bitirme ve Kapatmada Veli Onayı İste
                 </h2>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
-                  Açık olduğunda öğrenci odak oturumunu erken bitirmek için sizden onay ister. Güven odaklı esnek kullanım için kapalı bırakabilirsiniz.
+                  Açık olduğunda öğrenci odak oturumunu hem erken bitirirken hem tamamlarken sizden onay ister (5 dk içinde yanıt gelmezse doğrulama sorularıyla tamamlayabilir). Esnek kullanım için kapalı bırakabilirsiniz.
                 </p>
               </div>
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -702,7 +727,7 @@ export function ParentDashboardView({
               </div>
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 {requireParentFocusApproval
-                  ? 'Onay açık: Veli yanıtlayana kadar oturum kapanmaz'
+                  ? 'Onay açık: Erken kapatma ve tamamlamada veli yanıtı beklenir'
                   : 'Esnek mod aktif: Yalnızca gönüllü talepler burada görünür'}
               </span>
             </div>
@@ -1059,6 +1084,14 @@ export function ParentDashboardView({
                 {proposalBannerNotice}
               </p>
             )}
+            {proposalBannerError && (
+              <p
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-800 dark:border-red-500/35 dark:bg-red-950/35 dark:text-red-200"
+              >
+                {proposalBannerError}
+              </p>
+            )}
 
             {parentTeacherMessages.length === 0 ? (
               <p className="rounded-lg border border-slate-100 bg-slate-50 px-4 py-3 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-400">
@@ -1125,6 +1158,7 @@ export function ParentDashboardView({
                             disabled={applyingProposalMsgId === msg.mesajId}
                             onClick={async () => {
                               setProposalBannerNotice(null);
+                              setProposalBannerError(null);
                               setApplyingProposalMsgId(msg.mesajId);
                               try {
                                 await onSaveGoalContract({
@@ -1141,6 +1175,12 @@ export function ParentDashboardView({
                                 });
                                 setProposalBannerNotice(
                                   `${targetStudent.adSoyad} için önerilen ortak hedef sözleşmeye uygulandı ve öğrenci onayına sunuldu.`
+                                );
+                              } catch (err) {
+                                setProposalBannerError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Öğretmen hedef önerisi sözleşmeye uygulanamadı.'
                                 );
                               } finally {
                                 setApplyingProposalMsgId(null);
@@ -1460,8 +1500,18 @@ function ParentStudentCard({
     await saveContractInternal(false);
   };
 
+  const isContractMutuallyApproved = Boolean(
+    initialContract?.veliOnayi && initialContract?.ogrenciOnayi
+  );
+
   const handleDeliverRewardSafe = async () => {
     if (!onDeliverContractReward || rewardLockRef.current || isDeliveringReward) return;
+    if (!isContractMutuallyApproved) {
+      setContractError(
+        'Ödül teslimi için sözleşmenin önce hem veli hem de öğrenci tarafından onaylanması gerekir.'
+      );
+      return;
+    }
     setContractError(null);
     setContractNotice(null);
     rewardLockRef.current = true;
@@ -2288,7 +2338,9 @@ function ParentStudentCard({
               <span className="inline-flex items-center gap-2">
                 <Award className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
                 <span>
-                  Tebrikler! {student.adSoyad} haftalık {haftalikHedefDk} dk sözleşme hedefine (%100) ulaştı. Ödülü onaylayabilirsiniz!
+                  {isContractMutuallyApproved
+                    ? `Tebrikler! ${student.adSoyad} haftalık ${haftalikHedefDk} dk sözleşme hedefine (%100) ulaştı. Ödülü onaylayabilirsiniz!`
+                    : `${student.adSoyad} haftalık ${haftalikHedefDk} dk hedefine ulaştı; ödül teslimi için önce sözleşmenin ortak (veli + öğrenci) onayını tamamlayın.`}
                 </span>
               </span>
             </div>
@@ -2403,10 +2455,14 @@ function ParentStudentCard({
                     variant="emerald"
                     size="md"
                     disabled={
-                      isDeliveringReward || student.toplamOdakDakika < haftalikHedefDk
+                      isDeliveringReward ||
+                      !isContractMutuallyApproved ||
+                      student.toplamOdakDakika < haftalikHedefDk
                     }
                     title={
-                      student.toplamOdakDakika < haftalikHedefDk
+                      !isContractMutuallyApproved
+                        ? 'Ödül teslimi için önce sözleşmenin hem veli hem öğrenci tarafından onaylanması gerekir'
+                        : student.toplamOdakDakika < haftalikHedefDk
                         ? `Öğrenci hedefi (%${haftalikTamamlanmaPct}) henüz %100'e ulaşmadı`
                         : 'Haftalık ödülü onayla ve öğrenciye bildir'
                     }

@@ -1,12 +1,20 @@
 // supabase/functions/ai-parent-digest/index.ts
 // Produces a non-judgmental weekly parent trust digest with 3 positive highlights, 1 energy note, and 1 conversation starter.
 
-import { callGeminiJson, corsHeaders, edgeErrorResponse, jsonResponse } from '../_shared/gemini.ts';
+import {
+  callGeminiJson,
+  corsHeaders,
+  edgeErrorResponse,
+  jsonResponse,
+  requireAuthenticatedEdgePost,
+} from '../_shared/gemini.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  const authError = await requireAuthenticatedEdgePost(req);
+  if (authError) return authError;
 
   try {
     const body = (await req.json()) as {

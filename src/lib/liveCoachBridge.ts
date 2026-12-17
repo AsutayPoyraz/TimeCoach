@@ -25,6 +25,7 @@ import {
 } from '../db/studyRepository.ts';
 import { getSupabaseAdmin, verifySupabaseAccessToken } from './supabase-admin.ts';
 import { checkAndIncrementDailyLimit } from './aiProviders.ts';
+import { verifyLiveSessionToken } from './liveToken.ts';
 import { DEFAULT_AVAILABILITY, createDemoState } from '../utils/demoSeed.ts';
 import {
   buildGemmaVoiceSystemInstruction,
@@ -309,6 +310,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
 
     const url = new URL(req.url || '/ws/live', 'http://localhost');
     const token = url.searchParams.get('token')?.trim() || null;
+    const liveToken = url.searchParams.get('liveToken')?.trim() || null;
     const demoFlag = url.searchParams.get('demo') === '1';
 
     try {
@@ -334,11 +336,20 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
           sessions: workspace.sessions.map(serializeDbSession),
         };
       } else if (demoFlag) {
+        const verifiedLiveToken = verifyLiveSessionToken(liveToken);
+        if (!verifiedLiveToken || !verifiedLiveToken.scope.startsWith('demo:')) {
+          sendJson(clientWs, {
+            type: 'live:error',
+            message: 'Canlı sesli koç oturum anahtarı eksik veya süresi dolmuş.',
+          });
+          clientWs.close(1008, 'Unauthorized');
+          return;
+        }
         isDemo = true;
       } else {
         sendJson(clientWs, {
           type: 'live:error',
-          message: 'Canlı sesli koç için geçerli oturum veya demo modu gereklidir.',
+          message: 'Canlı sesli koç için geçerli oturum veya imzalı oturum belirteci gereklidir.',
         });
         clientWs.close(1008, 'Unauthorized');
         return;
@@ -801,10 +812,14 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
                     }
                   }
 
-                  if (liveSession && responses.length > 0) {
-                    liveSession.sendToolResponse({
-                      functionResponses: responses,
-                    });
+                  if (liveSession && !isClosed && responses.length > 0) {
+                    try {
+                      liveSession.sendToolResponse({
+                        functionResponses: responses,
+                      });
+                    } catch {
+                      // oturum tam bu sırada kapanmış olabilir
+                    }
                   }
                 })();
               }
@@ -856,12 +871,24 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
           text?: string;
           liveModel?: string;
           voiceName?: string;
+          liveToken?: string;
           userApiKey?: string;
           demoApiKey?: string;
           snapshot?: Partial<LiveCoachSnapshot>;
         };
 
         if (msg.type === 'session:start') {
+          if (isDemo && msg.liveToken) {
+            const checked = verifyLiveSessionToken(msg.liveToken);
+            if (!checked || !checked.scope.startsWith('demo:')) {
+              sendJson(clientWs, {
+                type: 'live:error',
+                message: 'Canlı sesli koç oturum anahtarı geçersiz veya süresi dolmuş.',
+              });
+              clientWs.close(1008, 'Unauthorized');
+              return;
+            }
+          }
           void startGeminiLiveSession({
             liveModel: msg.liveModel,
             voiceName: msg.voiceName,

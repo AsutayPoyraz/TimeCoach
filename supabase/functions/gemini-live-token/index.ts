@@ -7,11 +7,16 @@ import {
   corsHeaders,
   extractUserAiCredentials,
   jsonResponse,
+  requireAuthenticatedEdgePost,
 } from '../_shared/gemini.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
+  }
+  const authError = await requireAuthenticatedEdgePost(req);
+  if (authError) {
+    return authError;
   }
 
   try {
@@ -35,16 +40,12 @@ Deno.serve(async (req: Request) => {
     const voiceName = body.voiceName?.trim() || 'Zephyr';
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
-    // Kullanıcının kendi Gemini API anahtarı ile doğrudan Gemini Live (v1beta BidiGenerateContent) WebSocket adresi
-    const directWsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(
-      creds.apiKey
-    )}`;
+    const directWsBaseUrl =
+      'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 
     return jsonResponse({
       token: 'byok-direct-session',
-      directWsUrl,
-      wsUrl: directWsUrl,
-      signedUrl: directWsUrl,
+      directWsBaseUrl,
       model,
       voiceName,
       expiresAt,

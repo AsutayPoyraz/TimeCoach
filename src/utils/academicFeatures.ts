@@ -386,6 +386,81 @@ export function summarizeTrialExams(exams: TrialExamRecord[]): TrialExamSummary 
   };
 }
 
+const DEFAULT_MAX_QUESTIONS_BY_TYPE: Record<TrialExamType, Record<string, number>> = {
+  TYT: {
+    'türkçe': 40,
+    'sosyal bilimler': 20,
+    'matematik': 40,
+    'fen bilimleri': 20,
+    'fizik': 20,
+    'kimya': 20,
+    'biyoloji': 20,
+  },
+  AYT: {
+    'matematik': 40,
+    'fizik': 14,
+    'kimya': 13,
+    'biyoloji': 13,
+    'edebiyat': 24,
+    'tarih-1': 10,
+    'tarih': 10,
+    'coğrafya-1': 6,
+    'coğrafya': 6,
+  },
+  LGS: {
+    'türkçe': 20,
+    'matematik': 20,
+    'fen bilimleri': 20,
+    't.c. inkılap': 10,
+    'inkılap tarihi': 10,
+    'din kültürü': 10,
+    'yabancı dil': 10,
+    'ingilizce': 10,
+  },
+  'Okul Denemesi': {},
+};
+
+export function getTrialExamRowMaxQuestions(sinavTipi: TrialExamType, dersAdi: string): number {
+  const norm = dersAdi.trim().toLocaleLowerCase('tr-TR');
+  const tplMatch = EXAM_ROW_TEMPLATES.find((t) => t.sinavTipi === sinavTipi)?.rows.find(
+    (r) => r.dersAdi.toLocaleLowerCase('tr-TR') === norm
+  );
+  if (tplMatch) return tplMatch.maxSoru;
+  const fallback = DEFAULT_MAX_QUESTIONS_BY_TYPE[sinavTipi]?.[norm];
+  if (fallback) return fallback;
+  return 120;
+}
+
+export function validateTrialExamRows(
+  sinavTipi: TrialExamType,
+  rows: Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>
+): { ok: boolean; error?: string } {
+  for (const r of rows) {
+    if (
+      !Number.isFinite(r.dogru) ||
+      !Number.isFinite(r.yanlis) ||
+      !Number.isFinite(r.bos) ||
+      r.dogru < 0 ||
+      r.yanlis < 0 ||
+      r.bos < 0
+    ) {
+      return {
+        ok: false,
+        error: `${r.dersAdi} satırında Doğru, Yanlış ve Boş sayıları 0 veya daha büyük olmalıdır.`,
+      };
+    }
+    const maxSoru = getTrialExamRowMaxQuestions(sinavTipi, r.dersAdi);
+    const sum = r.dogru + r.yanlis + r.bos;
+    if (sum > maxSoru) {
+      return {
+        ok: false,
+        error: `${r.dersAdi} satırında Doğru + Yanlış + Boş toplamı (${sum}) ${sinavTipi} ders üst sınırını (${maxSoru} soru) aşamaz.`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
 export function createMistakeCard(params: {
   id: string;
   dersAdi: string;

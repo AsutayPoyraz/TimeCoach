@@ -1,12 +1,20 @@
 // supabase/functions/ai-rescue-week/index.ts
 // Dynamically reschedules missed study blocks with 70% compression and +60 min/day cognitive load cap.
 
-import { callGeminiJson, corsHeaders, edgeErrorResponse, jsonResponse } from '../_shared/gemini.ts';
+import {
+  callGeminiJson,
+  corsHeaders,
+  edgeErrorResponse,
+  jsonResponse,
+  requireAuthenticatedEdgePost,
+} from '../_shared/gemini.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  const authError = await requireAuthenticatedEdgePost(req);
+  if (authError) return authError;
 
   try {
     const body = (await req.json()) as {

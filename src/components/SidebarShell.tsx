@@ -436,6 +436,12 @@ export function SidebarShell({
           window.clearTimeout(holdTimerRef.current);
           holdTimerRef.current = null;
         }
+        // Mobilde basılı tutma başlamadan kaydırma yapılıyorsa doğal dikey scroll'a izin ver
+        if (ev.pointerType === 'touch' && !g.didHold) {
+          gestureRef.current = null;
+          cleanupListeners();
+          return;
+        }
         g.didDrag = true;
         setScrubTarget(targetSide);
         setIsNavScrubbing(true);
@@ -627,7 +633,9 @@ export function SidebarShell({
             onContextMenu={(e) => e.preventDefault()}
             data-nav-scrubbing={scrubActiveHere ? 'true' : 'false'}
             aria-label="Ana gezinme"
-            className="relative space-y-0.5 px-3 py-2 touch-none select-none [-webkit-touch-callout:none]"
+            className={`relative space-y-0.5 px-3 py-2 select-none [-webkit-touch-callout:none] ${
+              scrubActiveHere ? 'touch-none' : 'touch-pan-y'
+            }`}
           >
             {scrubActiveHere && (
               <motion.span

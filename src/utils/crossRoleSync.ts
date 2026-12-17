@@ -781,6 +781,7 @@ function computeStatsForUserIds(
   }
 
   let totalBlocks = 0;
+  let totalCompletedBlocks = 0;
   let totalCompletedSessions = 0;
   let totalFocusMins = 0;
   let totalWarnings = 0;
@@ -797,7 +798,7 @@ function computeStatsForUserIds(
       const cur = subjectStats.get(blk.dersAdi) ?? { blokSayisi: 0, tamamlananSayisi: 0 };
       cur.blokSayisi += 1;
       if (blk.durum === 'tamamlandi') {
-        cur.tamamlananSayisi += 1;
+        totalCompletedBlocks += 1;
       }
       subjectStats.set(blk.dersAdi, cur);
     }
@@ -805,20 +806,14 @@ function computeStatsForUserIds(
     for (const sess of sessions) {
       totalFocusMins += Math.max(0, sess.gerceklesenSure || 0);
       totalWarnings += Math.max(0, sess.engellenenUygulamaSayisi || 0);
-      const subj = subjectByBlockId.get(sess.blockId);
-      if (subj) {
-        const cur = subjectStats.get(subj);
-        if (cur) {
-          cur.blokSayisi = Math.max(cur.blokSayisi, cur.tamamlananSayisi);
-        }
-      }
+      const subj = sess.dersAdi || subjectByBlockId.get(sess.blockId) || 'Diğer';
+      const cur = subjectStats.get(subj) ?? { blokSayisi: 0, tamamlananSayisi: 0 };
+      cur.tamamlananSayisi += 1;
+      cur.blokSayisi = Math.max(cur.blokSayisi, cur.tamamlananSayisi);
+      subjectStats.set(subj, cur);
     }
   }
 
-  const totalCompletedBlocks = Array.from(subjectStats.values()).reduce(
-    (sum, s) => sum + s.tamamlananSayisi,
-    0
-  );
   const avgCompletion =
     totalBlocks > 0
       ? Math.min(100, Math.round((Math.max(totalCompletedSessions, totalCompletedBlocks) / totalBlocks) * 100))

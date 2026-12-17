@@ -3,11 +3,20 @@
 
 import { eq } from 'drizzle-orm';
 import { db } from './index.ts';
-import { users, type WeeklyAvailability } from './schema.ts';
+import {
+  focusSessions,
+  grupUyeleri,
+  sinifGruplari,
+  studyBlocks,
+  users,
+  veliOgrenciBaglantilari,
+  type WeeklyAvailability,
+} from './schema.ts';
 import { DEFAULT_AVAILABILITY } from '../utils/demoSeed.ts';
 import type { UserRole } from '../types/timecoach.ts';
 
 const VALID_ROLES: UserRole[] = ['ogrenci', 'veli', 'ogretmen'];
+const INITIAL_ROLE_RACE_WINDOW_MS = 10 * 60 * 1000;
 
 export async function getOrCreateUser(
   uid: string,
@@ -27,7 +36,56 @@ export async function getOrCreateUser(
       .limit(1);
 
     if (existing.length > 0) {
-      return existing[0];
+      const current = existing[0];
+      const requestedRole =
+        options?.rol && VALID_ROLES.includes(options.rol) ? options.rol : null;
+
+      if (
+        requestedRole &&
+        requestedRole !== current.rol &&
+        current.rol === 'ogrenci'
+      ) {
+        const createdAtMs = current.createdAt ? new Date(current.createdAt).getTime() : 0;
+        const withinRaceWindow =
+          Number.isFinite(createdAtMs) &&
+          Date.now() - createdAtMs <= INITIAL_ROLE_RACE_WINDOW_MS;
+
+        if (withinRaceWindow) {
+          const [blocks, sessions, studentLinks, groupMemberships, teacherGroups] =
+            await Promise.all([
+              db.select({ id: studyBlocks.blockId }).from(studyBlocks).where(eq(studyBlocks.userId, current.id)).limit(1),
+              db.select({ id: focusSessions.sessionId }).from(focusSessions).where(eq(focusSessions.userId, current.id)).limit(1),
+              db.select({ id: veliOgrenciBaglantilari.baglantiId }).from(veliOgrenciBaglantilari).where(eq(veliOgrenciBaglantilari.ogrenciUserId, current.id)).limit(1),
+              db.select({ id: grupUyeleri.id }).from(grupUyeleri).where(eq(grupUyeleri.ogrenciUserId, current.id)).limit(1),
+              db.select({ id: sinifGruplari.grupId }).from(sinifGruplari).where(eq(sinifGruplari.ogretmenUserId, current.id)).limit(1),
+            ]);
+
+          const hasNoWorkspaceData =
+            blocks.length === 0 &&
+            sessions.length === 0 &&
+            studentLinks.length === 0 &&
+            groupMemberships.length === 0 &&
+            teacherGroups.length === 0;
+
+          if (hasNoWorkspaceData) {
+            const updatedRows = await db
+              .update(users)
+              .set({
+                rol: requestedRole,
+                ...(options?.adSoyad?.trim() ? { adSoyad: options.adSoyad.trim() } : {}),
+                ...(options?.sinifDuzeyi?.trim() ? { sinifDuzeyi: options.sinifDuzeyi.trim() } : {}),
+                ...(options?.telefon?.trim() ? { telefon: options.telefon.trim() } : {}),
+              })
+              .where(eq(users.id, current.id))
+              .returning();
+            if (updatedRows[0]) {
+              return updatedRows[0];
+            }
+          }
+        }
+      }
+
+      return current;
     }
 
     const fallbackName = options?.adSoyad?.trim() || email.split('@')[0] || 'Kullanıcı';

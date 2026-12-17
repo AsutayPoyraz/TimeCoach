@@ -446,7 +446,7 @@ export function AuthScreen({
                       <input
                         id="reset-email"
                         type="email"
-                        value={resetEmail || email}
+                        value={resetEmail}
                         onChange={(e) => {
                           setResetEmail(e.target.value);
                           clearAuthMessages();

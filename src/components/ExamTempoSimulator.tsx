@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { MistakeCard } from '../types/timecoach';
 import {
+  buildEarlyFinishEvaluationInput,
   buildTempoDeckFromMistakeCards,
   evaluateTempoSimulation,
   readExamTempoHistory,
@@ -106,25 +107,40 @@ export function ExamTempoSimulator({
 
   const finalizeRun = (
     runDeck: TempoQuestionItem[],
-    finalAnswers: Record<string, TempoAnswerRecord>
+    finalAnswers: Record<string, TempoAnswerRecord>,
+    options?: { earlyFinish?: boolean }
   ) => {
-    const list: TempoAnswerRecord[] = runDeck.map((q) => {
-      const existing = finalAnswers[q.id];
-      if (existing) return existing;
-      return {
-        questionId: q.id,
-        dersAdi: q.dersAdi,
-        selectedIndex: null,
-        isCorrect: false,
-        elapsedSec: Math.max(1, elapsedByQuestion[q.id] ?? 1),
-        recommendedSec: q.recommendedSec,
-        touredOut: Boolean(touredIds[q.id]),
-        tourSolved: touredIds[q.id] ? 2 : 1,
-      };
-    });
+    const evalInput = options?.earlyFinish
+      ? buildEarlyFinishEvaluationInput({
+          deck: runDeck,
+          answers: finalAnswers,
+          elapsedByQuestion,
+          touredIds,
+          currentQuestionId,
+          questionElapsedSec,
+          currentTour,
+        })
+      : {
+          evaluatedDeck: runDeck,
+          answers: runDeck.map((q) => {
+            const existing = finalAnswers[q.id];
+            if (existing) return existing;
+            return {
+              questionId: q.id,
+              dersAdi: q.dersAdi,
+              selectedIndex: null,
+              isCorrect: false,
+              elapsedSec: Math.max(1, elapsedByQuestion[q.id] ?? 1),
+              recommendedSec: q.recommendedSec,
+              touredOut: Boolean(touredIds[q.id]),
+              tourSolved: touredIds[q.id] ? 2 : 1,
+            };
+          }),
+        };
+
     const session = evaluateTempoSimulation({
-      deck: runDeck,
-      answers: list,
+      deck: evalInput.evaluatedDeck,
+      answers: evalInput.answers,
       subjectFilter,
     });
     const nextHistory = saveExamTempoSession(userUid, session);
@@ -277,7 +293,7 @@ export function ExamTempoSimulator({
           <GlassActionButton
             variant="secondary"
             size="sm"
-            onClick={() => finalizeRun(deck, answers)}
+            onClick={() => finalizeRun(deck, answers, { earlyFinish: true })}
           >
             Provayı Bitir
           </GlassActionButton>

@@ -136,6 +136,50 @@ export function buildByokHeaders(
 
 export const V2_DATA_UPDATED_EVENT = 'timecoach-v2-data-updated';
 
+const DEMO_WORLD_ID_STORAGE_KEY = 'timecoach_demo_world_id_v1';
+let inMemoryDemoWorldId: string | null = null;
+
+export function getDemoWorldClientId(): string {
+  const validPattern = /^[a-zA-Z0-9_-]{16,64}$/;
+  if (typeof window !== 'undefined') {
+    try {
+      const urlId = new URLSearchParams(window.location.search).get('demoWorld')?.trim();
+      if (urlId && validPattern.test(urlId)) {
+        window.localStorage.setItem(DEMO_WORLD_ID_STORAGE_KEY, urlId);
+        inMemoryDemoWorldId = urlId;
+        return urlId;
+      }
+    } catch {
+      // yoksay
+    }
+    try {
+      const stored = window.localStorage.getItem(DEMO_WORLD_ID_STORAGE_KEY)?.trim();
+      if (stored && validPattern.test(stored)) {
+        inMemoryDemoWorldId = stored;
+        return stored;
+      }
+    } catch {
+      // yoksay
+    }
+  }
+  if (inMemoryDemoWorldId && validPattern.test(inMemoryDemoWorldId)) {
+    return inMemoryDemoWorldId;
+  }
+  const generated =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `dw_${crypto.randomUUID().replace(/-/g, '')}`
+      : `dw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}${Math.random().toString(36).slice(2, 10)}`;
+  inMemoryDemoWorldId = generated;
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(DEMO_WORLD_ID_STORAGE_KEY, generated);
+    } catch {
+      // yoksay
+    }
+  }
+  return generated;
+}
+
 const V2_STORAGE_KEYS = {
   distractions: 'timecoach_v2_distractions_v1',
   rewards: 'timecoach_v2_rewards_v1',
@@ -147,6 +191,21 @@ const V2_STORAGE_KEYS = {
   microLogs: 'timecoach_v2_micro_logs_v1',
   demoInvitesV2: 'timecoach_v2_parent_invites_v1',
 } as const;
+
+let activeV2Scope: string | null = null;
+
+export function setV2StorageScope(scope: string | null): void {
+  const clean = typeof scope === 'string' ? scope.trim() : '';
+  activeV2Scope = clean || null;
+}
+
+function scopedV2Key(baseKey: string): string {
+  if (activeV2Scope && activeV2Scope !== 'demo') {
+    const safeScope = activeV2Scope.replace(/[^a-zA-Z0-9_-]/g, '_');
+    return `${baseKey}__${safeScope}`;
+  }
+  return baseKey;
+}
 
 async function getOptionalSupabaseBearerHeader(): Promise<Record<string, string>> {
   if (!supabase) return {};
@@ -193,11 +252,14 @@ async function invokeAiBackend<T extends Record<string, unknown>>(
 
   try {
     const authHeader = await getOptionalSupabaseBearerHeader();
+    const callerHeaders: Record<string, string> = authHeader.Authorization
+      ? authHeader
+      : { 'x-demo-world-id': getDemoWorldClientId() };
     const res = await fetch(expressPath, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...authHeader,
+        ...callerHeaders,
         ...byokHeaders,
       },
       body: JSON.stringify(body),
@@ -472,8 +534,9 @@ export interface LiveTokenResponse {
   expiresAt: string;
   model: string;
   wsUrl: string;
-  directWsUrl?: string;
-  mode?: 'byok_direct' | 'bridge';
+  directWsUrl?: string | null;
+  directWsBaseUrl?: string | null;
+  mode?: 'byok_direct' | 'bridge' | 'byok_missing';
   serverGeminiConfigured: boolean;
   userApiKeyConfigured?: boolean;
   warning?: string;
@@ -509,7 +572,7 @@ export async function fetchLiveVoiceToken(
           headers: byokHeaders,
         }
       );
-      if (!error && data?.directWsUrl) {
+      if (!error && data && (data.mode === 'byok_direct' || data.directWsBaseUrl || data.directWsUrl)) {
         return data;
       }
     } catch {
@@ -518,11 +581,14 @@ export async function fetchLiveVoiceToken(
   }
   try {
     const authHeader = await getOptionalSupabaseBearerHeader();
+    const callerHeaders: Record<string, string> = authHeader.Authorization
+      ? authHeader
+      : { 'x-demo-world-id': getDemoWorldClientId() };
     const res = await fetch('/api/v2/live-token', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...authHeader,
+        ...callerHeaders,
         ...byokHeaders,
       },
       body: JSON.stringify(payload),
@@ -720,8 +786,9 @@ function setRawV2Item(key: string, serialized: string, dispatchEvent = true): bo
 }
 
 function readJson<T>(key: string, fallback: T): T {
+  const targetKey = scopedV2Key(key);
   try {
-    const raw = getRawV2Item(key);
+    const raw = getRawV2Item(targetKey);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -730,8 +797,9 @@ function readJson<T>(key: string, fallback: T): T {
 }
 
 function writeJson<T>(key: string, value: T, notifyServer = false): T {
+  const targetKey = scopedV2Key(key);
   const serialized = JSON.stringify(value);
-  setRawV2Item(key, serialized, true);
+  setRawV2Item(targetKey, serialized, true);
   if (notifyServer && v2MutationListener) {
     try {
       v2MutationListener(extractV2Snapshot());
@@ -757,27 +825,27 @@ export function hydrateV2FromServer(snapshot: Partial<V2SyncedState> | null | un
   if (!snapshot || typeof snapshot !== 'object') return false;
   let anyChanged = false;
   if (Array.isArray(snapshot.rewards)) {
-    if (setRawV2Item(V2_STORAGE_KEYS.rewards, JSON.stringify(snapshot.rewards), false)) {
+    if (setRawV2Item(scopedV2Key(V2_STORAGE_KEYS.rewards), JSON.stringify(snapshot.rewards), false)) {
       anyChanged = true;
     }
   }
   if (Array.isArray(snapshot.cheers)) {
-    if (setRawV2Item(V2_STORAGE_KEYS.cheers, JSON.stringify(snapshot.cheers), false)) {
+    if (setRawV2Item(scopedV2Key(V2_STORAGE_KEYS.cheers), JSON.stringify(snapshot.cheers), false)) {
       anyChanged = true;
     }
   }
   if (snapshot.xpLedger && typeof snapshot.xpLedger === 'object' && !Array.isArray(snapshot.xpLedger)) {
-    if (setRawV2Item(V2_STORAGE_KEYS.xpLedger, JSON.stringify(snapshot.xpLedger), false)) {
+    if (setRawV2Item(scopedV2Key(V2_STORAGE_KEYS.xpLedger), JSON.stringify(snapshot.xpLedger), false)) {
       anyChanged = true;
     }
   }
   if (Array.isArray(snapshot.distractions)) {
-    if (setRawV2Item(V2_STORAGE_KEYS.distractions, JSON.stringify(snapshot.distractions), false)) {
+    if (setRawV2Item(scopedV2Key(V2_STORAGE_KEYS.distractions), JSON.stringify(snapshot.distractions), false)) {
       anyChanged = true;
     }
   }
   if (snapshot.parentDigest !== undefined) {
-    if (setRawV2Item(V2_STORAGE_KEYS.digest, JSON.stringify(snapshot.parentDigest), false)) {
+    if (setRawV2Item(scopedV2Key(V2_STORAGE_KEYS.digest), JSON.stringify(snapshot.parentDigest), false)) {
       anyChanged = true;
     }
   }
@@ -792,16 +860,14 @@ export function hydrateV2FromServer(snapshot: Partial<V2SyncedState> | null | un
 }
 
 export function clearV2LocalStorage(): void {
-  const keys = [
-    V2_STORAGE_KEYS.distractions,
-    V2_STORAGE_KEYS.rewards,
-    V2_STORAGE_KEYS.cheers,
-    V2_STORAGE_KEYS.digest,
-    V2_STORAGE_KEYS.xpLedger,
-    V2_STORAGE_KEYS.microLogs,
-    V2_STORAGE_KEYS.demoInvitesV2,
-  ];
-  for (const key of keys) {
+  const keysToDelete = new Set<string>();
+  for (const baseKey of Object.values(V2_STORAGE_KEYS)) {
+    keysToDelete.add(scopedV2Key(baseKey));
+    if (!activeV2Scope || activeV2Scope === 'demo') {
+      keysToDelete.add(baseKey);
+    }
+  }
+  for (const key of keysToDelete) {
     memoryFallbackStore.delete(key);
     if (typeof window !== 'undefined') {
       try {
@@ -893,12 +959,19 @@ const DEFAULT_REWARDS: FamilyRewardItem[] = [
   },
 ];
 
-export function listFamilyRewards(): FamilyRewardItem[] {
+export function listFamilyRewards(studentId?: string | number): FamilyRewardItem[] {
   const items = readJson<FamilyRewardItem[] | null>(V2_STORAGE_KEYS.rewards, null);
-  if (!items) {
-    return writeJson(V2_STORAGE_KEYS.rewards, DEFAULT_REWARDS, false);
+  const resolved = items ?? writeJson(V2_STORAGE_KEYS.rewards, DEFAULT_REWARDS, false);
+  if (studentId === undefined || studentId === null || studentId === '') {
+    return resolved;
   }
-  return items;
+  const target = String(studentId);
+  const matching = resolved.filter((item) => String(item.studentId) === target);
+  if (matching.length > 0) {
+    return matching;
+  }
+  const hasOnlySeedDefaults = resolved.every((item) => item.id === 'rew-1' || item.id === 'rew-2');
+  return hasOnlySeedDefaults ? resolved.map((item) => ({ ...item, studentId })) : [];
 }
 
 export function createFamilyReward(input: {
@@ -930,8 +1003,13 @@ export function updateFamilyRewardStatus(
 }
 
 // Parent Cheers
-export function listParentCheers(): ParentCheerBadge[] {
-  return readJson<ParentCheerBadge[]>(V2_STORAGE_KEYS.cheers, []);
+export function listParentCheers(studentId?: string | number): ParentCheerBadge[] {
+  const all = readJson<ParentCheerBadge[]>(V2_STORAGE_KEYS.cheers, []);
+  if (studentId === undefined || studentId === null || studentId === '') {
+    return all;
+  }
+  const target = String(studentId);
+  return all.filter((c) => String(c.studentId) === target);
 }
 
 export function sendParentCheer(input: {

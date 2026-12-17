@@ -13,29 +13,34 @@ import { GlassActionButton } from './GlassMotionControls';
 
 interface RewardProgressWalletProps {
   xpTotal: number;
+  studentId?: string | number;
   compact?: boolean;
 }
 
 export function RewardProgressWallet({
   xpTotal,
+  studentId,
   compact = false,
 }: RewardProgressWalletProps) {
-  const [rewards, setRewards] = useState<FamilyRewardItem[]>(() => listFamilyRewards());
+  const [rewards, setRewards] = useState<FamilyRewardItem[]>(() =>
+    listFamilyRewards(studentId)
+  );
   const [expanded, setExpanded] = useState(!compact);
 
   useEffect(() => {
-    const syncRewards = () => setRewards(listFamilyRewards());
+    setRewards(listFamilyRewards(studentId));
+    const syncRewards = () => setRewards(listFamilyRewards(studentId));
     window.addEventListener(V2_DATA_UPDATED_EVENT, syncRewards);
     window.addEventListener('storage', syncRewards);
     return () => {
       window.removeEventListener(V2_DATA_UPDATED_EVENT, syncRewards);
       window.removeEventListener('storage', syncRewards);
     };
-  }, []);
+  }, [studentId]);
 
   const handleClaim = (rewardId: string) => {
-    const updated = updateFamilyRewardStatus(rewardId, 'claimed');
-    setRewards(updated);
+    updateFamilyRewardStatus(rewardId, 'claimed');
+    setRewards(listFamilyRewards(studentId));
   };
 
   const nextReward =

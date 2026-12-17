@@ -91,6 +91,8 @@ function AppContent() {
     parentInvite,
     approvedParents,
     linkedStudents,
+    selectedParentStudentId,
+    setSelectedParentStudentId,
     teacherStats,
     teacherMicroInterventions,
     guideMessages,
@@ -454,7 +456,9 @@ function AppContent() {
 
   // Tanımsız rotalar için özel 404 Sayfası
   if (parsedRoute.kind === 'not_found') {
-    const returnPath = authMode === 'unauthenticated' || !profile ? '/giris' : '/program';
+    const defaultScreen = profile ? getDefaultScreenForRole(profile.rol) : 'planner';
+    const returnPath =
+      authMode === 'unauthenticated' || !profile ? '/giris' : getPathForScreen(defaultScreen);
     return (
       <div
         className={`min-h-screen flex flex-col transition-colors ${
@@ -467,7 +471,7 @@ function AppContent() {
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 py-3.5">
             <GlassInteractiveButton
               onClick={() => {
-                setCurrentScreen(profile ? getDefaultScreenForRole(profile.rol) : 'planner');
+                setCurrentScreen(defaultScreen);
                 navigateToPath(returnPath);
               }}
               contentClassName="relative z-10 flex items-center"
@@ -509,7 +513,7 @@ function AppContent() {
                   size="lg"
                   onClick={() => {
                     clearAllNotifications();
-                    setCurrentScreen(profile ? getDefaultScreenForRole(profile.rol) : 'planner');
+                    setCurrentScreen(defaultScreen);
                     navigateToPath(returnPath);
                   }}
                 >
@@ -572,14 +576,18 @@ function AppContent() {
   };
 
   const handleAddCurriculumTopicBlock = async (dersAdi: string, topic: string) => {
-    const start = new Date();
-    start.setDate(start.getDate() + 1);
-    start.setHours(17, 0, 0, 0);
+    const sureDk = profile.oturumSuresiDk || 50;
+    const start = pickNextOpenStudySlot({
+      existingBlocks: blocks,
+      durationDk: sureDk,
+      dayOffset: 1,
+      preferredStartHour: 17,
+    });
     await addStudyBlock({
       dersAdi,
       konuNotu: `Müfredat Konusu: ${topic}`,
       baslangicZamani: start.toISOString(),
-      sureDk: profile.oturumSuresiDk || 50,
+      sureDk,
       molaDk: profile.molaSuresiDk || 10,
     });
   };
@@ -702,6 +710,8 @@ function AppContent() {
                   authMode={authMode}
                   activeSection={parentSection}
                   linkedStudents={linkedStudents}
+                  selectedStudentId={selectedParentStudentId}
+                  onSelectStudentId={setSelectedParentStudentId}
                   pendingFocusApprovals={pendingFocusApprovals}
                   approvalHistory={approvalHistory}
                   parentTeacherMessages={parentTeacherMessages}

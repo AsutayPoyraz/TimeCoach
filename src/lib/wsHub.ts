@@ -58,7 +58,10 @@ export function attachWebSocketHub(
       }
 
       const verified = await verifySupabaseAccessToken(token);
-      const user = await getOrCreateUser(verified.uid, verified.email);
+      const user = await getOrCreateUser(verified.uid, verified.email, {
+        adSoyad: verified.name,
+        rol: verified.rol,
+      });
       ws.userId = user.id;
       ws.isAlive = true;
 

@@ -9,8 +9,7 @@ let ephemeralKey: Buffer | null = null;
 function getEncryptionKey(): Buffer {
   const secret =
     process.env.API_KEY_ENCRYPTION_SECRET?.trim() ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    process.env.DATABASE_URL?.trim();
+    process.env.SESSION_SECRET?.trim();
   if (secret && secret.length >= 8) {
     return createHash('sha256').update(`timecoach-aes:${secret}`).digest();
   }

@@ -204,11 +204,19 @@ export function FocusModeView({
 
   const needsParentApproval = hasLinkedParent && requireParentFocusApproval;
 
+  const isOledFullscreenRef = useRef(false);
+  isOledFullscreenRef.current = isOledFullscreen;
+  const setThemeModeRef = useRef(setThemeMode);
+  setThemeModeRef.current = setThemeMode;
+
   const lockdownBridge = useFocusLockdownBridge({
     isRunning,
     sessionId: String(selectedBlock?.blockId ?? 'default'),
     blockedSites,
     onDistractionLogged: (ev) => {
+      if (ev.source === 'visibility_api' || ev.source === 'extension') {
+        setDistractionCount((c) => c + 1);
+      }
       const timeStr = formatTimeWithSeconds24h(Date.now());
       setWarnings((prev) => [
         {
@@ -277,15 +285,15 @@ export function FocusModeView({
     waitingCompletionApproval && approvalRemainingMs <= 0
   );
 
-  // Aktif tamamlama onay isteğini takip et (veli diğer sekmeden yanıtladığında yakalamak için)
+  // Aktif onay isteğini takip et (veli diğer sekmeden yanıtladığında yakalamak için)
   useEffect(() => {
-    if (waitingCompletionApproval) {
+    if (waitingParentApproval) {
       trackedApprovalRef.current = {
-        istekId: waitingCompletionApproval.istekId,
-        dersAdi: waitingCompletionApproval.dersAdi || selectedBlock?.dersAdi || 'Odak Oturumu',
+        istekId: waitingParentApproval.istekId,
+        dersAdi: waitingParentApproval.dersAdi || selectedBlock?.dersAdi || 'Odak Oturumu',
       };
     }
-  }, [waitingCompletionApproval, selectedBlock?.dersAdi]);
+  }, [waitingParentApproval, selectedBlock?.dersAdi]);
 
   // 5 dakikalık geri sayımı saniyede bir güncelle; süre dolunca doğrulama sorularını aç
   useEffect(() => {
@@ -398,10 +406,18 @@ export function FocusModeView({
     }
   }, [isRunning, previewAudio, selectedSound]);
 
-  // Bileşen kapanırken ses motorunu temizle
+  // Bileşen kapanırken ses motorunu ve OLED tam ekran temasını temizle
   useEffect(() => {
     return () => {
       focusSoundEngine.stop();
+      if (isOledFullscreenRef.current) {
+        const restored =
+          prevThemeBeforeOledRef.current === 'oled' ? 'dark' : prevThemeBeforeOledRef.current;
+        setThemeModeRef.current(restored);
+        if (document.fullscreenElement && document.exitFullscreen) {
+          void document.exitFullscreen().catch(() => undefined);
+        }
+      }
     };
   }, []);
 
@@ -440,8 +456,15 @@ export function FocusModeView({
         dersAdi: completedSubject,
         molaVerilenDk: collectTotalPausedMinutes(),
         ...outcome,
+        completed: true,
+        requireParentApproval: needsParentApproval,
       }).then((res) => {
-        if (!res || res.status === 'saved') {
+        if (res?.approvalRequest) {
+          trackedApprovalRef.current = {
+            istekId: res.approvalRequest.istekId,
+            dersAdi: completedSubject,
+          };
+        } else if (!res || res.status === 'saved') {
           setBreakSubjectName(completedSubject);
           setShowSmartBreak(true);
         }
@@ -451,45 +474,46 @@ export function FocusModeView({
     collectTotalPausedMinutes,
     distractionCount,
     isRunning,
+    needsParentApproval,
     onSessionSaved,
     proofLockEnabled,
     remainingSeconds,
     selectedBlock,
   ]);
 
-  // Gerçek tarayıcı sekme değişimi (visibilitychange) ve pencere odak kaybı (blur) dinleyicisi
+  // Tarayıcı pencere odak kaybı (blur) dinleyicisi (visibilitychange useFocusLockdownBridge ile tek merkezden sayılır)
+  const hasModalOpen =
+    showEarlyStopModal || showProofQuiz || showMiniQuiz || showMicroStart || showSmartBreak;
+
   useEffect(() => {
-    if (!isRunning) return;
+    if (!isRunning || hasModalOpen) return;
 
-    const recordWarning = (reason: string) => {
-      const now = Date.now();
-      if (now - lastBlurTimestampRef.current < 600) return;
-      lastBlurTimestampRef.current = now;
-
-      const timeStr = formatTimeWithSeconds24h(now);
-
-      setDistractionCount((c) => c + 1);
-      setWarnings((prev) => [{ id: now, time: timeStr, reason }, ...prev.slice(0, 4)]);
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.hidden || document.visibilityState === 'hidden') {
-        recordWarning('Başka sekmeye veya uygulamaya geçildi (visibilitychange)');
-      }
-    };
-
+    let blurTimer: number | null = null;
     const handleWindowBlur = () => {
-      recordWarning('Tarayıcı penceresi odak kaybetti');
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(() => {
+        blurTimer = null;
+        if (document.hidden || document.hasFocus()) return;
+        const now = Date.now();
+        if (now - lastBlurTimestampRef.current < 1200) return;
+        lastBlurTimestampRef.current = now;
+
+        const timeStr = formatTimeWithSeconds24h(now);
+        setDistractionCount((c) => c + 1);
+        setWarnings((prev) => [
+          { id: now, time: timeStr, reason: 'Tarayıcı penceresi odak kaybetti' },
+          ...prev.slice(0, 4),
+        ]);
+      }, 150);
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('blur', handleWindowBlur);
 
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
       window.removeEventListener('blur', handleWindowBlur);
     };
-  }, [isRunning]);
+  }, [hasModalOpen, isRunning]);
 
   useEffect(() => {
     if (!showEarlyStopModal) return;
@@ -644,7 +668,9 @@ export function FocusModeView({
 
   const handleToggleOledFullscreen = () => {
     if (!isOledFullscreen) {
-      prevThemeBeforeOledRef.current = themeMode;
+      if (themeMode !== 'oled') {
+        prevThemeBeforeOledRef.current = themeMode;
+      }
       setThemeMode('oled');
       setIsOledFullscreen(true);
       if (document.documentElement.requestFullscreen) {
@@ -690,7 +716,7 @@ export function FocusModeView({
         distractionCount,
         earlyStopReason,
       });
-      await onSessionSaved({
+      const res = await onSessionSaved({
         blockId: selectedBlock.blockId,
         dersAdi: selectedBlock.dersAdi,
         molaVerilenDk: collectTotalPausedMinutes(),
@@ -698,6 +724,12 @@ export function FocusModeView({
         completed: false,
         requireParentApproval: needsParentApproval,
       });
+      if (res?.approvalRequest) {
+        trackedApprovalRef.current = {
+          istekId: res.approvalRequest.istekId,
+          dersAdi: selectedBlock.dersAdi,
+        };
+      }
       setShowEarlyStopModal(false);
     } finally {
       setIsSaving(false);
@@ -1394,6 +1426,7 @@ export function FocusModeView({
         isOpen={showSmartBreak}
         durationMinutes={profile.molaSuresiDk || 10}
         subjectName={breakSubjectName ?? selectedBlock?.dersAdi}
+        studentId={profile.id}
         onFinishBreak={handleFinishBreak}
       />
 

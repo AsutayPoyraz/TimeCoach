@@ -219,8 +219,15 @@ export function ProfileSetupView({
       setTestOutcome(ping);
       setIsTestingConnection(false);
 
+      if (!ping.ok) {
+        setAiKeyError(
+          ping.detail ? `${ping.message} (${ping.detail})` : ping.message
+        );
+        return;
+      }
+
       await onSaveAiConnection(selectedProvider, trimmed, selectedModel);
-      if (selectedProvider === 'nvidia' && ping.ok) {
+      if (selectedProvider === 'nvidia') {
         setLoadingNvidia(true);
         try {
           await onLoadNvidiaModels(trimmed);
@@ -624,7 +631,9 @@ export function ProfileSetupView({
       </section>
 
       {/* XP ve Ödül Cüzdanım (yalnızca öğrenci rolü) */}
-      {profile.rol === 'ogrenci' && <RewardProgressWallet xpTotal={xpTotal} />}
+      {profile.rol === 'ogrenci' && (
+        <RewardProgressWallet xpTotal={xpTotal} studentId={profile.id} />
+      )}
 
       {/* Bölüm 2: Veli Bağlantı Kodu (yalnızca öğrenci rolü) */}
       {profile.rol === 'ogrenci' && (

@@ -244,7 +244,25 @@ export async function getRoomTimerStateDb(
     updatedAt: row.updatedAt,
   };
   roomTimers.set(odaId, state);
-  return getRoomTimerState(odaId, activeParticipantCount);
+  const evaluated = getRoomTimerState(odaId, activeParticipantCount);
+  if (
+    evaluated.status !== state.status ||
+    evaluated.phase !== state.phase ||
+    evaluated.remainingSecondsOnPause !== state.remainingSecondsOnPause ||
+    evaluated.phaseEndsAt !== state.phaseEndsAt
+  ) {
+    await db
+      .update(roomTimerStates)
+      .set({
+        status: evaluated.status,
+        phase: evaluated.phase,
+        remainingSecondsOnPause: evaluated.remainingSecondsOnPause,
+        phaseEndsAt: evaluated.phaseEndsAt,
+        updatedAt: evaluated.updatedAt,
+      })
+      .where(eq(roomTimerStates.odaId, odaId));
+  }
+  return evaluated;
 }
 
 export async function mutateRoomTimerStateDb(params: {

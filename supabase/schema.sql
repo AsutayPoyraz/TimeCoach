@@ -1,6 +1,6 @@
 -- supabase/schema.sql
--- TimeCoach AI tam veritabanı şeması (Supabase PostgreSQL).
--- Supabase SQL Editor üzerinden çalıştırarak tüm tabloları oluşturabilirsiniz.
+-- TimeCoach AI sunucu/Drizzle ORM (src/db/schema.ts) ile birebir hizalanmış PostgreSQL şeması.
+-- Supabase SQL Editor üzerinden çalıştırarak tüm tabloları ve sütunları oluşturabilirsiniz.
 
 CREATE TABLE IF NOT EXISTS public.users (
   id SERIAL PRIMARY KEY,
@@ -35,27 +35,55 @@ CREATE TABLE IF NOT EXISTS public.study_blocks (
 
 CREATE TABLE IF NOT EXISTS public.focus_sessions (
   session_id SERIAL PRIMARY KEY,
+  block_id INTEGER NOT NULL REFERENCES public.study_blocks(block_id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  block_id INTEGER REFERENCES public.study_blocks(block_id) ON DELETE SET NULL,
-  hedef_sure_dk INTEGER NOT NULL DEFAULT 50,
+  hedef_sure_dk INTEGER NOT NULL,
   gerceklesen_sure INTEGER NOT NULL,
   gerceklesen_saniye INTEGER NOT NULL DEFAULT 0,
   mola_verilen_dk INTEGER NOT NULL DEFAULT 0,
   engellenen_uygulama_sayisi INTEGER NOT NULL DEFAULT 0,
-  tamamlandi_mi BOOLEAN NOT NULL DEFAULT FALSE,
   kesinti_nedeni TEXT,
-  tarih TIMESTAMPTZ DEFAULT NOW()
+  veli_onay_durumu TEXT NOT NULL DEFAULT 'onaylandi',
+  baslangic_zamani TIMESTAMPTZ DEFAULT NOW(),
+  bitis_zamani TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS public.ai_coach_logs (
+CREATE TABLE IF NOT EXISTS public.odak_onay_istekleri (
+  istek_id SERIAL PRIMARY KEY,
+  ogrenci_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  block_id INTEGER NOT NULL REFERENCES public.study_blocks(block_id) ON DELETE CASCADE,
+  hedef_sure_dk INTEGER NOT NULL,
+  gerceklesen_sure INTEGER NOT NULL,
+  gerceklesen_saniye INTEGER NOT NULL DEFAULT 0,
+  mola_verilen_dk INTEGER NOT NULL DEFAULT 0,
+  engellenen_uygulama_sayisi INTEGER NOT NULL DEFAULT 0,
+  kesinti_nedeni TEXT,
+  mark_completed BOOLEAN NOT NULL DEFAULT TRUE,
+  durum TEXT NOT NULL DEFAULT 'bekliyor',
+  veli_notu TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  yanitlanma_zamani TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS public.coach_logs (
   log_id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   tetikleyici_durum TEXT NOT NULL,
   uretilen_mesaj TEXT NOT NULL,
-  onerilen_sure_dk INTEGER NOT NULL DEFAULT 25,
+  onerilen_sure_dk INTEGER,
   onerilen_ders TEXT,
-  kullanici_tepkisi TEXT NOT NULL DEFAULT 'bekliyor',
+  kullanici_tepkisi TEXT,
   olusturulma_zamani TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.veli_ogrenci_baglantilari (
+  baglanti_id SERIAL PRIMARY KEY,
+  veli_user_id INTEGER REFERENCES public.users(id) ON DELETE CASCADE,
+  ogrenci_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  davet_kodu TEXT,
+  kod_son_gecerlilik TIMESTAMPTZ,
+  onay_durumu TEXT NOT NULL DEFAULT 'bekliyor',
+  olusturulma_tarihi TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.api_baglantilari (
@@ -64,89 +92,54 @@ CREATE TABLE IF NOT EXISTS public.api_baglantilari (
   saglayici TEXT NOT NULL,
   secili_model TEXT,
   sifreli_api_anahtari TEXT NOT NULL,
-  anahtar_son4 TEXT NOT NULL,
+  anahtar_son_4 TEXT NOT NULL,
   aktif_mi BOOLEAN NOT NULL DEFAULT TRUE,
-  olusturulma_tarihi TIMESTAMPTZ DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.veli_ogrenci_baglantilari (
-  baglanti_id SERIAL PRIMARY KEY,
-  ogrenci_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  veli_user_id INTEGER REFERENCES public.users(id) ON DELETE CASCADE,
-  davet_kodu TEXT NOT NULL UNIQUE,
-  onay_durumu TEXT NOT NULL DEFAULT 'bekliyor',
-  gecerlilik_bitis TIMESTAMPTZ NOT NULL,
-  olusturulma_tarihi TIMESTAMPTZ DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.odak_onay_istekleri (
-  istek_id SERIAL PRIMARY KEY,
-  ogrenci_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  block_id INTEGER REFERENCES public.study_blocks(block_id) ON DELETE SET NULL,
-  hedef_sure_dk INTEGER NOT NULL,
-  gerceklesen_sure INTEGER NOT NULL,
-  gerceklesen_saniye INTEGER NOT NULL DEFAULT 0,
-  engellenen_uygulama_sayisi INTEGER NOT NULL DEFAULT 0,
-  kesinti_nedeni TEXT,
-  mark_completed BOOLEAN NOT NULL DEFAULT FALSE,
-  durum TEXT NOT NULL DEFAULT 'bekliyor',
-  veli_user_id INTEGER REFERENCES public.users(id) ON DELETE SET NULL,
-  veli_notu TEXT,
-  olusturulma_tarihi TIMESTAMPTZ DEFAULT NOW(),
-  yanitlanma_tarihi TIMESTAMPTZ
-);
-
-CREATE TABLE IF NOT EXISTS public.ai_rehber_sohbet_mesajlari (
-  mesaj_id SERIAL PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  gonderen TEXT NOT NULL,
-  mesaj_metni TEXT NOT NULL,
-  uygulanan_islem_ozeti TEXT,
-  olusturulma_tarihi TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.hazir_mesajlar (
-  id SERIAL PRIMARY KEY,
-  kategori TEXT NOT NULL,
+  mesaj_id SERIAL PRIMARY KEY,
   baslik TEXT NOT NULL,
   cevap_metni TEXT NOT NULL,
-  sira INTEGER NOT NULL DEFAULT 1
+  kategori TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS public.sosyal_odak_odalari (
+CREATE TABLE IF NOT EXISTS public.odak_odalari (
   oda_id SERIAL PRIMARY KEY,
   kurucu_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   oda_adi TEXT NOT NULL,
   davet_kodu TEXT NOT NULL UNIQUE,
-  oturum_suresi_dk INTEGER NOT NULL DEFAULT 50,
-  mola_suresi_dk INTEGER NOT NULL DEFAULT 10,
   durum TEXT NOT NULL DEFAULT 'aktif',
-  olusturulma_tarihi TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.oda_uyeleri (
-  uye_id SERIAL PRIMARY KEY,
-  oda_id INTEGER NOT NULL REFERENCES public.sosyal_odak_odalari(oda_id) ON DELETE CASCADE,
+  id SERIAL PRIMARY KEY,
+  oda_id INTEGER NOT NULL REFERENCES public.odak_odalari(oda_id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  rol TEXT NOT NULL DEFAULT 'uye',
   onay_durumu TEXT NOT NULL DEFAULT 'bekliyor',
-  katilma_tarihi TIMESTAMPTZ DEFAULT NOW()
+  susturuldu_mu BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS public.oda_sohbet_mesajlari (
-  sohbet_id SERIAL PRIMARY KEY,
-  oda_id INTEGER NOT NULL REFERENCES public.sosyal_odak_odalari(oda_id) ON DELETE CASCADE,
-  user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  mesaj TEXT NOT NULL,
-  olusturulma_tarihi TIMESTAMPTZ DEFAULT NOW()
+CREATE TABLE IF NOT EXISTS public.oda_mesajlari (
+  mesaj_id SERIAL PRIMARY KEY,
+  oda_id INTEGER NOT NULL REFERENCES public.odak_odalari(oda_id) ON DELETE CASCADE,
+  user_id INTEGER REFERENCES public.users(id) ON DELETE SET NULL,
+  gonderen_tipi TEXT NOT NULL DEFAULT 'kullanici',
+  gonderen_ad TEXT NOT NULL,
+  icerik TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.oda_sikayetleri (
   sikayet_id SERIAL PRIMARY KEY,
-  oda_id INTEGER NOT NULL REFERENCES public.sosyal_odak_odalari(oda_id) ON DELETE CASCADE,
+  oda_id INTEGER NOT NULL REFERENCES public.odak_odalari(oda_id) ON DELETE CASCADE,
   sikayet_eden_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   hedef_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   neden TEXT NOT NULL,
-  olusturulma_tarihi TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.sinif_gruplari (
@@ -154,29 +147,28 @@ CREATE TABLE IF NOT EXISTS public.sinif_gruplari (
   ogretmen_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   grup_adi TEXT NOT NULL,
   davet_kodu TEXT NOT NULL UNIQUE,
-  olusturulma_tarihi TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS public.sinif_uyeleri (
-  uye_id SERIAL PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS public.grup_uyeleri (
+  id SERIAL PRIMARY KEY,
   grup_id INTEGER NOT NULL REFERENCES public.sinif_gruplari(grup_id) ON DELETE CASCADE,
-  user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  katilma_tarihi TIMESTAMPTZ DEFAULT NOW()
+  ogrenci_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.odevler (
   odev_id SERIAL PRIMARY KEY,
   grup_id INTEGER NOT NULL REFERENCES public.sinif_gruplari(grup_id) ON DELETE CASCADE,
-  ogretmen_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   baslik TEXT NOT NULL,
   aciklama TEXT,
   dosya_url TEXT,
   dosya_adi TEXT,
   son_tarih TIMESTAMPTZ,
-  olusturulma_tarihi TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS public.odev_teslimleri (
+CREATE TABLE IF NOT EXISTS public.odev_cevaplari (
   cevap_id SERIAL PRIMARY KEY,
   odev_id INTEGER NOT NULL REFERENCES public.odevler(odev_id) ON DELETE CASCADE,
   ogrenci_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
@@ -185,7 +177,7 @@ CREATE TABLE IF NOT EXISTS public.odev_teslimleri (
   cevap_dosya_adi TEXT,
   not_puan TEXT,
   ogretmen_geri_bildirimi TEXT,
-  teslim_tarihi TIMESTAMPTZ DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE IF NOT EXISTS public.academic_toolkits (
@@ -196,7 +188,7 @@ CREATE TABLE IF NOT EXISTS public.academic_toolkits (
 );
 
 CREATE TABLE IF NOT EXISTS public.room_timer_states (
-  oda_id INTEGER PRIMARY KEY REFERENCES public.sosyal_odak_odalari(oda_id) ON DELETE CASCADE,
+  oda_id INTEGER PRIMARY KEY REFERENCES public.odak_odalari(oda_id) ON DELETE CASCADE,
   status TEXT NOT NULL DEFAULT 'idle',
   phase TEXT NOT NULL DEFAULT 'odak',
   focus_minutes INTEGER NOT NULL DEFAULT 50,
@@ -235,3 +227,14 @@ CREATE TABLE IF NOT EXISTS public.veli_hedef_sozlesmeleri (
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS public.veli_ogretmen_mesajlari (
+  mesaj_id SERIAL PRIMARY KEY,
+  gonderen_user_id INTEGER NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  gonderen_rol TEXT NOT NULL,
+  gonderen_ad_soyad TEXT NOT NULL,
+  ogrenci_user_id INTEGER REFERENCES public.users(id) ON DELETE SET NULL,
+  ogrenci_ad_soyad TEXT,
+  baslik TEXT,
+  icerik TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);

@@ -23,20 +23,23 @@ export function RewardPoolManager({
   studentId,
   studentName,
 }: RewardPoolManagerProps) {
-  const [rewards, setRewards] = useState<FamilyRewardItem[]>(() => listFamilyRewards());
+  const [rewards, setRewards] = useState<FamilyRewardItem[]>(() =>
+    listFamilyRewards(studentId)
+  );
   const [title, setTitle] = useState('');
   const [requiredXp, setRequiredXp] = useState(200);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const syncRewards = () => setRewards(listFamilyRewards());
+    setRewards(listFamilyRewards(studentId));
+    const syncRewards = () => setRewards(listFamilyRewards(studentId));
     window.addEventListener(V2_DATA_UPDATED_EVENT, syncRewards);
     window.addEventListener('storage', syncRewards);
     return () => {
       window.removeEventListener(V2_DATA_UPDATED_EVENT, syncRewards);
       window.removeEventListener('storage', syncRewards);
     };
-  }, []);
+  }, [studentId]);
 
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
@@ -50,20 +53,20 @@ export function RewardPoolManager({
       setError('Gerekli XP değeri 50 ile 5000 arasında olmalıdır.');
       return;
     }
-    const updated = createFamilyReward({
+    createFamilyReward({
       parentId,
       studentId,
       title,
       requiredXp: Math.round(parsedXp),
     });
-    setRewards(updated);
+    setRewards(listFamilyRewards(studentId));
     setTitle('');
     setRequiredXp(200);
   };
 
   const handleMarkFulfilled = (rewardId: string) => {
-    const updated = updateFamilyRewardStatus(rewardId, 'fulfilled');
-    setRewards(updated);
+    updateFamilyRewardStatus(rewardId, 'fulfilled');
+    setRewards(listFamilyRewards(studentId));
   };
 
   return (

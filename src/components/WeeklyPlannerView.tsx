@@ -257,6 +257,7 @@ export function WeeklyPlannerView({
   const [konuNotu, setKonuNotu] = useState('');
   const [selectedCurriculumId, setSelectedCurriculumId] = useState('');
   const [sureDk, setSureDk] = useState(profile.oturumSuresiDk || 50);
+  const [manualDate, setManualDate] = useState(() => toYmdLocal(new Date()));
   const [saat, setSaat] = useState('17:00');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -318,16 +319,16 @@ export function WeeklyPlannerView({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowExportMenu(false);
     };
-    const handleOutside = (e: MouseEvent) => {
+    const handleOutside = (e: PointerEvent) => {
       if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
         setShowExportMenu(false);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('pointerdown', handleOutside);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('pointerdown', handleOutside);
     };
   }, [showExportMenu]);
 
@@ -336,16 +337,16 @@ export function WeeklyPlannerView({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setShowReminderMenu(false);
     };
-    const handleOutside = (e: MouseEvent) => {
+    const handleOutside = (e: PointerEvent) => {
       if (reminderMenuRef.current && !reminderMenuRef.current.contains(e.target as Node)) {
         setShowReminderMenu(false);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('pointerdown', handleOutside);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('pointerdown', handleOutside);
     };
   }, [showReminderMenu]);
 
@@ -354,17 +355,17 @@ export function WeeklyPlannerView({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpenBlockMenuId(null);
     };
-    const handleOutside = (e: MouseEvent) => {
+    const handleOutside = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target?.closest('[data-block-action-menu]')) {
         setOpenBlockMenuId(null);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('pointerdown', handleOutside);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('pointerdown', handleOutside);
     };
   }, [openBlockMenuId]);
 
@@ -670,19 +671,26 @@ export function WeeklyPlannerView({
       const existing = daysMap.get(key);
       if (existing) {
         existing.count += 1;
-      } else if (key !== 'invalid-date') {
-        const dt = new Date(blk.baslangicZamani);
-        if (!Number.isNaN(dt.getTime())) {
-          daysMap.set(key, {
-            key,
-            shortLabel: shortFmt.format(dt),
-            count: 1,
-          });
-        }
       }
     }
     return Array.from(daysMap.values()).sort((a, b) => a.key.localeCompare(b.key));
   }, [blocks]);
+
+  const manualOverlapWarning = useMemo(() => {
+    if (!isValidYmdDate(manualDate) || !/^\d{2}:\d{2}$/.test(saat)) return null;
+    const [yyyy, mm, dd] = manualDate.split('-').map(Number);
+    const [hh, min] = saat.split(':').map(Number);
+    const candStart = new Date(yyyy, mm - 1, dd, hh, min, 0, 0).getTime();
+    const candEnd = candStart + Math.max(15, Number(sureDk) || 50) * 60000;
+    const overlapping = blocks.find((b) => {
+      if (b.durum === 'atlandi' || b.durum === 'kurtarildi') return false;
+      const startMs = new Date(b.baslangicZamani).getTime();
+      const endMs = startMs + Math.max(15, b.sureDk || 45) * 60000;
+      return candStart < endMs && candEnd > startMs;
+    });
+    if (!overlapping) return null;
+    return `Seçilen saat (${saat}), "${overlapping.dersAdi}" bloğu ile çakışıyor; dilersen saati veya günü değiştirebilirsin.`;
+  }, [blocks, manualDate, saat, sureDk]);
 
   const weeklyReportMetrics = useMemo(
     () =>
@@ -779,9 +787,14 @@ export function WeeklyPlannerView({
       return;
     }
 
-    const [hh, mm] = saat.split(':').map(Number);
-    const dt = new Date();
-    dt.setHours(Number.isFinite(hh) ? hh : 17, Number.isFinite(mm) ? mm : 0, 0, 0);
+    if (!isValidYmdDate(manualDate)) {
+      setFormError('Lütfen geçerli bir tarih seçin.');
+      return;
+    }
+
+    const [yyyy, mm, dd] = manualDate.split('-').map(Number);
+    const [hh, min] = saat.split(':').map(Number);
+    const dt = new Date(yyyy, mm - 1, dd, Number.isFinite(hh) ? hh : 17, Number.isFinite(min) ? min : 0, 0, 0);
 
     addBlockLockRef.current = true;
     setIsSubmittingBlock(true);
@@ -1614,7 +1627,7 @@ export function WeeklyPlannerView({
         />
       )}
 
-      <RewardProgressWallet xpTotal={xpTotal} compact />
+      <RewardProgressWallet xpTotal={xpTotal} studentId={profile.id} compact />
 
       {/* Pasif gün tespit edildiğinde empatik AI Koç bildirimi */}
       {showCoachBanner && latestCoachLog && (
@@ -2665,7 +2678,7 @@ export function WeeklyPlannerView({
                 id="add-block-drawer-title"
                 className="font-display text-base font-bold text-slate-900 dark:text-white"
               >
-                Bugün İçin Yeni Çalışma Bloğu Ekle
+                Yeni Çalışma Bloğu Ekle
               </h2>
               <GlassActionButton
                 variant="secondary"
@@ -2718,6 +2731,29 @@ export function WeeklyPlannerView({
                   required
                   className="mt-1.5 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500"
                   placeholder="Örn: Matematik"
+                />
+              </div>
+
+              {manualOverlapWarning && (
+                <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 dark:border-amber-600/40 dark:bg-amber-950/35 dark:text-amber-200">
+                  {manualOverlapWarning}
+                </p>
+              )}
+
+              <div>
+                <label
+                  htmlFor="manual-tarih"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                >
+                  Tarih
+                </label>
+                <input
+                  id="manual-tarih"
+                  type="date"
+                  value={manualDate}
+                  onChange={(e) => setManualDate(e.target.value)}
+                  required
+                  className="mt-1.5 w-full min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 dark:focus:border-sky-500"
                 />
               </div>
 

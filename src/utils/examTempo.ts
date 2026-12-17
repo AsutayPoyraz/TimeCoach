@@ -226,6 +226,54 @@ export function buildTempoDeckFromMistakeCards(
   });
 }
 
+export function buildEarlyFinishEvaluationInput(params: {
+  deck: TempoQuestionItem[];
+  answers: Record<string, TempoAnswerRecord>;
+  elapsedByQuestion: Record<string, number>;
+  touredIds: Record<string, boolean>;
+  currentQuestionId: string | null;
+  questionElapsedSec: number;
+  currentTour?: 1 | 2;
+}): { evaluatedDeck: TempoQuestionItem[]; answers: TempoAnswerRecord[] } {
+  const {
+    deck,
+    answers,
+    elapsedByQuestion,
+    touredIds,
+    currentQuestionId,
+    questionElapsedSec,
+    currentTour = 1,
+  } = params;
+
+  const mergedElapsed: Record<string, number> = { ...elapsedByQuestion };
+  if (currentQuestionId && !answers[currentQuestionId]) {
+    mergedElapsed[currentQuestionId] =
+      (mergedElapsed[currentQuestionId] ?? 0) + Math.max(1, Math.round(questionElapsedSec));
+  }
+
+  const visitedQuestions = deck.filter(
+    (q) => Boolean(answers[q.id]) || (mergedElapsed[q.id] ?? 0) > 0
+  );
+  const evaluatedDeck = visitedQuestions.length > 0 ? visitedQuestions : deck.slice(0, 1);
+
+  const list: TempoAnswerRecord[] = evaluatedDeck.map((q) => {
+    const existing = answers[q.id];
+    if (existing) return existing;
+    return {
+      questionId: q.id,
+      dersAdi: q.dersAdi,
+      selectedIndex: null,
+      isCorrect: false,
+      elapsedSec: Math.max(1, mergedElapsed[q.id] ?? Math.max(1, Math.round(questionElapsedSec))),
+      recommendedSec: q.recommendedSec,
+      touredOut: Boolean(touredIds[q.id]),
+      tourSolved: currentQuestionId === q.id ? currentTour : touredIds[q.id] ? 2 : 1,
+    };
+  });
+
+  return { evaluatedDeck, answers: list };
+}
+
 export function evaluateTempoSimulation(params: {
   deck: TempoQuestionItem[];
   answers: TempoAnswerRecord[];

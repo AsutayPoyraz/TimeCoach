@@ -72,7 +72,9 @@ export function ContractRewardBar({
                 ? 'Ortak Onaylı'
                 : goalContract.veliOnayi
                 ? 'Öğrenci Onayı Bekleniyor'
-                : 'Veli Onayı Bekleniyor'}
+                : goalContract.ogrenciOnayi
+                ? 'Veli Onayı Bekleniyor'
+                : 'Ortak Onay Bekleniyor'}
             </span>
           )}
           <span
@@ -128,7 +130,9 @@ export function ContractRewardBar({
         <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-white/80 px-3 py-2 text-xs font-semibold text-amber-950 dark:border-amber-500/35 dark:bg-[#07090d] dark:text-amber-200">
           <Award className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            Harika iş! Haftalık hedefini doldurdun; velin kendi panelinden ödül teslimini onaylayabilir.
+            {goalContract && !(goalContract.ogrenciOnayi && goalContract.veliOnayi)
+              ? 'Haftalık odak hedefini doldurdun! Ödül teslimi için sözleşmenin karşılıklı onayını tamamlayın.'
+              : 'Harika iş! Haftalık hedefini doldurdun; velin kendi panelinden ödül teslimini onaylayabilir.'}
           </span>
         </div>
       ) : null}

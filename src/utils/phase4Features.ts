@@ -781,6 +781,21 @@ function estimateRankFromScore(examType: TrialExamType, score: number): number {
   return Math.max(100, Math.min(cohortSize, rank));
 }
 
+export function computeWhatIfSliderBounds(
+  baseNet: number,
+  maxQuestions: number
+): { minDelta: number; maxDelta: number; disabled: boolean } {
+  const safeCap = Math.max(0, Number(maxQuestions) || 0);
+  const safeBase = Math.max(0, Math.min(safeCap, Number(baseNet) || 0));
+  const minDelta = -Math.min(15, Math.floor(safeBase * 2) / 2);
+  const maxDelta = Math.max(0, Math.floor((safeCap - safeBase) * 2) / 2);
+  return {
+    minDelta,
+    maxDelta,
+    disabled: minDelta >= maxDelta,
+  };
+}
+
 export function simulateWhatIfExamOutcome(params: {
   examType: TrialExamType;
   baseSubjectNets: Array<{ dersAdi: string; net: number }>;

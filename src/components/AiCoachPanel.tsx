@@ -50,7 +50,10 @@ import {
 import { formatDateTime24h } from '../utils/timeFormat';
 import { build30DayHeatmap } from '../utils/academicFeatures';
 import { recommendIdealBlockForSubject } from '../utils/smartFeatures';
-import { useGeminiLiveCoach } from '../hooks/useGeminiLiveCoach';
+import {
+  useGeminiLiveCoach,
+  type LiveStateSyncPayload,
+} from '../hooks/useGeminiLiveCoach';
 import {
   GlassActionButton,
   GlassInteractiveButton,
@@ -103,13 +106,7 @@ interface AiCoachPanelProps {
   hasActiveAiProvider: boolean;
   onRespondCoach: (logId: number, feedback: CoachFeedback) => Promise<StudyBlock | null>;
   onSendChatMessage: (text: string) => Promise<void>;
-  onLiveStateSync: (payload: {
-    profile?: UserProfile;
-    blocks?: StudyBlock[];
-    summary?: string;
-    focusBlock?: StudyBlock;
-    addedDraft?: Omit<StudyBlock, 'blockId' | 'userId'>;
-  }) => void;
+  onLiveStateSync: (payload: LiveStateSyncPayload) => void;
   onStartFocus: (block: StudyBlock) => void;
   onResetDemo: () => void;
   onOpenSettings: () => void;

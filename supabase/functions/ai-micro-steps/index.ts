@@ -1,12 +1,20 @@
 // supabase/functions/ai-micro-steps/index.ts
 // Breaks a study block's subject and topic note into 3 concrete 120-second physical micro-steps.
 
-import { callGeminiJson, corsHeaders, edgeErrorResponse, jsonResponse } from '../_shared/gemini.ts';
+import {
+  callGeminiJson,
+  corsHeaders,
+  edgeErrorResponse,
+  jsonResponse,
+  requireAuthenticatedEdgePost,
+} from '../_shared/gemini.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  const authError = await requireAuthenticatedEdgePost(req);
+  if (authError) return authError;
 
   try {
     const body = (await req.json()) as {

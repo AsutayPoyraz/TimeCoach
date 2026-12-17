@@ -1,12 +1,20 @@
 // supabase/functions/ai-remedial-package/index.ts
 // Generates a 5-question remedial package + 25-min study guide for a selected MEB topic and struggling students.
 
-import { callGeminiJson, corsHeaders, edgeErrorResponse, jsonResponse } from '../_shared/gemini.ts';
+import {
+  callGeminiJson,
+  corsHeaders,
+  edgeErrorResponse,
+  jsonResponse,
+  requireAuthenticatedEdgePost,
+} from '../_shared/gemini.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
+  const authError = await requireAuthenticatedEdgePost(req);
+  if (authError) return authError;
 
   try {
     const body = (await req.json()) as {

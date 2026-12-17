@@ -9,6 +9,7 @@ import { getTableName, isTable, type SQL } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
+import { evaluateSqlWhere, resolveConflictTargetKeys } from './inMemorySql.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
@@ -243,57 +244,10 @@ function createInMemoryDrizzleMock(): NodePgDatabase<typeof schema> {
     row: Record<string, unknown>,
     expr: SQL | undefined,
     meta: TableMeta
-  ): boolean => {
-    if (!expr) return true;
-    const chunks = (expr as unknown as { queryChunks?: unknown[] }).queryChunks;
-    if (!Array.isArray(chunks)) return true;
-
-    const nestedSqls = chunks.filter(
-      (c): c is SQL => Boolean(c && typeof c === 'object' && 'queryChunks' in c)
-    );
-    if (nestedSqls.length > 0) {
-      const hasOr = chunks.some(
-        (c) =>
-          Boolean(c && typeof c === 'object' && 'value' in c) &&
-          Array.isArray((c as { value?: unknown[] }).value) &&
-          (c as { value: string[] }).value.some((v) => v.toLowerCase().includes(' or '))
-      );
-      return hasOr
-        ? nestedSqls.some((sub) => evaluateWhere(row, sub, meta))
-        : nestedSqls.every((sub) => evaluateWhere(row, sub, meta));
-    }
-
-    const colChunk = chunks.find(
-      (c) => Boolean(c && typeof c === 'object' && 'name' in c && 'table' in c)
-    );
-    const key = resolveColumnKey(meta, colChunk);
-    if (!key) return true;
-
-    const arrayParamChunk = chunks.find((c) => Array.isArray(c)) as
-      | Array<{ value?: unknown }>
-      | undefined;
-    if (arrayParamChunk) {
-      const allowed = arrayParamChunk.map((p) => (p && typeof p === 'object' && 'value' in p ? p.value : p));
-      return allowed.includes(row[key]);
-    }
-
-    const isNotEqual = chunks.some(
-      (c) =>
-        Boolean(c && typeof c === 'object' && 'value' in c) &&
-        Array.isArray((c as { value?: unknown[] }).value) &&
-        (c as { value: string[] }).value.some((v) => v.includes('<>') || v.includes('!='))
-    );
-
-    const paramChunk = chunks.find(
-      (c) =>
-        Boolean(c && typeof c === 'object' && c.constructor?.name === 'Param' && 'value' in c)
-    ) as { value?: unknown } | undefined;
-    if (paramChunk) {
-      return isNotEqual ? row[key] !== paramChunk.value : row[key] === paramChunk.value;
-    }
-
-    return true;
-  };
+  ): boolean =>
+    evaluateSqlWhere(row, expr, {
+      resolveColumnKey: (col) => resolveColumnKey(meta, col),
+    });
 
   const applyOrdering = (
     rows: Array<Record<string, unknown>>,
@@ -430,13 +384,15 @@ function createInMemoryDrizzleMock(): NodePgDatabase<typeof schema> {
             if (!cachedExec) {
               cachedExec = Promise.resolve().then(() => {
                 const affected: Array<Record<string, unknown>> = [];
-                const targetKey = conflictCfg?.target
-                  ? resolveColumnKey(meta, conflictCfg.target)
-                  : null;
+                const targetKeys = resolveConflictTargetKeys(conflictCfg?.target, {
+                  resolveColumnKey: (col) => resolveColumnKey(meta, col),
+                });
 
                 for (const item of items) {
-                  if (targetKey && conflictCfg?.set) {
-                    const existing = meta.rows.find((r) => r[targetKey] === item[targetKey]);
+                  if (targetKeys.length > 0 && conflictCfg?.set) {
+                    const existing = meta.rows.find((r) =>
+                      targetKeys.every((k) => r[k] === item[k])
+                    );
                     if (existing) {
                       for (const [k, v] of Object.entries(conflictCfg.set)) {
                         if (v !== undefined) existing[k] = v;

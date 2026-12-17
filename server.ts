@@ -37,6 +37,7 @@ import {
   getUserAcademicToolkit,
   getUserWorkspaceData,
   isParentLinkedToStudent,
+  isTeacherOfStudent,
   listParentTeacherMessagesForUser,
   listUserApiConnections,
   recordFocusSession,
@@ -122,6 +123,7 @@ import {
 } from './src/utils/aiCatalog.ts';
 import { attachWebSocketHub, disconnectUserSockets, emitToUsers } from './src/lib/wsHub.ts';
 import { createLiveCoachWebSocketServer } from './src/lib/liveCoachBridge.ts';
+import { signLiveSessionToken } from './src/lib/liveToken.ts';
 import { getSupabaseAdmin, verifySupabaseAccessToken } from './src/lib/supabase-admin.ts';
 import { buildKvkkExportPayload, sanitizePublicErrorMessage } from './src/utils/security.ts';
 import { DEFAULT_AVAILABILITY } from './src/utils/demoSeed.ts';
@@ -299,12 +301,37 @@ async function startServer() {
     }
   });
 
-  // Demo modu (test@test.com) cihazlar arası senkronizasyon ve disk kalıcılığı
-  const demoWorldFilePath = path.resolve(process.cwd(), '.data', 'timecoach-demo-world.json');
-  const readServerDemoWorld = (): { updatedAt?: string; [k: string]: unknown } | null => {
+  // Demo modu oturuma özel senkronizasyon ve disk kalıcılığı (her tarayıcı/çalışma alanı izole)
+  const demoWorldsDir = path.resolve(process.cwd(), '.data', 'demo-worlds');
+  const DEMO_WORLD_ID_PATTERN = /^[a-zA-Z0-9_-]{16,64}$/;
+
+  const extractDemoWorldId = (req: express.Request): string | null => {
+    const rawHeader = req.headers['x-demo-world-id'];
+    const headerVal =
+      typeof rawHeader === 'string'
+        ? rawHeader.trim()
+        : Array.isArray(rawHeader) && typeof rawHeader[0] === 'string'
+          ? rawHeader[0].trim()
+          : '';
+    return DEMO_WORLD_ID_PATTERN.test(headerVal) ? headerVal : null;
+  };
+
+  const resolveDemoWorldFilePath = (worldId: string): string | null => {
+    if (!DEMO_WORLD_ID_PATTERN.test(worldId)) return null;
+    const candidate = path.resolve(demoWorldsDir, `${worldId}.json`);
+    if (!candidate.startsWith(`${demoWorldsDir}${path.sep}`)) {
+      return null;
+    }
+    return candidate;
+  };
+
+  const readServerDemoWorld = (
+    worldId: string
+  ): { updatedAt?: string; [k: string]: unknown } | null => {
     try {
-      if (!fs.existsSync(demoWorldFilePath)) return null;
-      const raw = fs.readFileSync(demoWorldFilePath, 'utf8');
+      const filePath = resolveDemoWorldFilePath(worldId);
+      if (!filePath || !fs.existsSync(filePath)) return null;
+      const raw = fs.readFileSync(filePath, 'utf8');
       const parsed = JSON.parse(raw) as {
         version?: number;
         studentProfile?: unknown;
@@ -325,23 +352,40 @@ async function startServer() {
     }
   };
 
-  const writeServerDemoWorld = (world: Record<string, unknown>) => {
-    const dir = path.dirname(demoWorldFilePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+  const writeServerDemoWorld = (worldId: string, world: Record<string, unknown>) => {
+    const filePath = resolveDemoWorldFilePath(worldId);
+    if (!filePath) {
+      throw new Error('Geçersiz demo çalışma alanı yolu.');
     }
-    const tmpPath = `${demoWorldFilePath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(world), 'utf8');
-    fs.renameSync(tmpPath, demoWorldFilePath);
+    if (!fs.existsSync(demoWorldsDir)) {
+      fs.mkdirSync(demoWorldsDir, { recursive: true });
+    }
+    const serialized = JSON.stringify(world);
+    if (Buffer.byteLength(serialized, 'utf8') > 512 * 1024) {
+      throw new Error('Demo veri paketi boyut sınırını aşıyor.');
+    }
+    const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpPath, serialized, 'utf8');
+    fs.renameSync(tmpPath, filePath);
   };
 
-  app.get('/api/demo-world', (_req, res) => {
-    const world = readServerDemoWorld();
+  app.get('/api/demo-world', (req, res) => {
+    const worldId = extractDemoWorldId(req);
+    if (!worldId) {
+      res.status(400).json({ error: 'Geçerli demo çalışma alanı kimliği (x-demo-world-id) gerekli.' });
+      return;
+    }
+    const world = readServerDemoWorld(worldId);
     res.json({ world });
   });
 
   app.put('/api/demo-world', (req, res) => {
     try {
+      const worldId = extractDemoWorldId(req);
+      if (!worldId) {
+        res.status(400).json({ error: 'Geçerli demo çalışma alanı kimliği (x-demo-world-id) gerekli.' });
+        return;
+      }
       const body = (req.body ?? {}) as {
         world?: {
           version?: number;
@@ -364,7 +408,7 @@ async function startServer() {
         return;
       }
 
-      const existing = readServerDemoWorld();
+      const existing = readServerDemoWorld(worldId);
       if (!body.force && existing?.updatedAt) {
         const existingMs = Date.parse(existing.updatedAt);
         const incomingMs = Date.parse(incoming.updatedAt);
@@ -374,7 +418,7 @@ async function startServer() {
         }
       }
 
-      writeServerDemoWorld(incoming as Record<string, unknown>);
+      writeServerDemoWorld(worldId, incoming as Record<string, unknown>);
       res.json({ world: incoming, accepted: true });
     } catch (error) {
       res.status(500).json({
@@ -383,10 +427,16 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/demo-world', (_req, res) => {
+  app.delete('/api/demo-world', (req, res) => {
     try {
-      if (fs.existsSync(demoWorldFilePath)) {
-        fs.unlinkSync(demoWorldFilePath);
+      const worldId = extractDemoWorldId(req);
+      const filePath = worldId ? resolveDemoWorldFilePath(worldId) : null;
+      if (!filePath) {
+        res.status(400).json({ error: 'Geçerli demo çalışma alanı kimliği (x-demo-world-id) gerekli.' });
+        return;
+      }
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
       }
       res.json({ ok: true });
     } catch (error) {
@@ -411,7 +461,7 @@ async function startServer() {
 
       const user = await getOrCreateUser(uid, email, {
         adSoyad: body.adSoyad ?? tokenName,
-        rol: body.rol,
+        rol: body.rol ?? req.user!.rol,
         sinifDuzeyi: body.sinifDuzeyi,
         telefon: body.telefon,
       });
@@ -840,7 +890,7 @@ async function startServer() {
         return;
       }
       const { durum, dersAdi, sureDk, konuNotu, baslangicZamani } = req.body ?? {};
-      const validStatuses = new Set(['bekliyor', 'tamamlandi', 'atlandi']);
+      const validStatuses = new Set(['bekliyor', 'tamamlandi', 'atlandi', 'kurtarildi']);
       if (durum !== undefined && (typeof durum !== 'string' || !validStatuses.has(durum))) {
         res.status(400).json({ error: 'Geçersiz çalışma bloğu durumu.' });
         return;
@@ -932,8 +982,12 @@ async function startServer() {
       const requireApprovalOnServer =
         v2State.requireParentFocusApproval !== false &&
         req.body?.requireParentApproval !== false;
-      if (linkedParents.length > 0 && !completed && requireApprovalOnServer) {
-        // Veli bağlıyken erken kapatma doğrudan veli onayına düşer
+      if (
+        linkedParents.length > 0 &&
+        requireApprovalOnServer &&
+        (!completed || req.body?.requireParentApproval === true)
+      ) {
+        // Veli bağlıyken kapatma/tamamlama onayı gerekiyorsa doğrudan veli onayına düşer
         const request = await createFocusApprovalRequest({
           ogrenciUserId: user.id,
           blockId: Number(blockId),
@@ -943,7 +997,7 @@ async function startServer() {
           molaVerilenDk: Math.max(0, Number(molaVerilenDk || 0)),
           engellenenUygulamaSayisi: Math.max(0, Number(engellenenUygulamaSayisi || 0)),
           kesintiNedeni: typeof kesintiNedeni === 'string' ? kesintiNedeni : null,
-          markCompleted: false,
+          markCompleted: Boolean(completed),
         });
         if (!request) {
           res.status(404).json({ error: 'İlişkili çalışma bloğu bulunamadı.' });
@@ -3114,10 +3168,20 @@ async function startServer() {
       }
       const parsedStudentId =
         ogrenciUserId === null || ogrenciUserId === undefined ? null : Number(ogrenciUserId);
-      if (user.rol === 'veli' && typeof parsedStudentId === 'number' && Number.isInteger(parsedStudentId)) {
+      if (parsedStudentId === null || !Number.isInteger(parsedStudentId) || parsedStudentId <= 0) {
+        res.status(400).json({ error: 'Lütfen mesajın ilgili olduğu öğrenciyi seçin.' });
+        return;
+      }
+      if (user.rol === 'veli') {
         const linked = await isParentLinkedToStudent(user.id, parsedStudentId);
         if (!linked) {
           res.status(403).json({ error: 'Yalnızca bağlı olduğunuz öğrenci hakkında mesaj gönderebilirsiniz.' });
+          return;
+        }
+      } else if (user.rol === 'ogretmen') {
+        const teachesStudent = await isTeacherOfStudent(user.id, parsedStudentId);
+        if (!teachesStudent) {
+          res.status(403).json({ error: 'Yalnızca sınıfınızdaki öğrenciler için veli mesajı gönderebilirsiniz.' });
           return;
         }
       }
@@ -3125,7 +3189,7 @@ async function startServer() {
         gonderenUserId: user.id,
         gonderenRol: user.rol as 'veli' | 'ogretmen',
         gonderenAdSoyad: user.adSoyad,
-        ogrenciUserId: Number.isInteger(parsedStudentId) ? parsedStudentId : null,
+        ogrenciUserId: parsedStudentId,
         ogrenciAdSoyad: typeof ogrenciAdSoyad === 'string' ? ogrenciAdSoyad.trim().slice(0, 120) : null,
         baslik: typeof baslik === 'string' ? baslik.trim().slice(0, 120) : null,
         icerik: icerik.trim(),
@@ -3170,7 +3234,76 @@ async function startServer() {
     }
   }
 
-  async function resolveV2ByokCredential(req: express.Request): Promise<V2ByokResolved | null> {
+  interface V2CallerIdentity {
+    scope: string;
+    rateLimitKey: string;
+    verifiedUid?: string;
+    verifiedUserId?: number;
+  }
+
+  async function requireV2Caller(
+    req: express.Request,
+    res: express.Response
+  ): Promise<V2CallerIdentity | null> {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.slice('Bearer '.length).trim();
+      if (!token) {
+        res.status(401).json({ error: 'Geçersiz yetkilendirme belirteci.' });
+        return null;
+      }
+      try {
+        const verified = await verifySupabaseAccessToken(token);
+        const dbUser = await getOrCreateUser(verified.uid, verified.email, {
+          adSoyad: verified.name,
+        });
+        const rate = checkAndIncrementDailyLimit(`v2:user:${dbUser.id}`);
+        if (!rate.allowed) {
+          res.status(429).json({
+            error: 'Günlük AI kullanım sınırına ulaşıldı.',
+            warning: 'Günlük AI kullanım sınırına ulaşıldı; kural tabanlı yedek kullanılıyor.',
+          });
+          return null;
+        }
+        return {
+          scope: `user:${dbUser.id}`,
+          rateLimitKey: `v2:user:${dbUser.id}`,
+          verifiedUid: verified.uid,
+          verifiedUserId: dbUser.id,
+        };
+      } catch {
+        res.status(401).json({ error: 'Oturum doğrulanamadı.' });
+        return null;
+      }
+    }
+
+    const demoWorldId = extractDemoWorldId(req);
+    if (demoWorldId) {
+      const rateKey = `v2:demo:${demoWorldId}:${req.ip || 'local'}`;
+      const rate = checkAndIncrementDailyLimit(rateKey);
+      if (!rate.allowed) {
+        res.status(429).json({
+          error: 'Günlük demo AI kullanım sınırına ulaşıldı.',
+          warning: 'Günlük AI kullanım sınırına ulaşıldı; kural tabanlı yedek kullanılıyor.',
+        });
+        return null;
+      }
+      return {
+        scope: `demo:${demoWorldId}`,
+        rateLimitKey: rateKey,
+      };
+    }
+
+    res.status(401).json({
+      error: 'Bu uç nokta için geçerli kullanıcı oturumu veya demo çalışma alanı doğrulaması gereklidir.',
+    });
+    return null;
+  }
+
+  async function resolveV2ByokCredential(
+    req: express.Request,
+    verifiedUserId?: number
+  ): Promise<V2ByokResolved | null> {
     const rawHeaderKey = req.headers['x-user-api-key'];
     const headerKey =
       typeof rawHeaderKey === 'string'
@@ -3210,27 +3343,19 @@ async function startServer() {
       };
     }
 
-    const authHeader = req.headers.authorization;
-    if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.slice('Bearer '.length).trim();
-      if (token) {
-        try {
-          const verified = await verifySupabaseAccessToken(token);
-          const dbUser = await getOrCreateUser(verified.uid, verified.email, {
-            adSoyad: verified.name,
-          });
-          const activeDb = await getActiveDecryptedApiConnection(dbUser.id);
-          if (activeDb && activeDb.apiKey && activeDb.apiKey !== SERVER_GEMINI_SENTINEL) {
-            return {
-              provider: activeDb.saglayici,
-              apiKey: activeDb.apiKey,
-              model: headerModel ?? activeDb.seciliModel,
-              source: 'db',
-            };
-          }
-        } catch {
-          // geçersiz veya anonim oturumda fallback uyarı döndürülür
+    if (typeof verifiedUserId === 'number') {
+      try {
+        const activeDb = await getActiveDecryptedApiConnection(verifiedUserId);
+        if (activeDb && activeDb.apiKey && activeDb.apiKey !== SERVER_GEMINI_SENTINEL) {
+          return {
+            provider: activeDb.saglayici,
+            apiKey: activeDb.apiKey,
+            model: headerModel ?? activeDb.seciliModel,
+            source: 'db',
+          };
         }
+      } catch {
+        // DB anahtarı okunamadıysa fallback uyarı döndürülür
       }
     }
 
@@ -3246,6 +3371,7 @@ async function startServer() {
 
   async function callV2ByokJson(
     req: express.Request,
+    caller: V2CallerIdentity,
     params: {
       systemInstruction: string;
       promptText: string;
@@ -3253,7 +3379,7 @@ async function startServer() {
       inlineMimeType?: string;
     }
   ): Promise<unknown> {
-    const creds = await resolveV2ByokCredential(req);
+    const creds = await resolveV2ByokCredential(req, caller.verifiedUserId);
     if (!creds) {
       throw new ByokKeyMissingError();
     }
@@ -3317,6 +3443,8 @@ async function startServer() {
   }
 
   app.post('/api/v2/exam-scanner', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as {
       rawText?: string;
       imageBase64?: string;
@@ -3324,7 +3452,7 @@ async function startServer() {
     };
     let warning: string | undefined;
     try {
-      const parsedJson = await callV2ByokJson(req, {
+      const parsedJson = await callV2ByokJson(req, caller, {
         systemInstruction:
           'Sen Türk öğrencilerin sınav takvimi ve müfredat belgelerini ayrıştıran bir asistansın. Yalnızca JSON döndür.',
         promptText: `Aşağıdaki sınav takvimi metnini veya görselini analiz et ve {"exams": [{"subject": string, "examTitle": string, "date": "YYYY-MM-DD", "topics": string[], "confidence": number, "needsReview": boolean}]} şemasında döndür. Tarih veya ders belirsizse confidence < 0.8 ve needsReview: true yap. Metin:\n${String(body.rawText ?? '').slice(0, 4000)}`,
@@ -3344,6 +3472,8 @@ async function startServer() {
   });
 
   app.post('/api/v2/micro-steps', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as {
       subject?: string;
       topic?: string;
@@ -3353,7 +3483,7 @@ async function startServer() {
     const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
     let warning: string | undefined;
     try {
-      const parsedJson = await callV2ByokJson(req, {
+      const parsedJson = await callV2ByokJson(req, caller, {
         systemInstruction:
           'Erteleme yaşayan öğrenciyi ilk 120 saniyede masaya oturtan, son derece somut fiziksel 3 mikro adım üret. Yalnızca JSON döndür.',
         promptText: `Ders: ${subject}, Konu: ${topic || 'Genel'}, Enerji (1-5): ${Number(body.energyScore || 3)}. Şema: {"steps": [{"step": 1, "action": string, "seconds": 40}, {"step": 2, "action": string, "seconds": 40}, {"step": 3, "action": string, "seconds": 40}]}. Toplam süre ~120 saniye olsun.`,
@@ -3371,6 +3501,8 @@ async function startServer() {
   });
 
   app.post('/api/v2/rescue-week', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as {
       missedBlocks?: StudyBlock[];
       existingBlocks?: StudyBlock[];
@@ -3381,7 +3513,7 @@ async function startServer() {
     const energyScore = Number(body.energyScore || 3);
     let warning: string | undefined;
     try {
-      const parsedJson = await callV2ByokJson(req, {
+      const parsedJson = await callV2ByokJson(req, caller, {
         systemInstruction:
           'Suçluluk yaratmayan, bilişsel yük sınırını (+60 dk/gün) aşmadan kaçırılan blokları %70 süreye sıkıştırıp sonraki 5 güne dağıtan planlayıcısın. Yalnızca JSON döndür.',
         promptText: `Enerji skoru (1-5): ${energyScore}. Kaçırılan bloklar: ${JSON.stringify(
@@ -3407,6 +3539,8 @@ async function startServer() {
   });
 
   app.post('/api/v2/proof-quiz', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as {
       subject?: string;
       topic?: string;
@@ -3416,7 +3550,7 @@ async function startServer() {
     const topic = typeof body.topic === 'string' ? body.topic.trim() : '';
     let warning: string | undefined;
     try {
-      const parsedJson = await callV2ByokJson(req, {
+      const parsedJson = await callV2ByokJson(req, caller, {
         systemInstruction:
           'Odak oturumu sonunda öğrencinin gerçekten çalıştığını doğrulayan 3 adet kısa çoktan seçmeli Türkçe soru üret. Yalnızca JSON döndür.',
         promptText: `Ders: ${subject}, Konu: ${topic || 'Genel'}, Süre: ${Number(body.durationMin || 25)} dk. Şema: {"questions": [{"q": string, "options": [string, string, string, string], "correct_index": number, "explanation": string}]} (tam 3 soru).`,
@@ -3434,6 +3568,8 @@ async function startServer() {
   });
 
   app.post('/api/v2/twin-question', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as {
       subject?: string;
       topic?: string;
@@ -3446,7 +3582,7 @@ async function startServer() {
     const noteText = typeof body.noteText === 'string' ? body.noteText.trim() : '';
     let warning: string | undefined;
     try {
-      const parsedJson = await callV2ByokJson(req, {
+      const parsedJson = await callV2ByokJson(req, caller, {
         systemInstruction:
           'Yanlış yapılan soru görselini veya notunu OCR ile oku, adım adım Türkçe çözüm ve aynı mantığı ölçen 1 adet ikiz çoktan seçmeli soru üret. Yalnızca JSON döndür.',
         promptText: `Ders: ${subject}, Konu: ${topic}, Not: ${noteText}. Şema: {"ocrText": string, "solutionSteps": string[], "twinQuestion": {"q": string, "options": [string, string, string, string], "correct_index": number, "explanation": string}}.`,
@@ -3466,6 +3602,8 @@ async function startServer() {
   });
 
   app.post('/api/v2/parent-digest', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as {
       studentName?: string;
       completedSessions?: number;
@@ -3479,7 +3617,7 @@ async function startServer() {
     const topSubject = typeof body.topSubject === 'string' ? body.topSubject : 'Matematik';
     let warning: string | undefined;
     try {
-      const parsedJson = await callV2ByokJson(req, {
+      const parsedJson = await callV2ByokJson(req, caller, {
         systemInstruction:
           'Veliye çocuğunu yargılamadan, suçlamadan, pozitif ve destekleyici bir dille haftalık özet hazırlayan eğitim koçusun. Yalnızca JSON döndür.',
         promptText: `Öğrenci: ${studentName}, Tamamlanan oturum: ${completedSessions}, Toplam odak: ${totalMinutes} dk, Öne çıkan ders: ${topSubject}, Enerji notu: ${body.energySummary ?? 'Dengeli'}. Şema: {"consistencyScore": number, "highlights": [string, string, string], "energyNote": string, "conversationStarter": string}.`,
@@ -3497,6 +3635,8 @@ async function startServer() {
   });
 
   app.post('/api/v2/remedial-package', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
     const body = (req.body ?? {}) as {
       subject?: string;
       topicId?: string;
@@ -3508,7 +3648,7 @@ async function startServer() {
     const topicName = typeof body.topicName === 'string' && body.topicName.trim() ? body.topicName.trim() : 'Temel Konu';
     let warning: string | undefined;
     try {
-      const parsedJson = await callV2ByokJson(req, {
+      const parsedJson = await callV2ByokJson(req, caller, {
         systemInstruction:
           'Sınıfında belirli bir konuda zorlanan öğrenciler için 25 dakikalık telafi çalışma rehberi ve 5 tarama sorusu hazırlayan öğretmensin. Yalnızca JSON döndür.',
         promptText: `Ders: ${subject}, Konu: ${topicName}, Zorlanan öğrenci sayısı: ${Number(body.strugglingCount || 3)}. Şema: {"title": string, "studyGuide": string, "studyDurationMin": 25, "questions": [{"q": string, "options": [string, string, string, string], "correct_index": number, "explanation": string}]} (5 soru).`,
@@ -3525,19 +3665,20 @@ async function startServer() {
     res.json({ ...fallback, ...(warning ? { warning } : {}) });
   });
 
-  app.all('/api/v2/live-token', async (req, res) => {
-    const creds = await resolveV2ByokCredential(req);
+  app.post('/api/v2/live-token', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
+    const creds = await resolveV2ByokCredential(req, caller.verifiedUserId);
     const body = (req.body ?? {}) as { model?: string; voiceName?: string };
     const requestedModel =
       typeof body.model === 'string' && body.model.trim() ? body.model.trim() : DEFAULT_LIVE_MODEL;
     const voiceName =
       typeof body.voiceName === 'string' && body.voiceName.trim() ? body.voiceName.trim() : 'Aoede';
 
-    const exp = Date.now() + 5 * 60 * 1000;
-    const secret = process.env.SESSION_SECRET || 'timecoach-live-local-secret';
-    const payload = Buffer.from(JSON.stringify({ exp, iat: Date.now() })).toString('base64url');
-    const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
-    const token = `${payload}.${sig}`;
+    const { token, expiresAt } = signLiveSessionToken({
+      scope: caller.scope,
+      ttlMs: 5 * 60 * 1000,
+    });
     const host = req.get('host') || 'localhost:3000';
     const proto = req.protocol === 'https' ? 'wss' : 'ws';
     const wsUrl = `${proto}://${host}/ws/live`;
@@ -3545,11 +3686,11 @@ async function startServer() {
     if (!creds || creds.provider !== 'gemini') {
       res.json({
         token,
-        expiresAt: new Date(exp).toISOString(),
+        expiresAt,
         model: requestedModel,
         voiceName,
         wsUrl,
-        directWsUrl: null,
+        directWsBaseUrl: null,
         mode: 'byok_missing',
         serverGeminiConfigured: false,
         userApiKeyConfigured: false,
@@ -3559,20 +3700,17 @@ async function startServer() {
       return;
     }
 
-    const directWsUrl =
-      creds.source === 'header'
-        ? `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(creds.apiKey)}`
-        : null;
+    const directWsBaseUrl =
+      'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 
     res.json({
       token,
-      expiresAt: new Date(exp).toISOString(),
+      expiresAt,
       model: requestedModel,
       voiceName,
       wsUrl,
-      directWsUrl,
-      signedUrl: directWsUrl ?? wsUrl,
-      mode: directWsUrl ? 'byok_direct' : 'bridge',
+      directWsBaseUrl: creds.source === 'header' ? directWsBaseUrl : null,
+      mode: creds.source === 'header' ? 'byok_direct' : 'bridge',
       serverGeminiConfigured: false,
       userApiKeyConfigured: true,
     });
@@ -3586,8 +3724,7 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== 'true',
-        ws: { server: httpServer },
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
       },
       appType: 'spa',
     });

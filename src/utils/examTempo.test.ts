@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { MistakeCard } from '../types/timecoach';
 import {
+  buildEarlyFinishEvaluationInput,
   buildTempoDeckFromMistakeCards,
   evaluateTempoSimulation,
 } from './examTempo';
@@ -97,3 +98,46 @@ test('evaluateTempoSimulation distinguishes time management vs knowledge gaps an
   assert.equal(mathDiag.primaryBottleneck, 'zaman_yonetimi');
   assert.equal(physicsDiag.primaryBottleneck, 'bilgi_eksigi');
 });
+
+test('#21 buildEarlyFinishEvaluationInput records active question time and excludes unvisited questions', () => {
+  const twoDeck = buildTempoDeckFromMistakeCards(SAMPLE_CARDS, {
+    now: new Date('2026-12-16T10:00:00.000Z'),
+  });
+  const thirdCard = { ...SAMPLE_CARDS[0], id: 'm3', dersAdi: 'Kimya' };
+  const deck = buildTempoDeckFromMistakeCards([...SAMPLE_CARDS, thirdCard], {
+    now: new Date('2026-12-16T10:00:00.000Z'),
+  });
+  assert.equal(twoDeck.length, 2);
+  assert.equal(deck.length, 3);
+
+  const early = buildEarlyFinishEvaluationInput({
+    deck,
+    answers: {
+      [deck[0].id]: {
+        questionId: deck[0].id,
+        dersAdi: deck[0].dersAdi,
+        selectedIndex: deck[0].correctIndex,
+        isCorrect: true,
+        elapsedSec: 32,
+        recommendedSec: deck[0].recommendedSec,
+        touredOut: false,
+        tourSolved: 1,
+      },
+    },
+    elapsedByQuestion: {},
+    touredIds: { [deck[1].id]: true },
+    currentQuestionId: deck[1].id,
+    questionElapsedSec: 18,
+    currentTour: 1,
+  });
+
+  // 3. soru hiç görülmediği için hariç tutulmalı; 2. soru aktif 18 sn ile boş olarak kaydedilmeli
+  assert.equal(early.evaluatedDeck.length, 2);
+  assert.equal(early.answers.length, 2);
+  assert.equal(early.answers[0].elapsedSec, 32);
+  assert.equal(early.answers[1].questionId, deck[1].id);
+  assert.equal(early.answers[1].selectedIndex, null);
+  assert.equal(early.answers[1].elapsedSec, 18);
+  assert.equal(early.answers[1].touredOut, true);
+});
+
