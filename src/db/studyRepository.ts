@@ -4,7 +4,12 @@
 
 import { randomInt } from 'node:crypto';
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
-import { db } from './index.ts';
+import {
+  db,
+  getFocusSessionColumns,
+  getGoalContractColumns,
+  schemaCapabilities,
+} from './index.ts';
 import {
   academicToolkits,
   apiBaglantilari,
@@ -50,12 +55,16 @@ import type {
   CoachFeedback,
   CoachTrigger,
   DistractionTelemetryEvent,
+  FamilyBusyWindow,
   FamilyRewardItem,
+  FocusSelfReflection,
   FocusSession,
+  ParentAutonomyLevel,
   ParentCheerBadge,
   ParentGoalContract,
   ParentStudentSummary,
   ParentTeacherMessage,
+  RestDayFreezeState,
   StudyBlock,
   TeacherPilotStats,
   TeacherStudentDetail,
@@ -71,7 +80,7 @@ export async function getUserWorkspaceData(userId: number) {
         .where(eq(studyBlocks.userId, userId))
         .orderBy(studyBlocks.baslangicZamani),
       db
-        .select()
+        .select(getFocusSessionColumns())
         .from(focusSessions)
         .where(eq(focusSessions.userId, userId))
         .orderBy(desc(focusSessions.baslangicZamani)),
@@ -87,6 +96,7 @@ export async function getUserWorkspaceData(userId: number) {
           saglayici: apiBaglantilari.saglayici,
           seciliModel: apiBaglantilari.seciliModel,
           anahtarSon4: apiBaglantilari.anahtarSon4,
+          sifreliApiAnahtari: apiBaglantilari.sifreliApiAnahtari,
           aktifMi: apiBaglantilari.aktifMi,
         })
         .from(apiBaglantilari)
@@ -94,13 +104,23 @@ export async function getUserWorkspaceData(userId: number) {
         .orderBy(desc(apiBaglantilari.createdAt)),
     ]);
 
-    const apiConnections: ApiConnectionInfo[] = connections.map((c) => ({
-      baglantiId: c.baglantiId,
-      saglayici: c.saglayici as AiProviderName,
-      seciliModel: c.seciliModel ?? null,
-      maskeliAnahtar: c.anahtarSon4,
-      aktifMi: c.aktifMi,
-    }));
+    const apiConnections: ApiConnectionInfo[] = connections.map((c) => {
+      let requiresReconnect = false;
+      try {
+        decryptApiKey(c.sifreliApiAnahtari);
+      } catch {
+        requiresReconnect = true;
+      }
+      return {
+        baglantiId: c.baglantiId,
+        saglayici: c.saglayici as AiProviderName,
+        seciliModel: c.seciliModel ?? null,
+        maskeliAnahtar: c.anahtarSon4 === 'Sunucu' ? 'Sunucu Anahtarı' : c.anahtarSon4,
+        useServerKey: c.anahtarSon4 === 'Sunucu',
+        aktifMi: c.aktifMi,
+        ...(requiresReconnect ? { requiresReconnect: true } : {}),
+      };
+    });
 
     return { blocks, sessions, coachLogs: logs, apiConnections };
   } catch (error) {
@@ -301,22 +321,26 @@ export async function recordFocusSession(params: {
     const now = new Date();
     const startedAt = new Date(now.getTime() - params.gerceklesenSaniye * 1000);
 
+    const sessionValues = {
+      blockId: params.blockId,
+      userId: params.userId,
+      hedefSureDk: params.hedefSureDk,
+      gerceklesenSure: params.gerceklesenSure,
+      gerceklesenSaniye: params.gerceklesenSaniye,
+      ...(schemaCapabilities.focusSessionsMolaVerilenDk
+        ? { molaVerilenDk: Math.max(0, Math.round(params.molaVerilenDk ?? 0)) }
+        : {}),
+      engellenenUygulamaSayisi: params.engellenenUygulamaSayisi,
+      kesintiNedeni: params.kesintiNedeni,
+      veliOnayDurumu: params.veliOnayDurumu ?? 'onaylandi',
+      baslangicZamani: startedAt,
+      bitisZamani: now,
+    };
+
     const insertedSession = await db
       .insert(focusSessions)
-      .values({
-        blockId: params.blockId,
-        userId: params.userId,
-        hedefSureDk: params.hedefSureDk,
-        gerceklesenSure: params.gerceklesenSure,
-        gerceklesenSaniye: params.gerceklesenSaniye,
-        molaVerilenDk: Math.max(0, Math.round(params.molaVerilenDk ?? 0)),
-        engellenenUygulamaSayisi: params.engellenenUygulamaSayisi,
-        kesintiNedeni: params.kesintiNedeni,
-        veliOnayDurumu: params.veliOnayDurumu ?? 'onaylandi',
-        baslangicZamani: startedAt,
-        bitisZamani: now,
-      })
-      .returning();
+      .values(sessionValues)
+      .returning(getFocusSessionColumns());
 
     let updatedBlock = blockRows[0];
     if (params.markCompleted) {
@@ -397,20 +421,30 @@ export async function listUserApiConnections(userId: number): Promise<ApiConnect
         saglayici: apiBaglantilari.saglayici,
         seciliModel: apiBaglantilari.seciliModel,
         anahtarSon4: apiBaglantilari.anahtarSon4,
+        sifreliApiAnahtari: apiBaglantilari.sifreliApiAnahtari,
         aktifMi: apiBaglantilari.aktifMi,
       })
       .from(apiBaglantilari)
       .where(eq(apiBaglantilari.userId, userId))
       .orderBy(desc(apiBaglantilari.createdAt));
 
-    return rows.map((r) => ({
-      baglantiId: r.baglantiId,
-      saglayici: r.saglayici as AiProviderName,
-      seciliModel: r.seciliModel ?? null,
-      maskeliAnahtar: r.anahtarSon4 === 'Sunucu' ? 'Sunucu Anahtarı' : r.anahtarSon4,
-      useServerKey: r.anahtarSon4 === 'Sunucu',
-      aktifMi: r.aktifMi,
-    }));
+    return rows.map((r) => {
+      let requiresReconnect = false;
+      try {
+        decryptApiKey(r.sifreliApiAnahtari);
+      } catch {
+        requiresReconnect = true;
+      }
+      return {
+        baglantiId: r.baglantiId,
+        saglayici: r.saglayici as AiProviderName,
+        seciliModel: r.seciliModel ?? null,
+        maskeliAnahtar: r.anahtarSon4 === 'Sunucu' ? 'Sunucu Anahtarı' : r.anahtarSon4,
+        useServerKey: r.anahtarSon4 === 'Sunucu',
+        aktifMi: r.aktifMi,
+        ...(requiresReconnect ? { requiresReconnect: true } : {}),
+      };
+    });
   } catch (error) {
     console.error('Database error in listUserApiConnections:', error);
     throw new Error('AI sağlayıcı bağlantıları okunamadı.', { cause: error });
@@ -842,14 +876,14 @@ export async function getLinkedStudentsForParent(
       const student = studentRows[0];
 
       // Gizlilik kuralı: Yalnızca çalışma blokları, odak oturumu sayıları ve akademik sınav/duyuru özetleri alınır; coach_logs asla okunmaz.
-      const [rawBlocks, rawSessions, toolkit, memberships, goalContract] = await Promise.all([
+      const [rawBlocks, rawSessions, toolkit, memberships, goalContract, v2Family] = await Promise.all([
         db
           .select()
           .from(studyBlocks)
           .where(eq(studyBlocks.userId, student.id))
           .orderBy(studyBlocks.baslangicZamani),
         db
-          .select()
+          .select(getFocusSessionColumns())
           .from(focusSessions)
           .where(eq(focusSessions.userId, student.id)),
         getUserAcademicToolkit(student.id),
@@ -858,6 +892,7 @@ export async function getLinkedStudentsForParent(
           .from(grupUyeleri)
           .where(eq(grupUyeleri.ogrenciUserId, student.id)),
         getGoalContractByStudent(student.id),
+        getStudentV2FamilyState(student.id),
       ]);
 
       const groupIds = memberships.map((m) => m.grupId);
@@ -890,7 +925,7 @@ export async function getLinkedStudentsForParent(
         hedefSureDk: s.hedefSureDk,
         gerceklesenSure: s.gerceklesenSure,
         gerceklesenSaniye: s.gerceklesenSaniye,
-        molaVerilenDk: s.molaVerilenDk ?? 0,
+        molaVerilenDk: ('molaVerilenDk' in s ? (s.molaVerilenDk as number | null | undefined) : 0) ?? 0,
         engellenenUygulamaSayisi: s.engellenenUygulamaSayisi,
         kesintiNedeni: s.kesintiNedeni,
         veliOnayDurumu: (s.veliOnayDurumu as FocusSession['veliOnayDurumu']) ?? 'onaylandi',
@@ -898,11 +933,12 @@ export async function getLinkedStudentsForParent(
         bitisZamani: (s.bitisZamani ?? new Date()).toISOString(),
       }));
 
+      const approvedSessions = sessions.filter((s) => s.veliOnayDurumu !== 'reddedildi');
       const visibleBlocks = blocks.slice(-12);
-      const stats = computeParentSummaryFromData({ blocks: visibleBlocks, sessions });
+      const stats = computeParentSummaryFromData({ blocks, sessions: approvedSessions });
       const weeklyMetrics = computeParentWeeklyMetrics({
         gunlukHedefDk: student.gunlukHedefDk,
-        sessions,
+        sessions: approvedSessions,
         blocks,
       });
       const effectiveWeeklyGoal = resolveEffectiveWeeklyGoal({
@@ -910,9 +946,25 @@ export async function getLinkedStudentsForParent(
         goalContract,
         fallbackWeeklyGoalDk: weeklyMetrics.haftalikHedefDk,
       });
+      const weekCutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+      let weeklyFocusedMinutes = approvedSessions.reduce((sum, s) => {
+        const ts = new Date(s.bitisZamani || s.baslangicZamani).getTime();
+        return Number.isFinite(ts) && ts >= weekCutoffMs
+          ? sum + Math.max(0, s.gerceklesenSure || 0)
+          : sum;
+      }, 0);
+      if (weeklyFocusedMinutes === 0) {
+        weeklyFocusedMinutes = blocks.reduce((sum, b) => {
+          if (b.durum !== 'tamamlandi') return sum;
+          const ts = new Date(b.baslangicZamani).getTime();
+          return Number.isFinite(ts) && ts >= weekCutoffMs
+            ? sum + Math.max(0, b.sureDk || 0)
+            : sum;
+        }, 0);
+      }
       const effectiveCompletionPct = Math.min(
         100,
-        Math.max(0, Math.round((stats.toplamOdakDakika / effectiveWeeklyGoal) * 100))
+        Math.max(0, Math.round((weeklyFocusedMinutes / effectiveWeeklyGoal) * 100))
       );
       const examSummary = toolkit ? summarizeTrialExams(toolkit.trialExams) : null;
       const mufredatOzeti = toolkit
@@ -927,11 +979,11 @@ export async function getLinkedStudentsForParent(
             curriculumStatus: {},
           });
 
-      const xray = analyzeFocusRhythm({ sessions, blocks });
+      const xray = analyzeFocusRhythm({ sessions: approvedSessions, blocks });
       const recoveryProposal = buildParentRecoveryProposal({
         ogrenciUserId: student.id,
-        blocks: visibleBlocks,
-        sessions,
+        blocks,
+        sessions: approvedSessions,
         academicState: toolkit,
       });
       const parentSignals = buildParentAcademicSignals({
@@ -978,6 +1030,11 @@ export async function getLinkedStudentsForParent(
           sessions,
         }),
         mufredatOzeti,
+        autonomyLevel: v2Family.autonomyLevel ?? (v2Family.requireParentFocusApproval ? 'rehberli' : 'dengeli'),
+        familyBusyWindows: v2Family.familyBusyWindows ?? [],
+        restDayState: toolkit?.restDayState ?? null,
+        recentReflections: (toolkit?.focusReflections ?? []).slice(0, 6),
+        celebratedMilestoneIds: v2Family.celebratedMilestoneIds ?? [],
         haftalikBloklar: buildParentBlocksWithActualDuration({
           blocks: visibleBlocks,
           sessions,
@@ -1059,19 +1116,25 @@ export async function getTeacherPilotStats(
     const studentIds = studentUsers.map((s) => s.id);
     const [allBlocks, allSessions] = await Promise.all([
       db.select().from(studyBlocks).where(inArray(studyBlocks.userId, studentIds)),
-      db.select().from(focusSessions).where(inArray(focusSessions.userId, studentIds)),
+      db.select(getFocusSessionColumns()).from(focusSessions).where(inArray(focusSessions.userId, studentIds)),
     ]);
 
+    const approvedSessions = allSessions.filter((s) => s.veliOnayDurumu !== 'reddedildi');
     const blockSubjectById = new Map<number, string>();
     const subjectStats = new Map<string, { blokSayisi: number; tamamlananSayisi: number }>();
+    let completedBlocksCount = 0;
+
     for (const b of allBlocks) {
       blockSubjectById.set(b.blockId, b.dersAdi);
       const prev = subjectStats.get(b.dersAdi) ?? { blokSayisi: 0, tamamlananSayisi: 0 };
       prev.blokSayisi += 1;
+      if (b.durum === 'tamamlandi') {
+        completedBlocksCount += 1;
+      }
       subjectStats.set(b.dersAdi, prev);
     }
 
-    for (const sess of allSessions) {
+    for (const sess of approvedSessions) {
       const subject = blockSubjectById.get(sess.blockId) ?? 'Diğer';
       const prev = subjectStats.get(subject) ?? { blokSayisi: 0, tamamlananSayisi: 0 };
       prev.tamamlananSayisi += 1;
@@ -1079,20 +1142,20 @@ export async function getTeacherPilotStats(
       subjectStats.set(subject, prev);
     }
 
-    const totalFocusMins = allSessions.reduce((acc, s) => acc + s.gerceklesenSure, 0);
-    const totalWarnings = allSessions.reduce(
+    const totalFocusMins = approvedSessions.reduce((acc, s) => acc + s.gerceklesenSure, 0);
+    const totalWarnings = approvedSessions.reduce(
       (acc, s) => acc + s.engellenenUygulamaSayisi,
       0
     );
 
-    const totalSessionsCount = allSessions.length;
+    const totalSessionsCount = approvedSessions.length;
     const avgCompletion =
-      allBlocks.length > 0 ? Math.round((totalSessionsCount / allBlocks.length) * 100) : 0;
+      allBlocks.length > 0 ? Math.min(100, Math.round((completedBlocksCount / allBlocks.length) * 100)) : 0;
 
     return {
       toplamOgrenci: studentUsers.length,
       toplamTamamlananOturum: totalSessionsCount,
-      ortalamaTamamlanmaOrani: Math.min(100, avgCompletion),
+      ortalamaTamamlanmaOrani: avgCompletion,
       ortalamaHaftalikOdakDk: Math.round(totalFocusMins / studentUsers.length),
       ortalamaDikkatUyarisi: Number((totalWarnings / studentUsers.length).toFixed(1)),
       dersDagilimi: Array.from(subjectStats.entries())
@@ -1112,6 +1175,23 @@ export async function getTeacherPilotStats(
 export function normalizeAcademicToolkitPayload(raw: unknown): AcademicToolkitState {
   const input = (raw && typeof raw === 'object' ? raw : {}) as Partial<AcademicToolkitState>;
   const rawHedef = input.hedefNet;
+  const rawRest = input.restDayState;
+  const normalizedRest: RestDayFreezeState | null =
+    rawRest && typeof rawRest === 'object' && !Array.isArray(rawRest)
+      ? {
+          frozenDates: Array.isArray(rawRest.frozenDates)
+            ? rawRest.frozenDates.filter((d): d is string => typeof d === 'string').slice(-16)
+            : [],
+          weeklyQuota:
+            typeof rawRest.weeklyQuota === 'number' && Number.isFinite(rawRest.weeklyQuota)
+              ? Math.max(1, Math.min(2, Math.round(rawRest.weeklyQuota)))
+              : 1,
+          lastActivatedDate:
+            typeof rawRest.lastActivatedDate === 'string' ? rawRest.lastActivatedDate : null,
+          reason: typeof rawRest.reason === 'string' ? rawRest.reason.slice(0, 120) : null,
+        }
+      : null;
+
   return {
     trialExams: Array.isArray(input.trialExams) ? input.trialExams.slice(0, 60) : [],
     mistakeCards: Array.isArray(input.mistakeCards) ? input.mistakeCards.slice(0, 120) : [],
@@ -1124,6 +1204,10 @@ export function normalizeAcademicToolkitPayload(raw: unknown): AcademicToolkitSt
       rawHedef !== undefined && rawHedef !== null && Number.isFinite(Number(rawHedef))
         ? Math.max(0, Math.min(120, Math.round(Number(rawHedef) * 100) / 100))
         : null,
+    restDayState: normalizedRest,
+    focusReflections: Array.isArray(input.focusReflections)
+      ? input.focusReflections.slice(0, 40)
+      : [],
   };
 }
 
@@ -1146,6 +1230,9 @@ export async function getUserAcademicToolkit(
 
 export interface V2FamilyServerState {
   requireParentFocusApproval: boolean;
+  autonomyLevel?: ParentAutonomyLevel;
+  familyBusyWindows?: FamilyBusyWindow[];
+  celebratedMilestoneIds?: string[];
   rewards?: FamilyRewardItem[];
   cheers?: ParentCheerBadge[];
   xpLedger?: Record<string, number>;
@@ -1213,11 +1300,19 @@ export async function getStudentV2FamilyState(
         ? (rawPayload.v2FamilyState as Partial<V2FamilyServerState>)
         : null;
 
+    const validAutonomy = (val: unknown): ParentAutonomyLevel | undefined =>
+      val === 'rehberli' || val === 'dengeli' || val === 'ozgur' ? val : undefined;
+
     return {
       requireParentFocusApproval:
         typeof rawV2?.requireParentFocusApproval === 'boolean'
           ? rawV2.requireParentFocusApproval
           : true,
+      ...(validAutonomy(rawV2?.autonomyLevel) ? { autonomyLevel: validAutonomy(rawV2?.autonomyLevel) } : {}),
+      ...(Array.isArray(rawV2?.familyBusyWindows) ? { familyBusyWindows: rawV2.familyBusyWindows } : {}),
+      ...(Array.isArray(rawV2?.celebratedMilestoneIds)
+        ? { celebratedMilestoneIds: rawV2.celebratedMilestoneIds }
+        : {}),
       ...(Array.isArray(rawV2?.rewards) ? { rewards: rawV2.rewards } : {}),
       ...(Array.isArray(rawV2?.cheers) ? { cheers: rawV2.cheers } : {}),
       ...(rawV2?.xpLedger && typeof rawV2.xpLedger === 'object' && !Array.isArray(rawV2.xpLedger)
@@ -1264,6 +1359,17 @@ export async function upsertStudentV2FamilyState(
         ? { ...(prevV2.xpLedger ?? {}), ...patch.xpLedger }
         : prevV2.xpLedger;
 
+    const nextAutonomy: ParentAutonomyLevel | undefined =
+      patch.autonomyLevel === 'rehberli' ||
+      patch.autonomyLevel === 'dengeli' ||
+      patch.autonomyLevel === 'ozgur'
+        ? patch.autonomyLevel
+        : prevV2.autonomyLevel === 'rehberli' ||
+          prevV2.autonomyLevel === 'dengeli' ||
+          prevV2.autonomyLevel === 'ozgur'
+        ? prevV2.autonomyLevel
+        : undefined;
+
     const nextV2: V2FamilyServerState = {
       requireParentFocusApproval:
         typeof patch.requireParentFocusApproval === 'boolean'
@@ -1271,6 +1377,17 @@ export async function upsertStudentV2FamilyState(
           : typeof prevV2.requireParentFocusApproval === 'boolean'
           ? prevV2.requireParentFocusApproval
           : true,
+      ...(nextAutonomy ? { autonomyLevel: nextAutonomy } : {}),
+      ...(Array.isArray(patch.familyBusyWindows)
+        ? { familyBusyWindows: patch.familyBusyWindows.slice(0, 20) }
+        : Array.isArray(prevV2.familyBusyWindows)
+        ? { familyBusyWindows: prevV2.familyBusyWindows }
+        : {}),
+      ...(Array.isArray(patch.celebratedMilestoneIds)
+        ? { celebratedMilestoneIds: patch.celebratedMilestoneIds.slice(0, 24) }
+        : Array.isArray(prevV2.celebratedMilestoneIds)
+        ? { celebratedMilestoneIds: prevV2.celebratedMilestoneIds }
+        : {}),
       ...(Array.isArray(patch.rewards)
         ? { rewards: patch.rewards.slice(0, 60) }
         : Array.isArray(prevV2.rewards)
@@ -1359,12 +1476,19 @@ export async function getGoalContractByStudent(
 ): Promise<ParentGoalContract | null> {
   try {
     const rows = await db
-      .select()
+      .select(getGoalContractColumns())
       .from(veliHedefSozlesmeleri)
       .where(eq(veliHedefSozlesmeleri.ogrenciUserId, studentUserId))
       .limit(1);
     if (rows.length === 0) return null;
     const row = rows[0];
+    const rowOdulHedefi = 'odulHedefi' in row ? (row.odulHedefi as string | null | undefined) : null;
+    const rowOdulTeslimEdildi =
+      'odulTeslimEdildi' in row ? Boolean(row.odulTeslimEdildi) : false;
+    const rowOdulTeslimTarihi =
+      'odulTeslimTarihi' in row && row.odulTeslimTarihi instanceof Date
+        ? row.odulTeslimTarihi.toISOString()
+        : null;
     return {
       sozlesmeId: row.sozlesmeId,
       ogrenciUserId: row.ogrenciUserId,
@@ -1374,14 +1498,21 @@ export async function getGoalContractByStudent(
       veliNotu: row.veliNotu,
       ogrenciOnayi: row.ogrenciOnayi,
       veliOnayi: row.veliOnayi,
-      odulHedefi: row.odulHedefi ?? null,
-      odulTeslimEdildi: Boolean(row.odulTeslimEdildi),
-      odulTeslimTarihi: row.odulTeslimTarihi ? row.odulTeslimTarihi.toISOString() : null,
+      odulHedefi: rowOdulHedefi ?? null,
+      odulTeslimEdildi: rowOdulTeslimEdildi,
+      odulTeslimTarihi: rowOdulTeslimTarihi,
       updatedAt: (row.updatedAt ?? new Date()).toISOString(),
     };
   } catch (error) {
+    const pgCode =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '')
+        : '';
     console.error('Database error in getGoalContractByStudent:', error);
-    return null;
+    if (pgCode === '42P01' || pgCode === '42703') {
+      return null;
+    }
+    throw new Error('Hedef sözleşmesi okunamadı.', { cause: error });
   }
 }
 
@@ -1442,6 +1573,14 @@ export async function upsertGoalContract(params: {
       ? new Date(existing.odulTeslimTarihi)
       : null;
 
+  const rewardColsPayload = schemaCapabilities.veliSozlesmeOdulCols
+    ? {
+        odulHedefi: nextRewardTarget,
+        odulTeslimEdildi: nextDelivered,
+        odulTeslimTarihi: nextDeliveredAt,
+      }
+    : {};
+
   const saved = await db
     .insert(veliHedefSozlesmeleri)
     .values({
@@ -1453,9 +1592,7 @@ export async function upsertGoalContract(params: {
       veliNotu: nextParentNote,
       ogrenciOnayi: nextStudentApproved,
       veliOnayi: nextParentApproved,
-      odulHedefi: nextRewardTarget,
-      odulTeslimEdildi: nextDelivered,
-      odulTeslimTarihi: nextDeliveredAt,
+      ...rewardColsPayload,
       updatedAt: now,
     })
     .onConflictDoUpdate({
@@ -1468,15 +1605,21 @@ export async function upsertGoalContract(params: {
         veliNotu: nextParentNote,
         ogrenciOnayi: nextStudentApproved,
         veliOnayi: nextParentApproved,
-        odulHedefi: nextRewardTarget,
-        odulTeslimEdildi: nextDelivered,
-        odulTeslimTarihi: nextDeliveredAt,
+        ...rewardColsPayload,
         updatedAt: now,
       },
     })
-    .returning();
+    .returning(getGoalContractColumns());
 
   const row = saved[0];
+  const savedOdulHedefi =
+    'odulHedefi' in row ? (row.odulHedefi as string | null | undefined) : nextRewardTarget;
+  const savedOdulTeslimEdildi =
+    'odulTeslimEdildi' in row ? Boolean(row.odulTeslimEdildi) : nextDelivered;
+  const savedOdulTeslimTarihi =
+    'odulTeslimTarihi' in row && row.odulTeslimTarihi instanceof Date
+      ? row.odulTeslimTarihi.toISOString()
+      : null;
   return {
     sozlesmeId: row.sozlesmeId,
     ogrenciUserId: row.ogrenciUserId,
@@ -1486,9 +1629,9 @@ export async function upsertGoalContract(params: {
     veliNotu: row.veliNotu,
     ogrenciOnayi: row.ogrenciOnayi,
     veliOnayi: row.veliOnayi,
-    odulHedefi: row.odulHedefi ?? null,
-    odulTeslimEdildi: Boolean(row.odulTeslimEdildi),
-    odulTeslimTarihi: row.odulTeslimTarihi ? row.odulTeslimTarihi.toISOString() : null,
+    odulHedefi: savedOdulHedefi ?? null,
+    odulTeslimEdildi: savedOdulTeslimEdildi,
+    odulTeslimTarihi: savedOdulTeslimTarihi,
     updatedAt: (row.updatedAt ?? now).toISOString(),
   };
 }
@@ -1563,7 +1706,7 @@ export async function getTeacherStudentDetail(
       .where(eq(studyBlocks.userId, student.id))
       .orderBy(studyBlocks.baslangicZamani),
     db
-      .select()
+      .select(getFocusSessionColumns())
       .from(focusSessions)
       .where(eq(focusSessions.userId, student.id))
       .orderBy(desc(focusSessions.baslangicZamani)),
@@ -1583,7 +1726,7 @@ export async function getTeacherStudentDetail(
     hedefSureDk: s.hedefSureDk,
     gerceklesenSure: s.gerceklesenSure,
     gerceklesenSaniye: s.gerceklesenSaniye,
-    molaVerilenDk: s.molaVerilenDk ?? 0,
+    molaVerilenDk: ('molaVerilenDk' in s ? (s.molaVerilenDk as number | null | undefined) : 0) ?? 0,
     engellenenUygulamaSayisi: s.engellenenUygulamaSayisi,
     kesintiNedeni: s.kesintiNedeni,
     veliOnayDurumu: (s.veliOnayDurumu as FocusSession['veliOnayDurumu']) ?? 'onaylandi',

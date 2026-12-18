@@ -10,6 +10,7 @@ import http from 'node:http';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { Pool } from 'pg';
 import { GoogleGenAI } from '@google/genai';
 import { enforceRole, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { deleteUserByUid, getOrCreateUser, updateUserProfile } from './src/db/users.ts';
@@ -102,7 +103,8 @@ import {
   mutateRoomTimerStateDb,
   removeGroupAnnouncementDb,
 } from './src/lib/roomAndClassStore.ts';
-import { createPool, hasDatabaseConfig } from './src/db/index.ts';
+import { createPool, hasDatabaseConfig, schemaCapabilities } from './src/db/index.ts';
+import { isPersistentEncryptionSecretConfigured } from './src/lib/crypto.ts';
 import {
   checkAndIncrementDailyLimit,
   extractMistakeFromImageWithProvider,
@@ -124,7 +126,11 @@ import {
 import { attachWebSocketHub, disconnectUserSockets, emitToUsers } from './src/lib/wsHub.ts';
 import { createLiveCoachWebSocketServer } from './src/lib/liveCoachBridge.ts';
 import { signLiveSessionToken } from './src/lib/liveToken.ts';
-import { getSupabaseAdmin, verifySupabaseAccessToken } from './src/lib/supabase-admin.ts';
+import {
+  getSupabaseAdmin,
+  isSupabaseServerAuthConfigured,
+  verifySupabaseAccessToken,
+} from './src/lib/supabase-admin.ts';
 import { buildKvkkExportPayload, sanitizePublicErrorMessage } from './src/utils/security.ts';
 import { DEFAULT_AVAILABILITY } from './src/utils/demoSeed.ts';
 import type {
@@ -140,6 +146,7 @@ import type {
 } from './src/types/timecoach.ts';
 import {
   buildFallbackExamScanner,
+  buildFallbackExitTicket,
   buildFallbackMicroSteps,
   buildFallbackParentDigest,
   buildFallbackProofQuiz,
@@ -147,6 +154,7 @@ import {
   buildFallbackRescueWeek,
   buildFallbackTwinQuestion,
   validateExamScannerJson,
+  validateExitTicketJson,
   validateMicroStepsJson,
   validateParentDigestJson,
   validateProofQuizJson,
@@ -277,7 +285,14 @@ async function startServer() {
   app.use(express.json({ limit: '6mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'TimeCoach AI' });
+    res.json({
+      ok: true,
+      service: 'TimeCoach AI',
+      databaseConfigured: hasDatabaseConfig(),
+      supabaseAuthConfigured: isSupabaseServerAuthConfigured(),
+      persistentEncryptionConfigured: isPersistentEncryptionSecretConfigured(),
+      schemaCapabilities,
+    });
   });
 
   app.get('/api/live-coach/status', (_req, res) => {
@@ -459,9 +474,11 @@ async function startServer() {
         telefon?: string;
       };
 
+      const authoritativeRole = req.user!.rol ?? body.rol;
       const user = await getOrCreateUser(uid, email, {
         adSoyad: body.adSoyad ?? tokenName,
-        rol: body.rol ?? req.user!.rol,
+        rol: authoritativeRole,
+        verifiedTokenRole: req.user!.rol,
         sinifDuzeyi: body.sinifDuzeyi,
         telefon: body.telefon,
       });
@@ -3256,6 +3273,8 @@ async function startServer() {
         const verified = await verifySupabaseAccessToken(token);
         const dbUser = await getOrCreateUser(verified.uid, verified.email, {
           adSoyad: verified.name,
+          rol: verified.rol,
+          verifiedTokenRole: verified.rol,
         });
         const rate = checkAndIncrementDailyLimit(`v2:user:${dbUser.id}`);
         if (!rate.allowed) {
@@ -3504,11 +3523,30 @@ async function startServer() {
     const caller = await requireV2Caller(req, res);
     if (!caller) return;
     const body = (req.body ?? {}) as {
-      missedBlocks?: StudyBlock[];
+      missedBlocks?: Array<
+        StudyBlock & {
+          id?: string | number;
+          subject?: string;
+          topic?: string;
+          duration_min?: number;
+          start_at?: string;
+        }
+      >;
       existingBlocks?: StudyBlock[];
       energyScore?: number;
     };
-    const missedBlocks = Array.isArray(body.missedBlocks) ? body.missedBlocks : [];
+    const rawMissed = Array.isArray(body.missedBlocks) ? body.missedBlocks : [];
+    const missedBlocks: StudyBlock[] = rawMissed.map((b, idx) => ({
+      blockId: Number(b.blockId ?? b.id ?? idx + 1),
+      userId: Number(b.userId ?? caller.verifiedUserId ?? 1),
+      dersAdi: String(b.dersAdi ?? b.subject ?? 'Genel Tekrar'),
+      konuNotu: b.konuNotu ?? b.topic ?? null,
+      baslangicZamani: String(b.baslangicZamani ?? b.start_at ?? new Date().toISOString()),
+      sureDk: Number(b.sureDk ?? b.duration_min ?? 45),
+      molaDk: Number(b.molaDk ?? 10),
+      durum: b.durum ?? 'atlandi',
+      kaynak: b.kaynak ?? 'kural_motoru',
+    }));
     const existingBlocks = Array.isArray(body.existingBlocks) ? body.existingBlocks : [];
     const energyScore = Number(body.energyScore || 3);
     let warning: string | undefined;
@@ -3665,6 +3703,92 @@ async function startServer() {
     res.json({ ...fallback, ...(warning ? { warning } : {}) });
   });
 
+  app.post('/api/v2/exit-ticket', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
+    const body = (req.body ?? {}) as {
+      subject?: unknown;
+      topicId?: unknown;
+      topicName?: unknown;
+      strugglingCount?: unknown;
+    };
+    const subject =
+      typeof body.subject === 'string' && body.subject.trim()
+        ? body.subject.trim().slice(0, 60)
+        : 'Matematik';
+    const topicId =
+      typeof body.topicId === 'string' && body.topicId.trim()
+        ? body.topicId.trim().slice(0, 60)
+        : 'genel';
+    const topicName =
+      typeof body.topicName === 'string' && body.topicName.trim()
+        ? body.topicName.trim().slice(0, 120)
+        : 'Temel Konu';
+    const strugglingCount = Math.max(
+      1,
+      Math.min(200, Math.round(Number(body.strugglingCount) || 3))
+    );
+
+    let warning: string | undefined;
+    try {
+      const creds = await resolveV2ByokCredential(req, caller.verifiedUserId);
+      if (!creds) {
+        throw new ByokKeyMissingError();
+      }
+      const promptText = `Ders: ${subject}, Konu: ${topicName}, Zorlanan öğrenci sayısı: ${strugglingCount}. Öğrencilerin 5 dakikada çözebileceği tam 3 soruluk çoktan seçmeli Türkçe "Çıkış Testi (Exit Ticket)" üret. Yalnızca geçerli JSON döndür: {"title": string, "estimatedMinutes": 5, "questions": [{"q": string, "options": [string, string, string, string], "correct_index": number, "explanation": string}]}.`;
+
+      let parsedJson: unknown;
+      if (creds.provider === 'gemini') {
+        const ai = new GoogleGenAI({
+          apiKey: creds.apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
+        const interaction = await ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          input: promptText,
+          system_instruction:
+            'Sınıf dersi sonunda kavramayı ölçen kısa 5 dakikalık çıkış testi (Exit Ticket) hazırlayan öğretmensin. Yalnızca geçerli JSON döndür.',
+          store: false,
+        });
+        const outputs = Array.isArray(interaction.outputs) ? interaction.outputs : [];
+        const textOutput = outputs.find(
+          (o): o is { type: 'text'; text: string } =>
+            Boolean(o && typeof o === 'object' && 'type' in o && o.type === 'text' && 'text' in o)
+        );
+        const rawText = textOutput?.text?.trim();
+        if (!rawText) {
+          throw new Error('EMPTY_AI_RESPONSE');
+        }
+        parsedJson = extractJsonPayloadFromText(rawText);
+      } else {
+        const generated = await generateWithUserProviderDetailed({
+          provider: creds.provider,
+          apiKey: creds.apiKey,
+          model: creds.model,
+          systemInstruction:
+            'Sınıf dersi sonunda kavramayı ölçen kısa 5 dakikalık çıkış testi (Exit Ticket) hazırlayan öğretmensin. Yalnızca geçerli JSON döndür.',
+          userPrompt: promptText,
+          maxTokens: 900,
+        });
+        parsedJson = extractJsonPayloadFromText(generated.text);
+      }
+
+      const validated = validateExitTicketJson(parsedJson, subject, topicId, topicName);
+      if (validated) {
+        res.json(validated);
+        return;
+      }
+    } catch (err) {
+      warning = resolveV2FallbackWarning(err);
+    }
+    const fallback = buildFallbackExitTicket({ subject, topicId, topicName });
+    res.json({ ...fallback, ...(warning ? { warning } : {}) });
+  });
+
   app.post('/api/v2/live-token', async (req, res) => {
     const caller = await requireV2Caller(req, res);
     if (!caller) return;
@@ -3738,6 +3862,20 @@ async function startServer() {
   }
 
   if (hasDatabaseConfig()) {
+    if (!isPersistentEncryptionSecretConfigured()) {
+      console.warn(
+        '[Security] API_KEY_ENCRYPTION_SECRET veya SESSION_SECRET tanımlı değil; veritabanındaki kullanıcı AI anahtarlarının sunucu yeniden başlatmalarında korunabilmesi için .env içinde tanımlayın.'
+      );
+    }
+    const applySchemaCapabilitySet = (colSet: Set<string>) => {
+      schemaCapabilities.focusSessionsMolaVerilenDk = colSet.has('focus_sessions.mola_verilen_dk');
+      schemaCapabilities.odakOnayMolaVerilenDk = colSet.has('odak_onay_istekleri.mola_verilen_dk');
+      schemaCapabilities.veliSozlesmeOdulCols =
+        colSet.has('veli_hedef_sozlesmeleri.odul_hedefi') &&
+        colSet.has('veli_hedef_sozlesmeleri.odul_teslim_edildi') &&
+        colSet.has('veli_hedef_sozlesmeleri.odul_teslim_tarihi');
+    };
+
     try {
       const pool = createPool();
       const expectedColumns: Array<{ table: string; column: string; ddl: string }> = [
@@ -3768,19 +3906,62 @@ async function startServer() {
         },
       ];
 
-      const { rows } = await pool.query<{ table_name: string; column_name: string }>(
-        `SELECT table_name, column_name
-         FROM information_schema.columns
-         WHERE table_schema = current_schema()
-           AND table_name IN ('focus_sessions', 'odak_onay_istekleri', 'veli_hedef_sozlesmeleri')`
-      );
-      const existingSet = new Set(rows.map((r) => `${r.table_name}.${r.column_name}`));
+      const queryExistingCols = async () => {
+        const { rows } = await pool.query<{ table_name: string; column_name: string }>(
+          `SELECT table_name, column_name
+           FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND table_name IN ('focus_sessions', 'odak_onay_istekleri', 'veli_hedef_sozlesmeleri')`
+        );
+        return new Set(rows.map((r) => `${r.table_name}.${r.column_name}`));
+      };
+
+      const existingSet = await queryExistingCols();
+      applySchemaCapabilitySet(existingSet);
+
       const missingDdls = expectedColumns
         .filter((c) => !existingSet.has(`${c.table}.${c.column}`))
         .map((c) => c.ddl);
 
       if (missingDdls.length > 0) {
-        await pool.query(missingDdls.join('\n'));
+        const adminUser = process.env.SQL_ADMIN_USER?.trim();
+        const adminPass = process.env.SQL_ADMIN_PASSWORD?.trim();
+        const sqlHost = process.env.SQL_HOST?.trim();
+        if (!process.env.SUPABASE_DB_HOST?.trim() && sqlHost && adminUser && adminPass) {
+          const adminPool = new Pool({
+            host: sqlHost,
+            port: process.env.SQL_PORT ? Number(process.env.SQL_PORT) : undefined,
+            user: adminUser,
+            password: adminPass,
+            database: process.env.SQL_DB_NAME,
+            ...(process.env.SQL_SSL === 'true' ? { ssl: { rejectUnauthorized: false } } : {}),
+            max: 1,
+            connectionTimeoutMillis: 15000,
+          });
+          try {
+            await adminPool.query(missingDdls.join('\n'));
+            const refreshedSet = await queryExistingCols();
+            applySchemaCapabilitySet(refreshedSet);
+          } catch (ddlErr) {
+            const msg = ddlErr instanceof Error ? ddlErr.message : String(ddlErr);
+            console.log(
+              `[Schema Check] Admin DDL uyarısı (uyumlu mod etkinleştirildi): ${msg}`
+            );
+          } finally {
+            await adminPool.end().catch(() => undefined);
+          }
+        } else {
+          try {
+            await pool.query(missingDdls.join('\n'));
+            const refreshedSet = await queryExistingCols();
+            applySchemaCapabilitySet(refreshedSet);
+          } catch (ddlErr) {
+            const msg = ddlErr instanceof Error ? ddlErr.message : String(ddlErr);
+            console.log(
+              `[Schema Check] Ek kolon DDL uyarısı (uyumlu mod etkinleştirildi): ${msg}`
+            );
+          }
+        }
       }
     } catch (schemaErr) {
       const msg = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);

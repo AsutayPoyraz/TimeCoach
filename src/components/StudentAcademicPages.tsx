@@ -36,6 +36,7 @@ interface StudentExamsPageProps {
     dersAdi: string,
     options?: { konuNotu?: string; sureDk?: number }
   ) => Promise<void>;
+  onUpdateCurriculumStatus?: (topicId: string, status: CurriculumTopicStatus) => void;
 }
 
 export function StudentExamsPage({
@@ -45,6 +46,7 @@ export function StudentExamsPage({
   onAddTrialExam,
   onDeleteTrialExam,
   onBoostSubjectBlock,
+  onUpdateCurriculumStatus,
 }: StudentExamsPageProps) {
   return (
     <div className="space-y-6">
@@ -60,12 +62,16 @@ export function StudentExamsPage({
       <TrialExamsSection
         exams={academicState.trialExams}
         mistakeCards={academicState.mistakeCards}
+        curriculumStatus={academicState.curriculumStatus}
+        sinifDuzeyi={profile.sinifDuzeyi}
+        hedefSinav={profile.hedefSinav}
         userUid={profile.uid}
         hedefNet={academicState.hedefNet}
         onUpdateTargetNet={onUpdateTargetNet}
         onAddExam={onAddTrialExam}
         onDeleteExam={onDeleteTrialExam}
         onBoostSubjectBlock={onBoostSubjectBlock}
+        onUpdateCurriculumStatus={onUpdateCurriculumStatus}
       />
     </div>
   );

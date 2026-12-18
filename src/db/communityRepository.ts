@@ -4,7 +4,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { and, desc, eq, inArray, ne } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, getOdakOnayColumns, schemaCapabilities } from './index.ts';
 import {
   grupUyeleri,
   hazirMesajlar,
@@ -157,24 +157,30 @@ export async function createFocusApprovalRequest(params: {
         )
       );
 
+    const insertValues = {
+      ogrenciUserId: params.ogrenciUserId,
+      blockId: params.blockId,
+      hedefSureDk: params.hedefSureDk,
+      gerceklesenSure: params.gerceklesenSure,
+      gerceklesenSaniye: params.gerceklesenSaniye,
+      ...(schemaCapabilities.odakOnayMolaVerilenDk
+        ? { molaVerilenDk: Math.max(0, Math.round(params.molaVerilenDk ?? 0)) }
+        : {}),
+      engellenenUygulamaSayisi: params.engellenenUygulamaSayisi,
+      kesintiNedeni: params.kesintiNedeni,
+      markCompleted: params.markCompleted,
+      durum: 'bekliyor',
+    };
+
     const inserted = await tx
       .insert(odakOnayIstekleri)
-      .values({
-        ogrenciUserId: params.ogrenciUserId,
-        blockId: params.blockId,
-        hedefSureDk: params.hedefSureDk,
-        gerceklesenSure: params.gerceklesenSure,
-        gerceklesenSaniye: params.gerceklesenSaniye,
-        molaVerilenDk: Math.max(0, Math.round(params.molaVerilenDk ?? 0)),
-        engellenenUygulamaSayisi: params.engellenenUygulamaSayisi,
-        kesintiNedeni: params.kesintiNedeni,
-        markCompleted: params.markCompleted,
-        durum: 'bekliyor',
-      })
-      .returning();
+      .values(insertValues)
+      .returning(getOdakOnayColumns());
 
     return inserted[0];
   });
+
+  const rowMola = 'molaVerilenDk' in row ? (row.molaVerilenDk as number | null | undefined) : 0;
 
   return {
     istekId: row.istekId,
@@ -184,7 +190,7 @@ export async function createFocusApprovalRequest(params: {
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
-    molaVerilenDk: row.molaVerilenDk ?? 0,
+    molaVerilenDk: rowMola ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     markCompleted: row.markCompleted,
@@ -198,7 +204,7 @@ export async function listPendingFocusApprovalsForStudent(
   studentUserId: number
 ): Promise<FocusApprovalRequest[]> {
   const rows = await db
-    .select()
+    .select(getOdakOnayColumns())
     .from(odakOnayIstekleri)
     .where(
       and(
@@ -224,7 +230,7 @@ export async function listPendingFocusApprovalsForStudent(
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
-    molaVerilenDk: row.molaVerilenDk ?? 0,
+    molaVerilenDk: ('molaVerilenDk' in row ? (row.molaVerilenDk as number | null | undefined) : 0) ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     markCompleted: row.markCompleted,
@@ -238,7 +244,7 @@ export async function listRecentFocusApprovalHistoryForStudent(
   studentUserId: number
 ): Promise<FocusApprovalRequest[]> {
   const rows = await db
-    .select()
+    .select(getOdakOnayColumns())
     .from(odakOnayIstekleri)
     .where(
       and(
@@ -265,7 +271,7 @@ export async function listRecentFocusApprovalHistoryForStudent(
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
-    molaVerilenDk: row.molaVerilenDk ?? 0,
+    molaVerilenDk: ('molaVerilenDk' in row ? (row.molaVerilenDk as number | null | undefined) : 0) ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     markCompleted: row.markCompleted,
@@ -293,7 +299,7 @@ export async function listPendingFocusApprovalsForParent(
   if (studentIds.length === 0) return [];
 
   const rows = await db
-    .select()
+    .select(getOdakOnayColumns())
     .from(odakOnayIstekleri)
     .where(
       and(
@@ -330,7 +336,7 @@ export async function listPendingFocusApprovalsForParent(
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
-    molaVerilenDk: row.molaVerilenDk ?? 0,
+    molaVerilenDk: ('molaVerilenDk' in row ? (row.molaVerilenDk as number | null | undefined) : 0) ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     markCompleted: row.markCompleted,
@@ -358,7 +364,7 @@ export async function listFocusApprovalHistoryForParent(
   if (studentIds.length === 0) return [];
 
   const rows = await db
-    .select()
+    .select(getOdakOnayColumns())
     .from(odakOnayIstekleri)
     .where(
       and(
@@ -396,7 +402,7 @@ export async function listFocusApprovalHistoryForParent(
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
-    molaVerilenDk: row.molaVerilenDk ?? 0,
+    molaVerilenDk: ('molaVerilenDk' in row ? (row.molaVerilenDk as number | null | undefined) : 0) ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     markCompleted: row.markCompleted,
@@ -414,7 +420,7 @@ export async function resolveFocusApprovalRequest(params: {
   veliNotu?: string;
 }) {
   const rows = await db
-    .select()
+    .select(getOdakOnayColumns())
     .from(odakOnayIstekleri)
     .where(eq(odakOnayIstekleri.istekId, params.istekId))
     .limit(1);
@@ -456,11 +462,14 @@ export async function resolveFocusApprovalRequest(params: {
         eq(odakOnayIstekleri.durum, 'bekliyor')
       )
     )
-    .returning();
+    .returning(getOdakOnayColumns());
 
   if (updatedRows.length === 0) {
     return { alreadyResolved: true as const, request: reqRow };
   }
+
+  const reqMola =
+    'molaVerilenDk' in reqRow ? (reqRow.molaVerilenDk as number | null | undefined) : 0;
 
   let recorded: Awaited<ReturnType<typeof recordFocusSession>> = null;
   if (params.decision === 'onaylandi') {
@@ -470,7 +479,7 @@ export async function resolveFocusApprovalRequest(params: {
       hedefSureDk: reqRow.hedefSureDk,
       gerceklesenSure: reqRow.gerceklesenSure,
       gerceklesenSaniye: reqRow.gerceklesenSaniye,
-      molaVerilenDk: reqRow.molaVerilenDk ?? 0,
+      molaVerilenDk: reqMola ?? 0,
       engellenenUygulamaSayisi: reqRow.engellenenUygulamaSayisi,
       kesintiNedeni: reqRow.kesintiNedeni,
       veliOnayDurumu: 'onaylandi',
@@ -490,7 +499,7 @@ export async function expireFocusApprovalRequestOnTimeout(params: {
   istekId: number;
 }): Promise<FocusApprovalRequest | null> {
   const rows = await db
-    .select()
+    .select(getOdakOnayColumns())
     .from(odakOnayIstekleri)
     .where(
       and(
@@ -511,7 +520,7 @@ export async function expireFocusApprovalRequestOnTimeout(params: {
       yanitlanmaZamani: new Date(),
     })
     .where(eq(odakOnayIstekleri.istekId, params.istekId))
-    .returning();
+    .returning(getOdakOnayColumns());
 
   const row = updated[0];
   if (!row) return null;
@@ -522,7 +531,7 @@ export async function expireFocusApprovalRequestOnTimeout(params: {
     hedefSureDk: row.hedefSureDk,
     gerceklesenSure: row.gerceklesenSure,
     gerceklesenSaniye: row.gerceklesenSaniye,
-    molaVerilenDk: row.molaVerilenDk ?? 0,
+    molaVerilenDk: ('molaVerilenDk' in row ? (row.molaVerilenDk as number | null | undefined) : 0) ?? 0,
     engellenenUygulamaSayisi: row.engellenenUygulamaSayisi,
     kesintiNedeni: row.kesintiNedeni,
     markCompleted: row.markCompleted,

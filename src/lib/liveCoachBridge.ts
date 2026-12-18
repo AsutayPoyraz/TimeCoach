@@ -23,8 +23,8 @@ import {
   getUserWorkspaceData,
   replacePendingRuleBlocks,
 } from '../db/studyRepository.ts';
-import { getSupabaseAdmin, verifySupabaseAccessToken } from './supabase-admin.ts';
-import { checkAndIncrementDailyLimit } from './aiProviders.ts';
+import { verifySupabaseAccessToken } from './supabase-admin.ts';
+import { checkAndIncrementDailyLimit, supportsGeminiThinkingLevel } from './aiProviders.ts';
 import { verifyLiveSessionToken } from './liveToken.ts';
 import { DEFAULT_AVAILABILITY, createDemoState } from '../utils/demoSeed.ts';
 import {
@@ -431,24 +431,6 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
         if (outcome.focusBlock) {
           outcome.focusBlock = serializeDbBlock(created);
         }
-        const supaAdmin = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ? getSupabaseAdmin() : null;
-        if (supaAdmin && authUser.uid) {
-          await supaAdmin
-            .from('study_blocks')
-            .insert({
-              student_id: authUser.uid,
-              subject: outcome.addedDraft.dersAdi,
-              topic: outcome.addedDraft.konuNotu ?? '',
-              notes: outcome.addedDraft.konuNotu ?? 'Sesli AI Koç ile eklendi',
-              start_at: outcome.addedDraft.baslangicZamani,
-              duration_min: outcome.addedDraft.sureDk,
-              status: 'pending',
-            })
-            .then(
-              () => undefined,
-              () => undefined
-            );
-        }
       } else if (outcome.deletedBlockIds && outcome.deletedBlockIds.length > 0) {
         for (const id of outcome.deletedBlockIds) {
           await deleteStudyBlock(authUser.id, id);
@@ -498,9 +480,13 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
           config: {
             systemInstruction: buildGemmaVoiceSystemInstruction(activeSnapshot),
             maxOutputTokens: 1024,
-            thinkingConfig: {
-              thinkingLevel: ThinkingLevel.MINIMAL,
-            },
+            ...(supportsGeminiThinkingLevel(gemmaVoiceModel)
+              ? {
+                  thinkingConfig: {
+                    thinkingLevel: ThinkingLevel.MINIMAL,
+                  },
+                }
+              : {}),
           },
         });
 
@@ -726,6 +712,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
                   type: 'live:transcript',
                   role: 'user',
                   text: content.inputTranscription.text,
+                  streaming: true,
                 });
               }
               if (content?.outputTranscription?.text) {
@@ -733,6 +720,7 @@ export function createLiveCoachWebSocketServer(): WebSocketServer {
                   type: 'live:transcript',
                   role: 'assistant',
                   text: content.outputTranscription.text,
+                  streaming: true,
                 });
               }
 

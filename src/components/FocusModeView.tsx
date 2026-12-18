@@ -28,6 +28,8 @@ import {
 import type {
   ApiConnectionInfo,
   FocusApprovalRequest,
+  FocusReflectionRating,
+  FocusSelfReflection,
   FocusSession,
   FocusSoundType,
   MiniQuizResult,
@@ -38,8 +40,10 @@ import type {
   ThemeMode,
   UserProfile,
 } from '../types/timecoach';
+import { buildReflectionSummaryStats } from '../utils/roleEnhancements';
 import {
   calculateSessionOutcome,
+  canCompleteFocusSession,
   formatTimerClock,
   matchesDistractionSite,
 } from '../utils/focus';
@@ -123,6 +127,8 @@ interface FocusModeViewProps {
     useAi?: boolean;
   }) => Promise<MiniQuizResult>;
   onOpenAiSettings?: () => void;
+  focusReflections?: FocusSelfReflection[];
+  onSaveReflection?: (input: Omit<FocusSelfReflection, 'id' | 'createdAt'>) => Promise<void>;
 }
 
 interface WarningEvent {
@@ -160,6 +166,8 @@ export function FocusModeView({
   onExtractMistakeCard,
   onGenerateMiniQuiz,
   onOpenAiSettings,
+  focusReflections = [],
+  onSaveReflection,
 }: FocusModeViewProps) {
   const { themeMode, setThemeMode } = useThemeA11y();
   const waitingBlocks = blocks.filter((b) => b.durum === 'bekliyor');
@@ -190,6 +198,7 @@ export function FocusModeView({
   const [proofLockEnabled, setProofLockEnabled] = useState(true);
   const [showProofQuiz, setShowProofQuiz] = useState(false);
   const [proofBadgeNotice, setProofBadgeNotice] = useState<string | null>(null);
+  const [completeValidationError, setCompleteValidationError] = useState<string | null>(null);
   const [isOledFullscreen, setIsOledFullscreen] = useState(false);
   const [sideTab, setSideTab] = useState<'tools' | 'history' | 'solver'>('tools');
   const [parentDecisionBanner, setParentDecisionBanner] = useState<{
@@ -197,6 +206,15 @@ export function FocusModeView({
     title: string;
     note?: string | null;
   } | null>(null);
+  const [pendingReflection, setPendingReflection] = useState<{
+    blockId: number;
+    dersAdi: string;
+    konuNotu?: string | null;
+  } | null>(null);
+  const [inlineReflRating, setInlineReflRating] = useState<FocusReflectionRating | null>(null);
+  const [inlineReflNote, setInlineReflNote] = useState('');
+  const [inlineReflAuto, setInlineReflAuto] = useState(false);
+  const [isSavingInlineRefl, setIsSavingInlineRefl] = useState(false);
   const prevThemeBeforeOledRef = useRef<ThemeMode>(themeMode);
   const hasAutoCompletedRef = useRef(false);
   const trackedApprovalRef = useRef<{ istekId: number; dersAdi: string } | null>(null);
@@ -369,6 +387,7 @@ export function FocusModeView({
       setDistractionCount(0);
       setWarnings([]);
       setShowEarlyStopModal(false);
+      setCompleteValidationError(null);
     } else if (prevSureDkRef.current !== nextSureDk) {
       prevSureDkRef.current = nextSureDk;
       if (!isRunning) {
@@ -590,7 +609,7 @@ export function FocusModeView({
       }
       const outcome = calculateSessionOutcome({
         targetMinutes: selectedBlock.sureDk,
-        elapsedSeconds: Math.max(60, elapsedSeconds),
+        elapsedSeconds,
         distractionCount,
       });
       const res = await onSessionSaved({
@@ -612,6 +631,16 @@ export function FocusModeView({
       }
       if (!res || res.status === 'saved') {
         trackedApprovalRef.current = null;
+        if (onSaveReflection) {
+          setPendingReflection({
+            blockId: selectedBlock.blockId,
+            dersAdi: completedSubject,
+            konuNotu: selectedBlock.konuNotu ?? null,
+          });
+          setInlineReflRating(null);
+          setInlineReflNote('');
+          setInlineReflAuto(false);
+        }
         setBreakSubjectName(completedSubject);
         setShowSmartBreak(true);
       }
@@ -622,6 +651,18 @@ export function FocusModeView({
 
   const handleCompleteNow = async () => {
     if (!selectedBlock || isSaving || waitingCompletionApproval) return;
+    const gate = canCompleteFocusSession({
+      targetMinutes: selectedBlock.sureDk,
+      elapsedSeconds,
+    });
+    if (!gate.allowed) {
+      setCompleteValidationError(
+        gate.message ??
+          `Oturumu tamamlamak için en az ${gate.minRequiredSeconds} saniye odaklanmalısın.`
+      );
+      return;
+    }
+    setCompleteValidationError(null);
     setParentDecisionBanner(null);
     setPreviewAudio(false);
 
@@ -631,7 +672,7 @@ export function FocusModeView({
       try {
         const outcome = calculateSessionOutcome({
           targetMinutes: selectedBlock.sureDk,
-          elapsedSeconds: Math.max(60, elapsedSeconds),
+          elapsedSeconds,
           distractionCount,
         });
         const res = await onSessionSaved({
@@ -797,6 +838,105 @@ export function FocusModeView({
           )}
         </div>
       </div>
+
+      {pendingReflection && onSaveReflection && !showSmartBreak && (
+        <section
+          aria-label="Odak sonu 10 saniye öz-değerlendirme"
+          data-testid="focus-inline-reflection"
+          className="tc-glass-panel rounded-2xl p-4 sm:p-5 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                Odak Sonu 10 sn Öz-Değerlendirme · {pendingReflection.dersAdi}
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Konu nasıl oturdu? İki dokunuşla kaydet, gerekirse yarın için 30 dk kısa tekrar eklensin.
+              </p>
+            </div>
+            <GlassInteractiveButton
+              contentClassName="relative z-10 inline-flex items-center"
+              onClick={() => setPendingReflection(null)}
+              className="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-[#1f2633]"
+            >
+              Şimdi Geç
+            </GlassInteractiveButton>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {([
+              { id: 'peki', label: 'Pekiydi' },
+              { id: 'tekrar', label: 'Tekrar Gerekir' },
+              { id: 'zorlandim', label: 'Zorlandım' },
+            ] as const).map((opt) => (
+              <GlassActionButton
+                key={opt.id}
+                type="button"
+                size="sm"
+                variant={inlineReflRating === opt.id ? 'primary' : 'secondary'}
+                onClick={() => {
+                  setInlineReflRating(opt.id);
+                  setInlineReflAuto(opt.id !== 'peki');
+                }}
+              >
+                {opt.label}
+              </GlassActionButton>
+            ))}
+          </div>
+          {inlineReflRating && (
+            <div className="space-y-2.5 pt-1">
+              <input
+                type="text"
+                value={inlineReflNote}
+                onChange={(e) => setInlineReflNote(e.target.value)}
+                placeholder="İsteğe bağlı 1 satır not (örn. Denklemler tekrar edilecek)"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {inlineReflRating !== 'peki' ? (
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={inlineReflAuto}
+                      onChange={(e) => setInlineReflAuto(e.target.checked)}
+                      className="accent-sky-600"
+                    />
+                    Yarın programa 30 dk kısa tekrar bloğu ekle
+                  </label>
+                ) : (
+                  <span className="text-xs text-emerald-700 dark:text-emerald-300">
+                    Konunun oturduğu kaydedilecek.
+                  </span>
+                )}
+                <GlassActionButton
+                  type="button"
+                  size="sm"
+                  variant="emerald"
+                  disabled={isSavingInlineRefl}
+                  onClick={async () => {
+                    if (!inlineReflRating || isSavingInlineRefl) return;
+                    setIsSavingInlineRefl(true);
+                    try {
+                      await onSaveReflection({
+                        blockId: pendingReflection.blockId,
+                        dersAdi: pendingReflection.dersAdi,
+                        konuNotu: pendingReflection.konuNotu ?? null,
+                        rating: inlineReflRating,
+                        note: inlineReflNote.trim() || null,
+                        autoScheduledReview: inlineReflRating !== 'peki' && inlineReflAuto,
+                      });
+                      setPendingReflection(null);
+                    } finally {
+                      setIsSavingInlineRefl(false);
+                    }
+                  }}
+                >
+                  Kaydet
+                </GlassActionButton>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {proofBadgeNotice && (
         <div
@@ -1083,6 +1223,7 @@ export function FocusModeView({
                     variant="primary"
                     size="lg"
                     onClick={() => {
+                      setCompleteValidationError(null);
                       setPreviewAudio(false);
                       setIsRunning((r) => {
                         const next = !r;
@@ -1160,6 +1301,15 @@ export function FocusModeView({
                     {needsParentApproval ? 'Oturumu Kapat (Veli Onayı)' : 'Erken Bitir'}
                   </GlassActionButton>
                 </div>
+
+                {completeValidationError && (
+                  <p
+                    role="alert"
+                    className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-xs font-medium text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-200"
+                  >
+                    {completeValidationError}
+                  </p>
+                )}
 
                 {showEarlyStopModal && (
                   <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]">
@@ -1405,6 +1555,40 @@ export function FocusModeView({
           </div>
 
           <FocusXrayCard sessions={sessions} blocks={blocks} compact />
+
+          {(() => {
+            const reflStats = buildReflectionSummaryStats(focusReflections);
+            if (reflStats.total === 0) return null;
+            return (
+              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 dark:border-[#1f2633] dark:bg-[#0d1017]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                    Öz-Değerlendirme Özeti ({reflStats.total})
+                  </h2>
+                  <span className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300">
+                    Peki: {reflStats.pekiCount} · Tekrar: {reflStats.tekrarCount} · Zor: {reflStats.zorlandimCount}
+                  </span>
+                </div>
+                <ul className="space-y-1.5 text-xs">
+                  {focusReflections.slice(0, 3).map((r) => (
+                    <li
+                      key={r.id}
+                      className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 dark:border-[#1f2633] dark:bg-[#07090d]"
+                    >
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {r.dersAdi}
+                      </span>
+                      <span aria-hidden="true"> · </span>
+                      <span className="text-sky-800 dark:text-sky-300">
+                        {r.rating === 'peki' ? 'Pekiydi' : r.rating === 'tekrar' ? 'Tekrar Gerekir' : 'Zorlandım'}
+                      </span>
+                      {r.note ? ` — ${r.note}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })()}
           </>
           )}
 
@@ -1427,6 +1611,26 @@ export function FocusModeView({
         durationMinutes={profile.molaSuresiDk || 10}
         subjectName={breakSubjectName ?? selectedBlock?.dersAdi}
         studentId={profile.id}
+        reflectionPrompt={
+          pendingReflection && onSaveReflection
+            ? {
+                subject: pendingReflection.dersAdi,
+                topic: pendingReflection.konuNotu,
+                onSave: async ({ rating, note, autoScheduleReview }) => {
+                  await onSaveReflection({
+                    blockId: pendingReflection.blockId,
+                    dersAdi: pendingReflection.dersAdi,
+                    konuNotu: pendingReflection.konuNotu ?? null,
+                    rating,
+                    note: note || null,
+                    autoScheduledReview: autoScheduleReview,
+                  });
+                  setPendingReflection(null);
+                },
+                onDismiss: () => setPendingReflection(null),
+              }
+            : null
+        }
         onFinishBreak={handleFinishBreak}
       />
 

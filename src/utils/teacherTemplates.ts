@@ -1,10 +1,13 @@
 // src/utils/teacherTemplates.ts
 // Öğretmen Ödev ve Mikro Müdahale (Telafi Paketi) Şablon Kütüphanesi (localStorage kalıcılığı).
 
-import type { ProofQuizQuestionItem } from '../types/timecoach';
+import type {
+  ProofQuizQuestionItem,
+  StudyRecipeBlockDraft,
+} from '../types/timecoach';
 import type { StorageLike } from './phase3Features';
 
-export type TeacherTemplateKind = 'assignment' | 'remedial';
+export type TeacherTemplateKind = 'assignment' | 'remedial' | 'study_recipe';
 
 export interface TeacherTemplateItem {
   id: string;
@@ -17,6 +20,7 @@ export interface TeacherTemplateItem {
   studyGuide?: string;
   studyDurationMin?: number;
   questions?: ProofQuizQuestionItem[];
+  recipeBlocks?: StudyRecipeBlockDraft[];
   createdAt: string;
 }
 
@@ -93,6 +97,48 @@ export const DEFAULT_TEACHER_TEMPLATES: TeacherTemplateItem[] = [
     ],
     createdAt: '2026-12-10T09:10:00.000Z',
   },
+  {
+    id: 'tpl-recipe-turev-kamp',
+    kind: 'study_recipe',
+    name: 'Türev 3 Günlük Hızlı Kamp',
+    title: 'Türev & Ekstremum 3 Günlük Reçete',
+    description: 'Kavram özeti, işaret tablosu ve karma soru çözümü için 3 günlük ardışık çalışma reçetesi.',
+    subject: 'Matematik',
+    recipeBlocks: [
+      { dayOffset: 0, time: '17:30', dersAdi: 'Matematik', konuNotu: 'Türev alma kuralları & teğet eğimi (1. Gün)', sureDk: 40 },
+      { dayOffset: 1, time: '18:00', dersAdi: 'Matematik', konuNotu: 'Artan-azalan & ekstremum işaret tablosu (2. Gün)', sureDk: 45 },
+      { dayOffset: 2, time: '17:30', dersAdi: 'Matematik', konuNotu: 'Karma türev taraması + yanlış kontrolü (3. Gün)', sureDk: 40 },
+    ],
+    createdAt: '2026-12-10T09:15:00.000Z',
+  },
+  {
+    id: 'tpl-recipe-tyt-toparlama',
+    kind: 'study_recipe',
+    name: 'TYT Deneme Sonrası Toparlama Reçetesi',
+    title: 'Deneme Analizi + Hedef Telafi Reçetesi',
+    description: 'Deneme sonrası yanlış soru ayrıştırma, Türkçe paragraf ve Matematik problem pekiştirmesi.',
+    subject: 'Genel',
+    recipeBlocks: [
+      { dayOffset: 0, time: '19:00', dersAdi: 'Türkçe', konuNotu: 'Deneme yanlışları + 20 soru paragraf analizi', sureDk: 35 },
+      { dayOffset: 1, time: '17:30', dersAdi: 'Matematik', konuNotu: 'Denemede kaçan problem tipleri pekiştirmesi', sureDk: 45 },
+      { dayOffset: 2, time: '18:30', dersAdi: 'Fizik', konuNotu: 'Temel kavram & birim kontrol tekrarı', sureDk: 35 },
+    ],
+    createdAt: '2026-12-10T09:20:00.000Z',
+  },
+  {
+    id: 'tpl-recipe-paragraf-problem',
+    kind: 'study_recipe',
+    name: 'Paragraf + Problem Rutin Haftası',
+    title: 'Günlük 35 Dk Paragraf & Problem Rutini',
+    description: 'Sınav temposunu korumak için 3 gün aralıklarla Paragraf ve Problem blokları atar.',
+    subject: 'Türkçe',
+    recipeBlocks: [
+      { dayOffset: 0, time: '17:00', dersAdi: 'Türkçe', konuNotu: 'Süreli 20 soru paragraf rutini', sureDk: 30 },
+      { dayOffset: 1, time: '17:00', dersAdi: 'Matematik', konuNotu: 'Süreli 15 soru sayı-kesir problemi', sureDk: 35 },
+      { dayOffset: 3, time: '17:00', dersAdi: 'Türkçe', konuNotu: 'Anlam bilgisi & hız testi', sureDk: 30 },
+    ],
+    createdAt: '2026-12-10T09:25:00.000Z',
+  },
 ];
 
 export function loadTeacherTemplates(
@@ -109,7 +155,18 @@ export function loadTeacherTemplates(
     }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [...DEFAULT_TEACHER_TEMPLATES];
-    return parsed as TeacherTemplateItem[];
+    const items = parsed as TeacherTemplateItem[];
+    // Eski kurulumlarda study_recipe şablonları eksikse otomatik ekle
+    const existingIds = new Set(items.map((i) => i.id));
+    const missingRecipes = DEFAULT_TEACHER_TEMPLATES.filter(
+      (d) => d.kind === 'study_recipe' && !existingIds.has(d.id)
+    );
+    if (missingRecipes.length > 0) {
+      const merged = [...items, ...missingRecipes];
+      store.setItem(STORAGE_KEY, JSON.stringify(merged));
+      return merged;
+    }
+    return items;
   } catch {
     return [...DEFAULT_TEACHER_TEMPLATES];
   }

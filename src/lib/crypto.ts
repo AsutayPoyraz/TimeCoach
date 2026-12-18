@@ -6,6 +6,13 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 
 let ephemeralKey: Buffer | null = null;
 
+export function isPersistentEncryptionSecretConfigured(): boolean {
+  const secret =
+    process.env.API_KEY_ENCRYPTION_SECRET?.trim() ||
+    process.env.SESSION_SECRET?.trim();
+  return Boolean(secret && secret.length >= 8);
+}
+
 function getEncryptionKey(): Buffer {
   const secret =
     process.env.API_KEY_ENCRYPTION_SECRET?.trim() ||

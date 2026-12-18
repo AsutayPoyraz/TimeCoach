@@ -11,7 +11,7 @@ function getLiveTokenSecret(): string {
     process.env.SESSION_SECRET?.trim() ||
     process.env.API_KEY_ENCRYPTION_SECRET?.trim() ||
     '';
-  if (configured.length >= 16) {
+  if (configured.length >= 8) {
     return configured;
   }
   if (!cachedEphemeralSecret) {

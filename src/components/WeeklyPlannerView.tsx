@@ -33,7 +33,9 @@ import type {
   CoachFeedback,
   CoachLog,
   ExamCalendarEvent,
+  FamilyBusyWindow,
   FocusSession,
+  ParentAutonomyLevel,
   ParentGoalContract,
   PeakEnergySlot,
   StudyBlock,
@@ -42,6 +44,13 @@ import type {
   WeeklyAnalysis,
   WeeklyAvailability,
 } from '../types/timecoach';
+import {
+  AUTONOMY_LEVEL_CONFIG,
+  computeStreakWithFreezes,
+  findFamilyBusyConflicts,
+  getRemainingWeeklyRestDays,
+  pickSlotAvoidingFamilyWindows,
+} from '../utils/roleEnhancements';
 import {
   ENERGY_WINDOW_PRESETS,
   buildWeeklyScheduleIcs,
@@ -165,6 +174,10 @@ interface WeeklyPlannerViewProps {
     ogrenciNotu?: string;
     ogrenciOnayi?: boolean;
   }) => Promise<ParentGoalContract>;
+  familyBusyWindows?: FamilyBusyWindow[];
+  autonomyLevel?: ParentAutonomyLevel;
+  celebratedMilestoneIds?: string[];
+  onActivateRestDay?: (reason?: string) => Promise<void>;
 }
 
 type FilterMode = 'today' | 'week';
@@ -218,6 +231,10 @@ export function WeeklyPlannerView({
   onBulkAddBlocks,
   onApplyRescueWeek,
   onSaveGoalContract,
+  familyBusyWindows = [],
+  autonomyLevel = 'rehberli',
+  celebratedMilestoneIds = [],
+  onActivateRestDay,
 }: WeeklyPlannerViewProps) {
   const reduceMotion = useReducedMotionPref();
   const initialAvail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
@@ -313,6 +330,7 @@ export function WeeklyPlannerView({
   const [dragOverDayKey, setDragOverDayKey] = useState<string | null>(null);
   const [movingBlockId, setMovingBlockId] = useState<number | null>(null);
   const [moveStatusNotice, setMoveStatusNotice] = useState<string | null>(null);
+  const [isActivatingRestDay, setIsActivatingRestDay] = useState(false);
 
   useEffect(() => {
     if (!showExportMenu) return;
@@ -534,10 +552,27 @@ export function WeeklyPlannerView({
     );
   }, [blocks]);
 
-  const showRescueBanner = !rescueDismissed && overdueBlocks.length >= 2;
+  const restStatus = useMemo(
+    () => getRemainingWeeklyRestDays(academicState.restDayState),
+    [academicState.restDayState]
+  );
+
+  const streakDays = useMemo(
+    () => computeStreakWithFreezes(sessions, academicState.restDayState),
+    [academicState.restDayState, sessions]
+  );
+
+  const busyConflicts = useMemo(
+    () => findFamilyBusyConflicts(blocks, familyBusyWindows),
+    [blocks, familyBusyWindows]
+  );
+
+  const showRescueBanner =
+    !rescueDismissed && !restStatus.isTodayFrozen && overdueBlocks.length >= 2;
 
   const showCoachBanner =
     !showRescueBanner &&
+    !restStatus.isTodayFrozen &&
     latestCoachLog &&
     latestCoachLog.kullaniciTepkisi === null &&
     (latestCoachLog.tetikleyiciDurum === 'pasif_gun' || analysis.inactiveYesterday);
@@ -1111,12 +1146,21 @@ export function WeeklyPlannerView({
     setSubjectBalanceError(null);
     try {
       const sure = profile.oturumSuresiDk || 50;
-      const target = pickNextOpenStudySlot({
-        existingBlocks: blocks,
-        durationDk: sure,
-        dayOffset: 0,
-        preferredStartHour: 17,
-      });
+      const target =
+        familyBusyWindows.length > 0
+          ? pickSlotAvoidingFamilyWindows({
+              existingBlocks: blocks,
+              busyWindows: familyBusyWindows,
+              durationDk: sure,
+              minDayOffset: 0,
+              preferredHour: 17,
+            })
+          : pickNextOpenStudySlot({
+              existingBlocks: blocks,
+              durationDk: sure,
+              dayOffset: 0,
+              preferredStartHour: 17,
+            });
       await onAddBlock({
         dersAdi: subject,
         konuNotu: topicNote ?? `${subject} konu ve soru tekrarı`,
@@ -1475,6 +1519,95 @@ export function WeeklyPlannerView({
         </div>
       </section>
 
+      {/* Empatik Dinlenme Günü (Seri Dondurma) & Aile Özerklik / Çakışma Özeti */}
+      <section
+        aria-label="Seri koruması ve dinlenme günü"
+        data-testid="rest-day-freeze-card"
+        className="tc-glass-panel rounded-2xl px-4 py-3.5 sm:px-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between print:hidden"
+      >
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+            <span className="font-semibold text-slate-900 dark:text-white">
+              Odak Serisi: <span className="font-mono-tabular text-sky-800 dark:text-sky-300">{streakDays} gün</span>
+            </span>
+            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+            <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+              Haftalık Dinlenme Hakkı: {restStatus.remaining}/{restStatus.quota}
+            </span>
+            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+            <span className="text-slate-600 dark:text-slate-300">
+              {AUTONOMY_LEVEL_CONFIG[autonomyLevel].studentBannerText}
+            </span>
+          </div>
+          {restStatus.isTodayFrozen ? (
+            <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
+              Bugün empatik dinlenme günü aktif: serin koruma altında ve bekleyen blokların cezasız olarak uygun günlere kaydırıldı.
+            </p>
+          ) : (
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Yorulduğun veya okul yükünün arttığı günlerde serini kırmadan 1 dinlenme günü ilan edebilirsin.
+            </p>
+          )}
+          {busyConflicts.length > 0 && (
+            <div className="pt-1 flex flex-wrap items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
+              <span>
+                Aile takvimi çakışması: {busyConflicts[0].dersAdi} ({busyConflicts[0].windowLabel} · {busyConflicts[0].windowRange})
+              </span>
+              {onUpdateBlock && (
+                <GlassActionButton
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => {
+                    const targetConflict = busyConflicts[0];
+                    const blk = blocks.find((b) => b.blockId === targetConflict.blockId);
+                    if (!blk) return;
+                    const safeSlot = pickSlotAvoidingFamilyWindows({
+                      existingBlocks: blocks.filter((b) => b.blockId !== blk.blockId),
+                      busyWindows: familyBusyWindows,
+                      durationDk: blk.sureDk || 45,
+                      minDayOffset: 0,
+                      preferredHour: 17,
+                    });
+                    void onUpdateBlock(blk.blockId, { baslangicZamani: safeSlot.toISOString() });
+                    setMoveStatusNotice(
+                      `"${blk.dersAdi}" bloğu aile takvimi dışındaki uygun saate kaydırıldı.`
+                    );
+                  }}
+                >
+                  Çakışmayı Uygun Saate Kaydır
+                </GlassActionButton>
+              )}
+            </div>
+          )}
+        </div>
+
+        {onActivateRestDay && (
+          <div className="shrink-0">
+            <GlassActionButton
+              variant={restStatus.isTodayFrozen ? 'emerald' : 'secondary'}
+              size="sm"
+              disabled={restStatus.isTodayFrozen || restStatus.remaining <= 0 || isActivatingRestDay}
+              onClick={async () => {
+                if (isActivatingRestDay) return;
+                setIsActivatingRestDay(true);
+                try {
+                  await onActivateRestDay('Planlı zihinsel dinlenme ve toparlanma');
+                } finally {
+                  setIsActivatingRestDay(false);
+                }
+              }}
+            >
+              {isActivatingRestDay && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+              {restStatus.isTodayFrozen
+                ? 'Dinlenme Günü Aktif'
+                : restStatus.remaining <= 0
+                ? 'Haftalık Hak Kullanıldı'
+                : 'Bugünü Dinlenme Günü İlan Et'}
+            </GlassActionButton>
+          </div>
+        )}
+      </section>
+
       {/* Kompakt Ders Hedef Dengesi Şeridi (Haftalık Saat Hedefi vs Tamamlanan/Planlı) */}
       {subjectWeeklyBalance.items.length > 0 && (
         <section
@@ -1627,7 +1760,12 @@ export function WeeklyPlannerView({
         />
       )}
 
-      <RewardProgressWallet xpTotal={xpTotal} studentId={profile.id} compact />
+      <RewardProgressWallet
+        xpTotal={xpTotal}
+        studentId={profile.id}
+        celebratedMilestoneIds={celebratedMilestoneIds}
+        compact
+      />
 
       {/* Pasif gün tespit edildiğinde empatik AI Koç bildirimi */}
       {showCoachBanner && latestCoachLog && (

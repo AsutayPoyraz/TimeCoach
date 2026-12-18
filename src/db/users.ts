@@ -16,7 +16,20 @@ import { DEFAULT_AVAILABILITY } from '../utils/demoSeed.ts';
 import type { UserRole } from '../types/timecoach.ts';
 
 const VALID_ROLES: UserRole[] = ['ogrenci', 'veli', 'ogretmen'];
-const INITIAL_ROLE_RACE_WINDOW_MS = 10 * 60 * 1000;
+const INITIAL_ROLE_RACE_WINDOW_MS = 2 * 60 * 1000;
+
+export function resolveAuthoritativeSyncRole(params: {
+  verifiedTokenRole?: UserRole;
+  requestedBodyRole?: UserRole;
+}): UserRole | undefined {
+  if (params.verifiedTokenRole && VALID_ROLES.includes(params.verifiedTokenRole)) {
+    return params.verifiedTokenRole;
+  }
+  if (params.requestedBodyRole && VALID_ROLES.includes(params.requestedBodyRole)) {
+    return params.requestedBodyRole;
+  }
+  return undefined;
+}
 
 export async function getOrCreateUser(
   uid: string,
@@ -24,6 +37,7 @@ export async function getOrCreateUser(
   options?: {
     adSoyad?: string;
     rol?: UserRole;
+    verifiedTokenRole?: UserRole;
     sinifDuzeyi?: string;
     telefon?: string;
   }
@@ -37,12 +51,23 @@ export async function getOrCreateUser(
 
     if (existing.length > 0) {
       const current = existing[0];
+      const verifiedRole =
+        options?.verifiedTokenRole && VALID_ROLES.includes(options.verifiedTokenRole)
+          ? options.verifiedTokenRole
+          : null;
       const requestedRole =
         options?.rol && VALID_ROLES.includes(options.rol) ? options.rol : null;
+      // Verified JWT role always overrides untrusted client body role;
+      // only if JWT has no role claim (e.g. brand-new OAuth user hitting race) is requestedRole considered inside the short race window.
+      const candidateRole = verifiedRole ?? requestedRole;
+      const hasTrustedOrEmptyRacePermission =
+        Boolean(verifiedRole && verifiedRole === candidateRole) ||
+        (!verifiedRole && requestedRole !== null);
 
       if (
-        requestedRole &&
-        requestedRole !== current.rol &&
+        hasTrustedOrEmptyRacePermission &&
+        candidateRole &&
+        candidateRole !== current.rol &&
         current.rol === 'ogrenci'
       ) {
         const createdAtMs = current.createdAt ? new Date(current.createdAt).getTime() : 0;
@@ -71,7 +96,7 @@ export async function getOrCreateUser(
             const updatedRows = await db
               .update(users)
               .set({
-                rol: requestedRole,
+                rol: candidateRole,
                 ...(options?.adSoyad?.trim() ? { adSoyad: options.adSoyad.trim() } : {}),
                 ...(options?.sinifDuzeyi?.trim() ? { sinifDuzeyi: options.sinifDuzeyi.trim() } : {}),
                 ...(options?.telefon?.trim() ? { telefon: options.telefon.trim() } : {}),
@@ -90,7 +115,10 @@ export async function getOrCreateUser(
 
     const fallbackName = options?.adSoyad?.trim() || email.split('@')[0] || 'Kullanıcı';
     const role: UserRole =
-      options?.rol && VALID_ROLES.includes(options.rol) ? options.rol : 'ogrenci';
+      resolveAuthoritativeSyncRole({
+        verifiedTokenRole: options?.verifiedTokenRole,
+        requestedBodyRole: options?.rol,
+      }) ?? 'ogrenci';
     const grade = options?.sinifDuzeyi?.trim() || '11. Sınıf';
     const phone = options?.telefon?.trim() || null;
 

@@ -21,21 +21,60 @@ function readPublicSupabaseConfig(): { url?: string; publishableKey?: string } {
   return {};
 }
 
-export function getSupabaseAdmin(): SupabaseClient | null {
+function resolveSupabaseUrlAndKey(): {
+  url: string;
+  key: string;
+  source: 'env' | 'applet-config' | 'none';
+  hasServiceRoleKey: boolean;
+} {
   const fallback = readPublicSupabaseConfig();
-  const url = (
-    process.env.SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    fallback.url ||
-    ''
-  ).trim();
-  const key = (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  const envUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const fallbackUrl = (fallback.url || '').trim();
+  const url = envUrl || fallbackUrl;
+
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const envAnonKey = (
     process.env.SUPABASE_ANON_KEY ||
     process.env.VITE_SUPABASE_ANON_KEY ||
-    fallback.publishableKey ||
     ''
   ).trim();
+  const fallbackKey = (fallback.publishableKey || '').trim();
+  const key = serviceRoleKey || envAnonKey || fallbackKey;
+
+  const source: 'env' | 'applet-config' | 'none' =
+    url && key
+      ? envUrl || serviceRoleKey || envAnonKey
+        ? 'env'
+        : 'applet-config'
+      : 'none';
+
+  return {
+    url,
+    key,
+    source,
+    hasServiceRoleKey: Boolean(serviceRoleKey),
+  };
+}
+
+export function getSupabaseAuthStatus(): {
+  configured: boolean;
+  source: 'env' | 'applet-config' | 'none';
+  hasServiceRoleKey: boolean;
+} {
+  const resolved = resolveSupabaseUrlAndKey();
+  return {
+    configured: Boolean(resolved.url && resolved.key),
+    source: resolved.source,
+    hasServiceRoleKey: resolved.hasServiceRoleKey,
+  };
+}
+
+export function isSupabaseServerAuthConfigured(): boolean {
+  return getSupabaseAuthStatus().configured;
+}
+
+export function getSupabaseAdmin(): SupabaseClient | null {
+  const { url, key } = resolveSupabaseUrlAndKey();
 
   if (!url || !key) {
     return null;

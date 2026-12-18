@@ -63,6 +63,54 @@ export interface LiveTranscriptItem {
   role: 'user' | 'assistant' | 'tool';
   text: string;
   timestamp: string;
+  streaming?: boolean;
+}
+
+export function finalizeLiveTranscriptTurn(prev: LiveTranscriptItem[]): LiveTranscriptItem[] {
+  const last = prev[prev.length - 1];
+  if (!last || !last.streaming) return prev;
+  return [...prev.slice(0, -1), { ...last, streaming: false }];
+}
+
+export function appendLiveTranscriptItem(
+  prev: LiveTranscriptItem[],
+  params: {
+    role: LiveTranscriptItem['role'];
+    text: string;
+    streaming?: boolean;
+    id?: string;
+    timestamp?: string;
+  }
+): LiveTranscriptItem[] {
+  const clean = params.text.trim();
+  if (!clean) return prev;
+  const last = prev[prev.length - 1];
+  if (
+    Boolean(params.streaming) &&
+    last &&
+    last.role === params.role &&
+    last.streaming === true &&
+    params.role !== 'tool'
+  ) {
+    const merged = `${last.text} ${clean}`.replace(/\s+/g, ' ').trim();
+    return [...prev.slice(0, -1), { ...last, text: merged, streaming: true }];
+  }
+
+  const closedPrev =
+    last && last.streaming
+      ? [...prev.slice(0, -1), { ...last, streaming: false }]
+      : prev;
+
+  return [
+    ...closedPrev.slice(-39),
+    {
+      id: params.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      role: params.role,
+      text: clean,
+      timestamp: params.timestamp ?? new Date().toISOString(),
+      streaming: Boolean(params.streaming),
+    },
+  ];
 }
 
 import type { LiveToolExecutionOutcome } from '../utils/liveCoachTools';
@@ -353,31 +401,15 @@ export function useGeminiLiveCoach({
   }, [cleanupAudioAndSocket]);
 
   const appendTranscript = useCallback(
-    (role: LiveTranscriptItem['role'], text: string) => {
-      const clean = text.trim();
-      if (!clean) return;
-      setTranscripts((prev) => {
-        const last = prev[prev.length - 1];
-        if (last && last.role === role && role !== 'tool') {
-          const merged = `${last.text} ${clean}`.replace(/\s+/g, ' ').trim();
-          return [
-            ...prev.slice(0, -1),
-            { ...last, text: merged },
-          ];
-        }
-        return [
-          ...prev.slice(-39),
-          {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            role,
-            text: clean,
-            timestamp: new Date().toISOString(),
-          },
-        ];
-      });
+    (role: LiveTranscriptItem['role'], text: string, streaming = false) => {
+      setTranscripts((prev) => appendLiveTranscriptItem(prev, { role, text, streaming }));
     },
     []
   );
+
+  const finalizeStreamingTranscript = useCallback(() => {
+    setTranscripts((prev) => finalizeLiveTranscriptTurn(prev));
+  }, []);
 
   const playOutputAudioChunk = useCallback((base64Pcm: string) => {
     const ctx = outputCtxRef.current;
@@ -603,15 +635,18 @@ export function useGeminiLiveCoach({
 
               const content = msg.serverContent;
               if (content?.inputTranscription?.text) {
-                appendTranscript('user', content.inputTranscription.text);
+                appendTranscript('user', content.inputTranscription.text, true);
               }
               if (content?.outputTranscription?.text) {
-                appendTranscript('assistant', content.outputTranscription.text);
+                appendTranscript('assistant', content.outputTranscription.text, true);
               }
               for (const part of content?.modelTurn?.parts ?? []) {
                 if (part.inlineData?.data) {
                   playOutputAudioChunk(part.inlineData.data);
                 }
+              }
+              if (content?.turnComplete || content?.interrupted) {
+                finalizeStreamingTranscript();
               }
               if (content?.interrupted) {
                 stopPlaybackQueue();
@@ -719,6 +754,7 @@ export function useGeminiLiveCoach({
                 model?: string;
                 role?: 'user' | 'assistant';
                 text?: string;
+                streaming?: boolean;
                 status?: 'in_progress' | 'idle';
                 message?: string;
                 reason?: string;
@@ -744,11 +780,12 @@ export function useGeminiLiveCoach({
               }
 
               if (msg.type === 'live:transcript' && msg.text && msg.role) {
-                appendTranscript(msg.role, msg.text);
+                appendTranscript(msg.role, msg.text, Boolean(msg.streaming));
                 return;
               }
 
               if (msg.type === 'live:interrupted') {
+                finalizeStreamingTranscript();
                 stopPlaybackQueue();
                 setConnectionState('listening');
                 return;
@@ -757,8 +794,11 @@ export function useGeminiLiveCoach({
               if (msg.type === 'live:status') {
                 if (msg.status === 'in_progress') {
                   setConnectionState((prev) => (prev === 'speaking' ? 'speaking' : 'thinking'));
-                } else if (activeSourcesRef.current.size === 0) {
-                  setConnectionState('listening');
+                } else {
+                  finalizeStreamingTranscript();
+                  if (activeSourcesRef.current.size === 0) {
+                    setConnectionState('listening');
+                  }
                 }
                 return;
               }
@@ -912,6 +952,7 @@ export function useGeminiLiveCoach({
       accessToken,
       appendTranscript,
       cleanupAudioAndSocket,
+      finalizeStreamingTranscript,
       isDemoMode,
       liveModel,
       playOutputAudioChunk,

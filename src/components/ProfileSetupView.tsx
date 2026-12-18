@@ -586,6 +586,16 @@ export function ProfileSetupView({
                           </span>
                         </>
                       )}
+                      {conn.requiresReconnect && (
+                        <>
+                          <span className="mx-2 text-slate-300 dark:text-slate-600" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="inline-flex items-center text-xs font-semibold text-amber-700 dark:text-amber-300">
+                            Anahtarı yeniden bağlayın
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">

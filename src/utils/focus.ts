@@ -77,3 +77,27 @@ export function calculateSessionOutcome(params: {
     completed,
   };
 }
+
+export function getMinimumCompletionElapsedSeconds(targetMinutes: number): number {
+  const targetSeconds = Math.max(60, Math.round(targetMinutes * 60));
+  return Math.min(60, Math.max(15, Math.round(targetSeconds * 0.25)));
+}
+
+export function canCompleteFocusSession(params: {
+  targetMinutes: number;
+  elapsedSeconds: number;
+  timeoutApprovalIstekId?: number;
+}): { allowed: boolean; minRequiredSeconds: number; message?: string } {
+  if (params.timeoutApprovalIstekId !== undefined) {
+    return { allowed: true, minRequiredSeconds: 0 };
+  }
+  const minRequiredSeconds = getMinimumCompletionElapsedSeconds(params.targetMinutes);
+  if (params.elapsedSeconds >= minRequiredSeconds) {
+    return { allowed: true, minRequiredSeconds };
+  }
+  return {
+    allowed: false,
+    minRequiredSeconds,
+    message: `Oturumu tamamlamak için en az ${minRequiredSeconds} saniye odaklanmalısın. Daha erken çıkmak için "Erken Bitir" seçeneğini kullan.`,
+  };
+}

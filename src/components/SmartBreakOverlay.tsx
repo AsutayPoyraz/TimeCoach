@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Eye, HeartHandshake, PauseCircle, Sparkles, X } from 'lucide-react';
-import type { ParentCheerBadge } from '../types/timecoach';
+import type { FocusReflectionRating, ParentCheerBadge } from '../types/timecoach';
 import {
   listParentCheers,
   markParentCheerSeen,
@@ -17,11 +17,23 @@ import {
   GlassSegmentedControl,
 } from './GlassMotionControls';
 
+export interface SmartBreakReflectionConfig {
+  subject: string;
+  topic?: string | null;
+  onSave: (input: {
+    rating: FocusReflectionRating;
+    note: string;
+    autoScheduleReview: boolean;
+  }) => Promise<void>;
+  onDismiss: () => void;
+}
+
 interface SmartBreakOverlayProps {
   isOpen: boolean;
   durationMinutes: number;
   subjectName?: string;
   studentId?: string | number;
+  reflectionPrompt?: SmartBreakReflectionConfig | null;
   onFinishBreak: () => void;
 }
 
@@ -32,12 +44,17 @@ export function SmartBreakOverlay({
   durationMinutes,
   subjectName,
   studentId,
+  reflectionPrompt,
   onFinishBreak,
 }: SmartBreakOverlayProps) {
   const [remainingSeconds, setRemainingSeconds] = useState(durationMinutes * 60);
   const [exerciseTab, setExerciseTab] = useState<ExerciseTab>('goz');
   const [breathPhase, setBreathPhase] = useState<'nefes_al' | 'tut' | 'ver'>('nefes_al');
   const [unreadCheer, setUnreadCheer] = useState<ParentCheerBadge | null>(null);
+  const [reflRating, setReflRating] = useState<FocusReflectionRating | null>(null);
+  const [reflNote, setReflNote] = useState('');
+  const [reflAutoSchedule, setReflAutoSchedule] = useState(false);
+  const [isSavingRefl, setIsSavingRefl] = useState(false);
   const onFinishBreakRef = useRef(onFinishBreak);
 
   useEffect(() => {
@@ -55,6 +72,9 @@ export function SmartBreakOverlay({
       }
     };
     setUnreadCheer(null);
+    setReflRating(null);
+    setReflNote('');
+    setReflAutoSchedule(false);
     pullUnread();
     window.addEventListener(V2_DATA_UPDATED_EVENT, pullUnread);
     return () => window.removeEventListener(V2_DATA_UPDATED_EVENT, pullUnread);
@@ -165,6 +185,96 @@ export function SmartBreakOverlay({
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </GlassInteractiveButton>
+          </div>
+        )}
+
+        {reflectionPrompt && (
+          <div
+            data-testid="smart-break-reflection"
+            className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 space-y-2.5 dark:border-sky-500/30 dark:bg-sky-950/25"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold text-slate-900 dark:text-white">
+                10 sn Öz-Değerlendirme · {reflectionPrompt.subject}
+                {reflectionPrompt.topic ? ` (${reflectionPrompt.topic})` : ''}
+              </p>
+              <button
+                type="button"
+                onClick={reflectionPrompt.onDismiss}
+                className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                Şimdi Geç
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {([
+                { id: 'peki', label: 'Pekiydi' },
+                { id: 'tekrar', label: 'Tekrar Gerekir' },
+                { id: 'zorlandim', label: 'Zorlandım' },
+              ] as const).map((opt) => (
+                <GlassActionButton
+                  key={opt.id}
+                  type="button"
+                  size="xs"
+                  variant={reflRating === opt.id ? 'primary' : 'secondary'}
+                  onClick={() => {
+                    setReflRating(opt.id);
+                    setReflAutoSchedule(opt.id !== 'peki');
+                  }}
+                >
+                  {opt.label}
+                </GlassActionButton>
+              ))}
+            </div>
+            {reflRating && (
+              <div className="space-y-2 pt-1">
+                <input
+                  type="text"
+                  value={reflNote}
+                  onChange={(e) => setReflNote(e.target.value)}
+                  placeholder="İsteğe bağlı 1 satır not (örn. Kök bulma adımı tekrar edilmeli)"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {reflRating !== 'peki' ? (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={reflAutoSchedule}
+                        onChange={(e) => setReflAutoSchedule(e.target.checked)}
+                        className="accent-sky-600"
+                      />
+                      Yarın 30 dk kısa tekrar bloğu ekle
+                    </label>
+                  ) : (
+                    <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                      Harika! Konu akışın kaydedilecek.
+                    </span>
+                  )}
+                  <GlassActionButton
+                    type="button"
+                    size="xs"
+                    variant="emerald"
+                    disabled={isSavingRefl}
+                    onClick={async () => {
+                      if (!reflRating || isSavingRefl) return;
+                      setIsSavingRefl(true);
+                      try {
+                        await reflectionPrompt.onSave({
+                          rating: reflRating,
+                          note: reflNote.trim(),
+                          autoScheduleReview: reflRating !== 'peki' && reflAutoSchedule,
+                        });
+                      } finally {
+                        setIsSavingRefl(false);
+                      }
+                    }}
+                  >
+                    Değerlendirmeyi Kaydet
+                  </GlassActionButton>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

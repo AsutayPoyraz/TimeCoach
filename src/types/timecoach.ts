@@ -58,6 +58,7 @@ export interface ApiConnectionInfo {
   maskeliAnahtar: string; // Yalnızca son 4 karakter (örn. "••••a9f2") veya "Sunucu"
   aktifMi: boolean;
   useServerKey?: boolean;
+  requiresReconnect?: boolean;
 }
 
 export type ModelTier = 'recommended' | 'balanced' | 'fast';
@@ -220,6 +221,11 @@ export interface ParentStudentSummary {
   goalContract?: ParentGoalContract | null;
   gunlukOdakTrendi?: ParentDailyFocusPoint[];
   mufredatOzeti?: CurriculumProgressSummary | null;
+  autonomyLevel?: ParentAutonomyLevel;
+  familyBusyWindows?: FamilyBusyWindow[];
+  restDayState?: RestDayFreezeState | null;
+  recentReflections?: FocusSelfReflection[];
+  celebratedMilestoneIds?: string[];
   haftalikBloklar: Array<{
     blockId: number;
     dersAdi: string;
@@ -623,6 +629,8 @@ export interface AcademicToolkitState {
   curriculumStatus: Record<string, CurriculumTopicStatus>;
   examEvents: ExamCalendarEvent[];
   hedefNet?: number | null;
+  restDayState?: RestDayFreezeState | null;
+  focusReflections?: FocusSelfReflection[];
 }
 
 export interface SubjectRoiScore {
@@ -870,5 +878,142 @@ export interface XpLeagueEntry {
   tier: 'Altın' | 'Gümüş' | 'Bronz';
   isCurrentUser?: boolean;
 }
+
+// Öğrenci #1: Empatik Dinlenme Günü / Seri Dondurma
+export interface RestDayFreezeState {
+  frozenDates: string[]; // YYYY-MM-DD
+  weeklyQuota: number;
+  lastActivatedDate: string | null;
+  reason?: string | null;
+}
+
+// Öğrenci #2: Deneme–Müfredat–Program Köprüsü
+export interface ExamCurriculumBridgeItem {
+  topicId: string;
+  dersAdi: string;
+  konu: string;
+  currentStatus: CurriculumTopicStatus;
+  latestSubjectNet: number | null;
+  recommendedDurationDk: number;
+  priorityReason: string;
+}
+
+// Öğrenci #3: Odak Sonu 10 sn Öz-Değerlendirme
+export type FocusReflectionRating = 'peki' | 'tekrar' | 'zorlandim';
+
+export interface FocusSelfReflection {
+  id: string;
+  sessionId?: number | null;
+  blockId?: number | null;
+  dersAdi: string;
+  konuNotu?: string | null;
+  rating: FocusReflectionRating;
+  note?: string | null;
+  autoScheduledReview?: boolean;
+  createdAt: string;
+}
+
+// Veli #4: Yargılamayan Veli İletişim Rehberi
+export interface ParentCoachingCard {
+  id: string;
+  signalLabel: string;
+  tone: 'emerald' | 'sky' | 'amber';
+  sayThis: string;
+  avoidThis: string;
+  rationale: string;
+  suggestedCheerText: string;
+}
+
+// Veli #5: Kademeli Özerklik / Güven Seviyesi Modu
+export type ParentAutonomyLevel = 'rehberli' | 'dengeli' | 'ozgur';
+
+// Veli #6: Çakışma Önleyici Aile Takvimi Penceresi
+export interface FamilyBusyWindow {
+  id: string;
+  label: string;
+  dayOfWeek: number | 'all'; // 0 = Pazartesi .. 6 = Pazar
+  startTime: string; // "HH:mm"
+  endTime: string; // "HH:mm"
+  createdAt: string;
+}
+
+export interface FamilyBusyConflict {
+  blockId: number;
+  dersAdi: string;
+  baslangicZamani: string;
+  windowId: string;
+  windowLabel: string;
+  windowRange: string;
+}
+
+// Veli #7: Kilometre Taşı Kutlamaları
+export interface FamilyMilestoneItem {
+  id: string;
+  title: string;
+  description: string;
+  progressText: string;
+  achieved: boolean;
+  celebrated: boolean;
+}
+
+// Öğretmen #8: Çalışma Reçetesi Blok Taslağı
+export interface StudyRecipeBlockDraft {
+  dayOffset: number;
+  time: string; // "HH:mm"
+  dersAdi: string;
+  konuNotu: string;
+  sureDk: number;
+}
+
+// Öğretmen #9: Ödev / Blok Gerçekçilik Kalibrasyonu
+export interface WorkloadCalibrationResult {
+  level: 'uygun' | 'sinirda' | 'yuksek';
+  weeklyCapacityDk: number;
+  currentPlannedDk: number;
+  projectedWeeklyDk: number;
+  utilizationPct: number;
+  avgFocusCompletionRatio: number;
+  recommendedDurationDk: number;
+  message: string;
+}
+
+// Öğretmen #10: Isı Haritasından 5 Dk Çıkış Testi (Exit Ticket)
+export interface ExitTicketQuestion {
+  q: string;
+  options: string[];
+  correct_index: number;
+  explanation: string;
+}
+
+export interface ExitTicketPayload {
+  title: string;
+  subject: string;
+  topicId: string;
+  topicName: string;
+  estimatedMinutes: number;
+  questions: ExitTicketQuestion[];
+  source: 'ai' | 'fallback';
+  warning?: string;
+}
+
+// Öğretmen #11: Veli Görüşmesi 1 Sayfalık Özet Kartı
+export interface ParentMeetingBrief {
+  studentId: number;
+  studentName: string;
+  gradeAndExam: string;
+  generatedDateLabel: string;
+  weeklyFocusMin: number;
+  weeklyTargetMin: number;
+  completedBlocksCount: number;
+  pendingBlocksCount: number;
+  curriculumProgressPct: number;
+  latestExamSummary: string;
+  strengthNote: string;
+  priorityFocusNote: string;
+  mistakeTrendNote: string;
+  homeSupportActions: string[];
+  parentMessageDraft: string;
+}
+
 
 

@@ -59,6 +59,7 @@ import {
   simulateWhatIfExamOutcome,
 } from '../utils/phase4Features';
 import { computeMistakeRootCauseReport } from '../utils/coachingInsights';
+import { buildExamCurriculumBridge } from '../utils/roleEnhancements';
 import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
 import { callTwinQuestionAi, uploadMistakeImageToStorage } from '../lib/v2Service';
 import { RecallQualityButtons, SpacedRepetitionQueue } from './SpacedRepetitionQueue';
@@ -68,6 +69,9 @@ import { ExamTempoSimulator } from './ExamTempoSimulator';
 interface TrialExamsSectionProps {
   exams: TrialExamRecord[];
   mistakeCards?: MistakeCard[];
+  curriculumStatus?: Record<string, CurriculumTopicStatus>;
+  sinifDuzeyi?: string;
+  hedefSinav?: string;
   userUid?: string;
   hedefNet?: number | null;
   onUpdateTargetNet?: (hedefNet: number | null) => void;
@@ -82,6 +86,7 @@ interface TrialExamsSectionProps {
     dersAdi: string,
     options?: { konuNotu?: string; sureDk?: number }
   ) => Promise<void>;
+  onUpdateCurriculumStatus?: (topicId: string, status: CurriculumTopicStatus) => void;
 }
 
 const DEFAULT_ROWS_BY_TYPE: Record<TrialExamType, string[]> = {
@@ -94,12 +99,16 @@ const DEFAULT_ROWS_BY_TYPE: Record<TrialExamType, string[]> = {
 export function TrialExamsSection({
   exams,
   mistakeCards = [],
+  curriculumStatus = {},
+  sinifDuzeyi,
+  hedefSinav,
   userUid = 'local-user',
   hedefNet,
   onUpdateTargetNet,
   onAddExam,
   onDeleteExam,
   onBoostSubjectBlock,
+  onUpdateCurriculumStatus,
 }: TrialExamsSectionProps) {
   const [showForm, setShowForm] = useState(false);
   const [sinavAdi, setSinavAdi] = useState('');
@@ -146,6 +155,16 @@ export function TrialExamsSection({
   }, [showForm]);
 
   const summary = useMemo(() => summarizeTrialExams(exams), [exams]);
+  const examCurriculumBridge = useMemo(
+    () =>
+      buildExamCurriculumBridge({
+        trialExams: exams,
+        curriculumStatus,
+        sinifDuzeyi,
+        hedefSinav,
+      }),
+    [curriculumStatus, exams, hedefSinav, sinifDuzeyi]
+  );
   const rootCauseReport = useMemo(
     () => computeMistakeRootCauseReport(mistakeCards),
     [mistakeCards]
@@ -380,6 +399,74 @@ export function TrialExamsSection({
           </div>
         </div>
       </div>
+
+      {/* Deneme – Müfredat – Program Otomatik Köprüsü */}
+      {examCurriculumBridge.items.length > 0 && (
+        <section
+          aria-label="Deneme müfredat program köprüsü"
+          data-testid="exam-curriculum-bridge"
+          className="tc-glass-panel rounded-2xl p-5 space-y-3.5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="inline-flex items-center gap-1.5 font-display text-sm font-bold text-slate-900 dark:text-white">
+                <BookOpen className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                Deneme–Müfredat–Program Köprüsü
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                {examCurriculumBridge.latestExamTitle
+                  ? `${examCurriculumBridge.latestExamTitle} sonuçlarına göre net artışı için öncelikli müfredat konuları:`
+                  : 'Son denemeye göre öncelikli müfredat konuları:'}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {examCurriculumBridge.items.map((item) => (
+              <div
+                key={item.topicId}
+                className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/75 p-3.5 dark:border-[#1f2633] dark:bg-[#07090d]"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {item.dersAdi} · {item.konu}
+                    </span>
+                    <span className="font-mono-tabular text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                      {item.currentStatus === 'tekrar_gerekli'
+                        ? 'Tekrar Gerekli'
+                        : item.currentStatus === 'calisiliyor'
+                        ? 'Çalışılıyor'
+                        : 'Başlanmadı'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    {item.priorityReason}
+                  </p>
+                </div>
+
+                <div className="flex justify-end">
+                  <GlassActionButton
+                    variant="sky"
+                    size="xs"
+                    disabled={isBoosting}
+                    onClick={() => {
+                      onUpdateCurriculumStatus?.(item.topicId, 'tekrar_gerekli');
+                      void handleBoostSafe(item.dersAdi, {
+                        konuNotu: `Deneme Köprüsü: ${item.konu}`,
+                        sureDk: item.recommendedDurationDk,
+                      });
+                    }}
+                  >
+                    <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Müfredatı İşaretle &amp; Programa Ekle ({item.recommendedDurationDk} dk)
+                  </GlassActionButton>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Neden Net Kaybediyorum? — Hata Kök Neden Radarı */}
       <section

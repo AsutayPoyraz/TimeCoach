@@ -15,45 +15,157 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
+export const schemaCapabilities = {
+  focusSessionsMolaVerilenDk: true,
+  odakOnayMolaVerilenDk: true,
+  veliSozlesmeOdulCols: true,
+};
+
+export function getFocusSessionColumns() {
+  const base = {
+    sessionId: schema.focusSessions.sessionId,
+    blockId: schema.focusSessions.blockId,
+    userId: schema.focusSessions.userId,
+    hedefSureDk: schema.focusSessions.hedefSureDk,
+    gerceklesenSure: schema.focusSessions.gerceklesenSure,
+    gerceklesenSaniye: schema.focusSessions.gerceklesenSaniye,
+    engellenenUygulamaSayisi: schema.focusSessions.engellenenUygulamaSayisi,
+    kesintiNedeni: schema.focusSessions.kesintiNedeni,
+    veliOnayDurumu: schema.focusSessions.veliOnayDurumu,
+    baslangicZamani: schema.focusSessions.baslangicZamani,
+    bitisZamani: schema.focusSessions.bitisZamani,
+  };
+  return schemaCapabilities.focusSessionsMolaVerilenDk
+    ? { ...base, molaVerilenDk: schema.focusSessions.molaVerilenDk }
+    : base;
+}
+
+export function getOdakOnayColumns() {
+  const base = {
+    istekId: schema.odakOnayIstekleri.istekId,
+    ogrenciUserId: schema.odakOnayIstekleri.ogrenciUserId,
+    blockId: schema.odakOnayIstekleri.blockId,
+    hedefSureDk: schema.odakOnayIstekleri.hedefSureDk,
+    gerceklesenSure: schema.odakOnayIstekleri.gerceklesenSure,
+    gerceklesenSaniye: schema.odakOnayIstekleri.gerceklesenSaniye,
+    engellenenUygulamaSayisi: schema.odakOnayIstekleri.engellenenUygulamaSayisi,
+    kesintiNedeni: schema.odakOnayIstekleri.kesintiNedeni,
+    markCompleted: schema.odakOnayIstekleri.markCompleted,
+    durum: schema.odakOnayIstekleri.durum,
+    veliNotu: schema.odakOnayIstekleri.veliNotu,
+    createdAt: schema.odakOnayIstekleri.createdAt,
+    yanitlanmaZamani: schema.odakOnayIstekleri.yanitlanmaZamani,
+  };
+  return schemaCapabilities.odakOnayMolaVerilenDk
+    ? { ...base, molaVerilenDk: schema.odakOnayIstekleri.molaVerilenDk }
+    : base;
+}
+
+export function getGoalContractColumns() {
+  const base = {
+    sozlesmeId: schema.veliHedefSozlesmeleri.sozlesmeId,
+    ogrenciUserId: schema.veliHedefSozlesmeleri.ogrenciUserId,
+    veliUserId: schema.veliHedefSozlesmeleri.veliUserId,
+    haftalikOdakHedefDk: schema.veliHedefSozlesmeleri.haftalikOdakHedefDk,
+    haftalikBlokHedef: schema.veliHedefSozlesmeleri.haftalikBlokHedef,
+    ogrenciNotu: schema.veliHedefSozlesmeleri.ogrenciNotu,
+    veliNotu: schema.veliHedefSozlesmeleri.veliNotu,
+    ogrenciOnayi: schema.veliHedefSozlesmeleri.ogrenciOnayi,
+    veliOnayi: schema.veliHedefSozlesmeleri.veliOnayi,
+    updatedAt: schema.veliHedefSozlesmeleri.updatedAt,
+  };
+  return schemaCapabilities.veliSozlesmeOdulCols
+    ? {
+        ...base,
+        odulHedefi: schema.veliHedefSozlesmeleri.odulHedefi,
+        odulTeslimEdildi: schema.veliHedefSozlesmeleri.odulTeslimEdildi,
+        odulTeslimTarihi: schema.veliHedefSozlesmeleri.odulTeslimTarihi,
+      }
+    : base;
+}
+
+export function parseDatabaseUrlConfig(rawUrl?: string | null): {
+  connectionString: string;
+  useSsl: boolean;
+} | null {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
+      return null;
+    }
+    const hostLower = parsed.hostname.toLowerCase();
+    const sslMode = parsed.searchParams.get('sslmode')?.toLowerCase();
+    const isLocal = hostLower === 'localhost' || hostLower === '127.0.0.1' || hostLower === '::1';
+    const useSsl = sslMode === 'disable' ? false : sslMode ? true : !isLocal;
+    return {
+      connectionString: trimmed,
+      useSsl,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export const hasDatabaseConfig = (): boolean => {
   const supabaseHost = process.env.SUPABASE_DB_HOST?.trim();
   const sqlHost = process.env.SQL_HOST?.trim();
-  return Boolean(supabaseHost || sqlHost);
+  const databaseUrl = parseDatabaseUrlConfig(process.env.DATABASE_URL);
+  return Boolean(supabaseHost || sqlHost || databaseUrl);
 };
 
 export const createPool = () => {
   if (!global._postgresPool) {
     const supabaseHost = process.env.SUPABASE_DB_HOST?.trim();
-    const host = supabaseHost || process.env.SQL_HOST;
-    const portRaw = supabaseHost
-      ? process.env.SUPABASE_DB_PORT || '5432'
-      : process.env.SQL_PORT;
-    const port = portRaw ? Number(portRaw) : undefined;
-    const user = supabaseHost
-      ? process.env.SUPABASE_DB_USER || 'postgres'
-      : process.env.SQL_USER;
-    const password = supabaseHost
-      ? process.env.SUPABASE_DB_PASSWORD
-      : process.env.SQL_PASSWORD;
-    const database = supabaseHost
-      ? process.env.SUPABASE_DB_NAME || 'postgres'
-      : process.env.SQL_DB_NAME;
-    const useSsl = Boolean(supabaseHost) || process.env.SQL_SSL === 'true';
+    const sqlHost = process.env.SQL_HOST?.trim();
+    const databaseUrlCfg =
+      !supabaseHost && !sqlHost ? parseDatabaseUrlConfig(process.env.DATABASE_URL) : null;
 
-    global._postgresPool = new Pool({
-      host,
-      ...(port && Number.isFinite(port) ? { port } : {}),
-      user,
-      password,
-      database,
-      ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
-      max: 10,
-      idleTimeoutMillis: 20000,
-      connectionTimeoutMillis: 15000,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 10000,
-      allowExitOnIdle: true,
-    });
+    if (databaseUrlCfg) {
+      global._postgresPool = new Pool({
+        connectionString: databaseUrlCfg.connectionString,
+        ...(databaseUrlCfg.useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+        max: 10,
+        idleTimeoutMillis: 20000,
+        connectionTimeoutMillis: 15000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10000,
+        allowExitOnIdle: true,
+      });
+    } else {
+      const host = supabaseHost || sqlHost;
+      const portRaw = supabaseHost
+        ? process.env.SUPABASE_DB_PORT || '5432'
+        : process.env.SQL_PORT;
+      const port = portRaw ? Number(portRaw) : undefined;
+      const user = supabaseHost
+        ? process.env.SUPABASE_DB_USER || 'postgres'
+        : process.env.SQL_USER;
+      const password = supabaseHost
+        ? process.env.SUPABASE_DB_PASSWORD
+        : process.env.SQL_PASSWORD;
+      const database = supabaseHost
+        ? process.env.SUPABASE_DB_NAME || 'postgres'
+        : process.env.SQL_DB_NAME;
+      const useSsl = Boolean(supabaseHost) || process.env.SQL_SSL === 'true';
+
+      global._postgresPool = new Pool({
+        host,
+        ...(port && Number.isFinite(port) ? { port } : {}),
+        user,
+        password,
+        database,
+        ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+        max: 10,
+        idleTimeoutMillis: 20000,
+        connectionTimeoutMillis: 15000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10000,
+        allowExitOnIdle: true,
+      });
+    }
 
     global._postgresPool.on('error', (err) => {
       const msg = err instanceof Error ? err.message : String(err);

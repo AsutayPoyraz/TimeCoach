@@ -12,10 +12,12 @@ import type {
   CurriculumSubjectProgress,
   CurriculumTopicStatus,
   DistractionTelemetryEvent,
+  FamilyBusyWindow,
   FamilyRewardItem,
   FocusApprovalRequest,
   FocusRoomDetail,
   FocusSession,
+  ParentAutonomyLevel,
   ParentCheerBadge,
   ParentGoalContract,
   ParentStudentSummary,
@@ -70,6 +72,9 @@ export interface SharedDemoWorld {
   peerProfiles: Record<number, PeerStudentRecord>;
   parentTeacherMessages: ParentTeacherMessage[];
   requireParentFocusApproval?: boolean;
+  autonomyLevel?: ParentAutonomyLevel;
+  familyBusyWindows?: FamilyBusyWindow[];
+  celebratedMilestoneIds?: string[];
   focusRooms?: FocusRoomDetail[];
   coachLogs?: CoachLog[];
   demoParentInvites?: DemoParentInviteRecord[];
@@ -522,6 +527,18 @@ export function createInitialSharedDemoWorld(referenceDate: Date = new Date()): 
       },
     ],
     requireParentFocusApproval: true,
+    autonomyLevel: 'rehberli',
+    familyBusyWindows: [
+      {
+        id: 'fw-dinner',
+        label: 'Aile Akşam Yemeği',
+        dayOfWeek: 'all',
+        startTime: '19:30',
+        endTime: '20:30',
+        createdAt: referenceDate.toISOString(),
+      },
+    ],
+    celebratedMilestoneIds: [],
     focusRooms: studentSnap.focusRooms,
     coachLogs: studentSnap.coachLogs,
     demoParentInvites: [],
@@ -558,6 +575,18 @@ export function readSharedDemoWorld(
               typeof parsed.requireParentFocusApproval === 'boolean'
                 ? parsed.requireParentFocusApproval
                 : fallback.requireParentFocusApproval,
+            autonomyLevel:
+              parsed.autonomyLevel === 'rehberli' ||
+              parsed.autonomyLevel === 'dengeli' ||
+              parsed.autonomyLevel === 'ozgur'
+                ? parsed.autonomyLevel
+                : fallback.autonomyLevel,
+            familyBusyWindows: Array.isArray(parsed.familyBusyWindows)
+              ? parsed.familyBusyWindows
+              : fallback.familyBusyWindows,
+            celebratedMilestoneIds: Array.isArray(parsed.celebratedMilestoneIds)
+              ? parsed.celebratedMilestoneIds
+              : fallback.celebratedMilestoneIds,
             focusRooms: Array.isArray(parsed.focusRooms)
               ? parsed.focusRooms
               : fallback.focusRooms,
@@ -737,6 +766,11 @@ export function projectStudentSummaryForParent(
       referenceDate,
     }),
     mufredatOzeti,
+    autonomyLevel: world.autonomyLevel ?? (world.requireParentFocusApproval === false ? 'dengeli' : 'rehberli'),
+    familyBusyWindows: world.familyBusyWindows ?? [],
+    restDayState: academic.restDayState ?? null,
+    recentReflections: (academic.focusReflections ?? []).slice(0, 6),
+    celebratedMilestoneIds: world.celebratedMilestoneIds ?? [],
     haftalikBloklar: buildParentBlocksWithActualDuration({
       blocks: visibleBlocks,
       sessions,

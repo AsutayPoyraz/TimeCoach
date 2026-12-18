@@ -14,12 +14,14 @@ import { GlassActionButton } from './GlassMotionControls';
 interface RewardProgressWalletProps {
   xpTotal: number;
   studentId?: string | number;
+  celebratedMilestoneIds?: string[];
   compact?: boolean;
 }
 
 export function RewardProgressWallet({
   xpTotal,
   studentId,
+  celebratedMilestoneIds = [],
   compact = false,
 }: RewardProgressWalletProps) {
   const [rewards, setRewards] = useState<FamilyRewardItem[]>(() =>
@@ -68,6 +70,11 @@ export function RewardProgressWallet({
             <Sparkles className="h-3 w-3" aria-hidden="true" />
             {xpTotal} XP
           </span>
+          {celebratedMilestoneIds.length > 0 && (
+            <span className="font-mono-tabular text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+              · {celebratedMilestoneIds.length} Veli Kutlaması
+            </span>
+          )}
           {compact && nextReward && !expanded && (
             <span className="text-xs text-slate-600 dark:text-slate-300 truncate">
               Sonraki: <strong className="font-semibold text-slate-900 dark:text-white">{nextReward.title}</strong> ({nextPct}%)

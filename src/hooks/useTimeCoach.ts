@@ -22,8 +22,10 @@ import type {
   CoachLog,
   CurriculumTopicStatus,
   ExamCalendarEvent,
+  FamilyBusyWindow,
   FocusApprovalRequest,
   FocusRoomDetail,
+  FocusSelfReflection,
   FocusSession,
   FocusSoundType,
   GuideMessage,
@@ -31,6 +33,7 @@ import type {
   MistakeDifficulty,
   MistakeExtractionResult,
   MistakeReason,
+  ParentAutonomyLevel,
   ParentGoalContract,
   ParentLinkInvite,
   ParentStudentSummary,
@@ -120,15 +123,28 @@ import {
   clearV2LocalStorage,
   getClientByokCredentials,
   getDemoWorldClientId,
+  getStoredAutonomyLevel,
   getUserXpBalance,
   hydrateV2FromServer,
+  listCelebratedMilestones,
+  listFamilyBusyWindows,
+  markMilestoneCelebrated,
   registerV2MutationListener,
+  saveFamilyBusyWindows,
+  saveStoredAutonomyLevel,
+  sendParentCheer,
   setClientByokCredentials,
   setV2StorageScope,
   syncExamScheduleToSupabase,
   syncStudyBlockToSupabase,
+  V2_DATA_UPDATED_EVENT,
   type V2SyncedState,
 } from '../lib/v2Service';
+import {
+  activateRestDayFreezeInBlocks,
+  pickSlotAvoidingFamilyWindows,
+  resolveApprovalFromAutonomyLevel,
+} from '../utils/roleEnhancements';
 import {
   applySM2ToMistakeCard,
   buildSM2ReviewStudyBlockDraft,
@@ -147,6 +163,7 @@ const EMPTY_ACADEMIC_STATE: AcademicToolkitState = {
   curriculumStatus: {},
   examEvents: [],
   hedefNet: null,
+  focusReflections: [],
 };
 
 interface StoredDemoState {
@@ -238,6 +255,15 @@ export function useTimeCoach() {
       return true;
     }
   });
+  const [autonomyLevel, setAutonomyLevelState] = useState<ParentAutonomyLevel>(() =>
+    getStoredAutonomyLevel()
+  );
+  const [familyBusyWindows, setFamilyBusyWindowsState] = useState<FamilyBusyWindow[]>(() =>
+    listFamilyBusyWindows()
+  );
+  const [celebratedMilestoneIds, setCelebratedMilestoneIdsState] = useState<string[]>(() =>
+    listCelebratedMilestones()
+  );
 
   const [isBusy, setIsBusy] = useState(false);
   const {
@@ -315,12 +341,16 @@ export function useTimeCoach() {
   const setRequireParentFocusApproval = useCallback(
     (enabled: boolean) => {
       applyApprovalPrefLocally(enabled);
+      const nextLevel: ParentAutonomyLevel = enabled ? 'rehberli' : autonomyLevel === 'ozgur' ? 'ozgur' : 'dengeli';
+      setAutonomyLevelState(nextLevel);
+      saveStoredAutonomyLevel(nextLevel);
       const mode = authModeRef.current;
       const role = profileRef.current?.rol;
       if (mode === 'demo') {
         mutateDemoWorldRef.current((w) => ({
           ...w,
           requireParentFocusApproval: enabled,
+          autonomyLevel: nextLevel,
         }));
       } else if (mode === 'supabase' && (role === 'ogrenci' || role === 'veli')) {
         const targetStudentId =
@@ -332,17 +362,24 @@ export function useTimeCoach() {
             method: 'PUT',
             body: JSON.stringify({
               ...(targetStudentId ? { ogrenciUserId: targetStudentId } : {}),
-              state: { requireParentFocusApproval: enabled },
+              state: { requireParentFocusApproval: enabled, autonomyLevel: nextLevel },
             }),
           })
           .catch(() => undefined);
       }
     },
-    [applyApprovalPrefLocally]
+    [applyApprovalPrefLocally, autonomyLevel]
   );
 
-  // V2 modüllerindeki (ödül havuzu, veli tebriği, XP, dikkat olayları, güven özeti) değişikliklerini sunucuya taşı
+  // V2 modüllerindeki (ödül havuzu, veli tebriği, XP, dikkat olayları, güven özeti, aile takvimi, özerklik) değişikliklerini sunucuya taşı
   useEffect(() => {
+    const syncLocalV2States = () => {
+      setAutonomyLevelState(getStoredAutonomyLevel());
+      setFamilyBusyWindowsState(listFamilyBusyWindows());
+      setCelebratedMilestoneIdsState(listCelebratedMilestones());
+    };
+    window.addEventListener(V2_DATA_UPDATED_EVENT, syncLocalV2States);
+
     const unsubscribe = registerV2MutationListener((snapshot) => {
       const mode = authModeRef.current;
       const role = profileRef.current?.rol;
@@ -354,6 +391,11 @@ export function useTimeCoach() {
           v2XpLedger: snapshot.xpLedger,
           v2DistractionEvents: snapshot.distractions,
           v2ParentDigest: snapshot.parentDigest,
+          ...(snapshot.familyBusyWindows ? { familyBusyWindows: snapshot.familyBusyWindows } : {}),
+          ...(snapshot.autonomyLevel ? { autonomyLevel: snapshot.autonomyLevel } : {}),
+          ...(snapshot.celebratedMilestoneIds
+            ? { celebratedMilestoneIds: snapshot.celebratedMilestoneIds }
+            : {}),
         }));
       } else if (mode === 'supabase' && (role === 'ogrenci' || role === 'veli')) {
         if (v2SyncTimerRef.current !== null) {
@@ -380,6 +422,7 @@ export function useTimeCoach() {
       }
     });
     return () => {
+      window.removeEventListener(V2_DATA_UPDATED_EVENT, syncLocalV2States);
       unsubscribe();
       if (v2SyncTimerRef.current !== null) {
         window.clearTimeout(v2SyncTimerRef.current);
@@ -468,6 +511,13 @@ export function useTimeCoach() {
               : {},
           examEvents: Array.isArray(parsed.examEvents) ? parsed.examEvents : [],
           hedefNet: parsed.hedefNet !== undefined ? parsed.hedefNet : null,
+          restDayState:
+            parsed.restDayState && typeof parsed.restDayState === 'object'
+              ? parsed.restDayState
+              : undefined,
+          focusReflections: Array.isArray(parsed.focusReflections)
+            ? parsed.focusReflections
+            : [],
         });
       } else {
         const seeded = buildDemoAcademicState();
@@ -491,7 +541,13 @@ export function useTimeCoach() {
         xpLedger: world.v2XpLedger,
         distractions: world.v2DistractionEvents,
         parentDigest: world.v2ParentDigest,
+        autonomyLevel: world.autonomyLevel,
+        familyBusyWindows: world.familyBusyWindows,
+        celebratedMilestoneIds: world.celebratedMilestoneIds,
       });
+      if (world.autonomyLevel) setAutonomyLevelState(world.autonomyLevel);
+      if (Array.isArray(world.familyBusyWindows)) setFamilyBusyWindowsState(world.familyBusyWindows);
+      if (Array.isArray(world.celebratedMilestoneIds)) setCelebratedMilestoneIdsState(world.celebratedMilestoneIds);
       if (Array.isArray(world.focusRooms)) {
         setFocusRooms(world.focusRooms);
       }
@@ -699,7 +755,13 @@ export function useTimeCoach() {
         xpLedger: world.v2XpLedger,
         distractions: world.v2DistractionEvents,
         parentDigest: world.v2ParentDigest,
+        autonomyLevel: world.autonomyLevel,
+        familyBusyWindows: world.familyBusyWindows,
+        celebratedMilestoneIds: world.celebratedMilestoneIds,
       });
+      if (world.autonomyLevel) setAutonomyLevelState(world.autonomyLevel);
+      if (Array.isArray(world.familyBusyWindows)) setFamilyBusyWindowsState(world.familyBusyWindows);
+      if (Array.isArray(world.celebratedMilestoneIds)) setCelebratedMilestoneIdsState(world.celebratedMilestoneIds);
       const restoredByok = getClientByokCredentials();
       if (restoredByok) {
         const masked =
@@ -912,6 +974,13 @@ export function useTimeCoach() {
                 : {},
             examEvents: Array.isArray(parsed.examEvents) ? parsed.examEvents : [],
             hedefNet: parsed.hedefNet !== undefined ? parsed.hedefNet : null,
+            restDayState:
+              parsed.restDayState && typeof parsed.restDayState === 'object'
+                ? parsed.restDayState
+                : undefined,
+            focusReflections: Array.isArray(parsed.focusReflections)
+              ? parsed.focusReflections
+              : [],
           });
         } catch {
           // yoksay
@@ -1198,7 +1267,9 @@ export function useTimeCoach() {
               serverAcademic.mistakeCards.length > 0 ||
               Object.keys(serverAcademic.curriculumStatus).length > 0 ||
               serverAcademic.examEvents.length > 0 ||
-              serverAcademic.hedefNet != null)
+              serverAcademic.hedefNet != null ||
+              Boolean(serverAcademic.restDayState) ||
+              (serverAcademic.focusReflections?.length ?? 0) > 0)
           ) {
             resolvedAcademic = serverAcademic;
           } else {
@@ -1215,6 +1286,13 @@ export function useTimeCoach() {
                       : {},
                   examEvents: Array.isArray(parsed.examEvents) ? parsed.examEvents : [],
                   hedefNet: parsed.hedefNet !== undefined ? parsed.hedefNet : null,
+                  restDayState:
+                    parsed.restDayState && typeof parsed.restDayState === 'object'
+                      ? parsed.restDayState
+                      : undefined,
+                  focusReflections: Array.isArray(parsed.focusReflections)
+                    ? parsed.focusReflections
+                    : [],
                 };
               }
             } catch {
@@ -1785,6 +1863,7 @@ export function useTimeCoach() {
     setHasLinkedParent(fresh.hasLinkedParent);
     setGuideMessages(fresh.guideMessages);
     applySharedWorldToRoleState(freshWorld, role);
+    setAcademicState(freshWorld.studentAcademicState);
     if (role === 'ogrenci') {
       setLinkedStudents([]);
       setTeacherStats(null);
@@ -4848,6 +4927,193 @@ export function useTimeCoach() {
     [addStudyBlock, authMode, mutateDemoWorld, profile?.id, profile?.rol, setStatusNotice, updateStudyBlock]
   );
 
+  // Öğrenci #1: Empatik Dinlenme Günü / Seri Dondurma
+  const activateRestDayFreeze = useCallback(
+    async (reason?: string) => {
+      const result = activateRestDayFreezeInBlocks({
+        blocks,
+        restState: academicState.restDayState,
+        busyWindows: familyBusyWindows,
+        reason,
+      });
+      if (result.alreadyActive) {
+        setStatusNotice('Bugün için empatik dinlenme günü zaten aktif; serin korunuyor.');
+        return;
+      }
+      if (result.quotaExceeded) {
+        setErrorMessage('Bu hafta dinlenme günü hakkını kullandın; gelecek hafta yeniden açılacak.');
+        return;
+      }
+
+      persistAcademicState((prev) => ({
+        ...prev,
+        restDayState: result.nextRestState,
+      }));
+
+      if (result.shiftedBlocks.length > 0) {
+        if (authMode === 'supabase') {
+          for (const shifted of result.shiftedBlocks) {
+            await updateStudyBlock(shifted.blockId, {
+              baslangicZamani: shifted.baslangicZamani,
+              durum: 'kurtarildi',
+              konuNotu: shifted.konuNotu ?? undefined,
+            }).catch(() => undefined);
+          }
+        } else if (profile?.rol === 'ogrenci') {
+          const shiftedById = new Map(result.shiftedBlocks.map((s) => [s.blockId, s]));
+          mutateDemoWorld((w) => ({
+            ...w,
+            studentBlocks: w.studentBlocks.map((b) => shiftedById.get(b.blockId) ?? b),
+          }));
+        } else {
+          const shiftedById = new Map(result.shiftedBlocks.map((s) => [s.blockId, s]));
+          setBlocks((prev) => prev.map((b) => shiftedById.get(b.blockId) ?? b));
+        }
+      }
+
+      setStatusNotice(
+        result.shiftedCount > 0
+          ? `Dinlenme günü aktif: Serin donduruldu ve bugünkü ${result.shiftedCount} blok cezasız şekilde uygun günlere kaydırıldı.`
+          : 'Dinlenme günü aktif: Bugün serin donduruldu, suçluluk hissetmeden toparlanabilirsin.'
+      );
+    },
+    [
+      academicState.restDayState,
+      authMode,
+      blocks,
+      familyBusyWindows,
+      mutateDemoWorld,
+      persistAcademicState,
+      profile?.rol,
+      setErrorMessage,
+      setStatusNotice,
+      updateStudyBlock,
+    ]
+  );
+
+  // Öğrenci #3: Odak Sonu 10 sn Öz-Değerlendirme
+  const saveFocusReflection = useCallback(
+    async (input: Omit<FocusSelfReflection, 'id' | 'createdAt'>) => {
+      const entry: FocusSelfReflection = {
+        ...input,
+        id: `refl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: new Date().toISOString(),
+      };
+      persistAcademicState((prev) => ({
+        ...prev,
+        focusReflections: [entry, ...(prev.focusReflections ?? [])].slice(0, 40),
+      }));
+
+      if (input.autoScheduledReview && (input.rating === 'tekrar' || input.rating === 'zorlandim')) {
+        const slot = pickSlotAvoidingFamilyWindows({
+          existingBlocks: blocks,
+          busyWindows: familyBusyWindows,
+          durationDk: 30,
+          minDayOffset: 1,
+          preferredHour: 17,
+        });
+        await addStudyBlock({
+          dersAdi: input.dersAdi,
+          konuNotu: `${input.konuNotu || input.dersAdi} · Öz-değerlendirme hızlı tekrarı`,
+          baslangicZamani: slot.toISOString(),
+          sureDk: 30,
+          molaDk: 5,
+        }).catch(() => undefined);
+      }
+
+      setStatusNotice(
+        input.autoScheduledReview
+          ? 'Öz-değerlendirme kaydedildi ve yarın için 30 dk kısa tekrar bloğu eklendi.'
+          : 'Öz-değerlendirme kaydedildi.'
+      );
+    },
+    [addStudyBlock, blocks, familyBusyWindows, persistAcademicState, setStatusNotice]
+  );
+
+  // Veli #5: Kademeli Özerklik / Güven Seviyesi Modu
+  const setAutonomyLevelMode = useCallback(
+    (nextLevel: ParentAutonomyLevel) => {
+      const nextApproval = resolveApprovalFromAutonomyLevel(nextLevel);
+      setAutonomyLevelState(nextLevel);
+      saveStoredAutonomyLevel(nextLevel);
+      applyApprovalPrefLocally(nextApproval);
+      if (authMode === 'demo') {
+        mutateDemoWorld((w) => ({
+          ...w,
+          autonomyLevel: nextLevel,
+          requireParentFocusApproval: nextApproval,
+        }));
+      } else if (authMode === 'supabase' && (profile?.rol === 'veli' || profile?.rol === 'ogrenci')) {
+        const targetStudentId =
+          profile?.rol === 'veli'
+            ? (selectedParentStudentId ?? linkedStudents[0]?.ogrenciUserId)
+            : profile?.id;
+        void authFetch('/api/v2/family-state', {
+          method: 'PUT',
+          body: JSON.stringify({
+            ...(targetStudentId ? { ogrenciUserId: targetStudentId } : {}),
+            state: {
+              autonomyLevel: nextLevel,
+              requireParentFocusApproval: nextApproval,
+            },
+          }),
+        }).catch(() => undefined);
+      }
+      setStatusNotice('Güven ve özerklik seviyesi güncellendi.');
+    },
+    [
+      applyApprovalPrefLocally,
+      authFetch,
+      authMode,
+      linkedStudents,
+      mutateDemoWorld,
+      profile?.id,
+      profile?.rol,
+      selectedParentStudentId,
+      setStatusNotice,
+    ]
+  );
+
+  // Veli #6: Çakışma Önleyici Aile Takvimi Penceresi
+  const updateFamilyBusyWindows = useCallback(
+    (nextWindows: FamilyBusyWindow[]) => {
+      const saved = saveFamilyBusyWindows(nextWindows);
+      setFamilyBusyWindowsState(saved);
+      if (authMode === 'demo') {
+        mutateDemoWorld((w) => ({
+          ...w,
+          familyBusyWindows: saved,
+        }));
+      }
+      setStatusNotice('Aile takvimi pencereleri güncellendi ve öğrenci programıyla eşlendi.');
+    },
+    [authMode, mutateDemoWorld, setStatusNotice]
+  );
+
+  // Veli #7: Kilometre Taşı Kutlamaları
+  const celebrateFamilyMilestone = useCallback(
+    (milestoneId: string, milestoneTitle: string, studentId: number, customMessage?: string) => {
+      const nextIds = markMilestoneCelebrated(milestoneId);
+      setCelebratedMilestoneIdsState(nextIds);
+      sendParentCheer({
+        parentId: profile?.id ?? 1,
+        studentId,
+        badgeType: 'gurur_duydum',
+        message:
+          customMessage ||
+          `Kilometre Taşı Kutlaması (${milestoneTitle}): İstikrarlı emeğinle gurur duyuyorum!`,
+      });
+      if (authMode === 'demo') {
+        mutateDemoWorld((w) => ({
+          ...w,
+          celebratedMilestoneIds: nextIds,
+        }));
+      }
+      setStatusNotice(`"${milestoneTitle}" için kutlama mesajı öğrenciye iletildi!`);
+    },
+    [authMode, mutateDemoWorld, profile?.id, setStatusNotice]
+  );
+
   const deleteMistakeCard = useCallback(
     (cardId: string) => {
       persistAcademicState((prev) => ({
@@ -4945,7 +5211,7 @@ export function useTimeCoach() {
               if (payload.replacedRulePlan) {
                 const targetProfile = payload.profile ?? profileRef.current;
                 if (targetProfile) {
-                  const generated = await authFetch('/api/planner/generate', {
+                  await authFetch('/api/planner/generate', {
                     method: 'POST',
                     body: JSON.stringify({
                       gunlukHedefDk: targetProfile.gunlukHedefDk,
@@ -4954,12 +5220,8 @@ export function useTimeCoach() {
                       haftalikMusaitlik: targetProfile.haftalikMusaitlik,
                     }),
                   });
-                  if (Array.isArray(generated.blocks)) {
-                    setBlocks(generated.blocks);
-                  }
                 }
-              }
-              if (payload.opsMutation) {
+              } else if (payload.opsMutation) {
                 const { updatedBlocks, modifiedBlockIds, deletedBlockIds, createdDrafts } =
                   payload.opsMutation;
                 for (const blockId of modifiedBlockIds) {
@@ -4977,40 +5239,52 @@ export function useTimeCoach() {
                   }).catch(() => undefined);
                 }
                 for (const delId of deletedBlockIds) {
-                  await removeStudyBlock(delId).catch(() => undefined);
+                  await authFetch(`/api/blocks/${delId}`, { method: 'DELETE' }).catch(() => undefined);
                 }
                 for (const draft of createdDrafts) {
-                  await addStudyBlock({
-                    dersAdi: draft.dersAdi,
-                    konuNotu: draft.konuNotu ?? '',
-                    baslangicZamani: draft.baslangicZamani,
-                    sureDk: draft.sureDk,
-                    molaDk: draft.molaDk,
+                  await authFetch('/api/blocks', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      dersAdi: draft.dersAdi,
+                      konuNotu: draft.konuNotu ?? '',
+                      baslangicZamani: draft.baslangicZamani,
+                      sureDk: draft.sureDk,
+                      molaDk: draft.molaDk,
+                      kaynak: 'ai_oneri',
+                    }),
                   }).catch(() => undefined);
                 }
               } else {
                 if (payload.deletedBlockIds && payload.deletedBlockIds.length > 0) {
                   for (const delId of payload.deletedBlockIds) {
-                    await removeStudyBlock(delId).catch(() => undefined);
+                    await authFetch(`/api/blocks/${delId}`, { method: 'DELETE' }).catch(() => undefined);
                   }
                 }
                 if (payload.addedDraft) {
-                  await addStudyBlock({
-                    ...payload.addedDraft,
-                    konuNotu: payload.addedDraft.konuNotu ?? '',
+                  await authFetch('/api/blocks', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      ...payload.addedDraft,
+                      konuNotu: payload.addedDraft.konuNotu ?? '',
+                      kaynak: 'ai_oneri',
+                    }),
                   }).catch(() => undefined);
                 }
+              }
+
+              const refreshed = await authFetch('/api/me/sync', {
+                method: 'POST',
+                body: JSON.stringify({}),
+              }).catch(() => null);
+              if (refreshed && Array.isArray(refreshed.blocks)) {
+                setBlocks(refreshed.blocks);
               }
             } catch {
               // canlı araç arka plan kalıcılığı hatasını sessiz geç
             }
           })();
-        } else if (authMode === 'supabase' && payload.addedDraft) {
-          void addStudyBlock({
-            ...payload.addedDraft,
-            konuNotu: payload.addedDraft.konuNotu ?? '',
-          });
         } else if (payload.blocks) {
+          // bridge transport zaten sunucuda kalıcı kaydedip güncel blok listesini döndürür
           setBlocks(payload.blocks);
         }
       }
@@ -5018,7 +5292,7 @@ export function useTimeCoach() {
         setStatusNotice(payload.summary);
       }
     },
-    [addStudyBlock, authFetch, authMode, mutateDemoWorld, profile?.rol, removeStudyBlock, setStatusNotice]
+    [authFetch, authMode, mutateDemoWorld, profile?.rol, setStatusNotice]
   );
 
   return {
@@ -5143,6 +5417,14 @@ export function useTimeCoach() {
     awardXp,
     requireParentFocusApproval,
     setRequireParentFocusApproval,
+    autonomyLevel,
+    setAutonomyLevelMode,
+    familyBusyWindows,
+    updateFamilyBusyWindows,
+    celebratedMilestoneIds,
+    celebrateFamilyMilestone,
+    activateRestDayFreeze,
+    saveFocusReflection,
     reviewMistakeCardSM2,
     updateMistakeCardFields,
     bulkAddStudyBlocks,

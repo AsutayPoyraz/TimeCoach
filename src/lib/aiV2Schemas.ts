@@ -3,6 +3,8 @@
 // ve ağ/kota hatalarında zarif kural tabanlı fallback üreticileri.
 
 import type {
+  ExitTicketPayload,
+  ExitTicketQuestion,
   MicroStartStep,
   ParsedExamScheduleItem,
   ProofQuizQuestionItem,
@@ -608,3 +610,88 @@ export function buildFallbackRemedialPackage(params: {
     source: 'fallback',
   };
 }
+
+// 8. 5-Minute Exit Ticket Contract & Guard
+export function validateExitTicketJson(
+  raw: unknown,
+  fallbackSubject: string,
+  fallbackTopicId: string,
+  fallbackTopicName: string
+): ExitTicketPayload | null {
+  if (!isRecord(raw) || !Array.isArray(raw.questions)) return null;
+  const questions: ExitTicketQuestion[] = [];
+  raw.questions.slice(0, 3).forEach((q) => {
+    if (!isRecord(q) || !Array.isArray(q.options)) return;
+    const text = asNonEmptyString(q.q);
+    const options = q.options.map((o) => asNonEmptyString(o)).filter(Boolean).slice(0, 4);
+    if (!text || options.length < 2) return;
+    questions.push({
+      q: text,
+      options,
+      correct_index: Math.round(asBoundedNumber(q.correct_index, 0, options.length - 1, 0)),
+      explanation: asNonEmptyString(q.explanation, 'Konunun temel kuralına göre kontrol edilir.'),
+    });
+  });
+  if (questions.length < 2) return null;
+  return {
+    title: asNonEmptyString(raw.title, `${fallbackTopicName} — 5 Dk Çıkış Testi`),
+    subject: fallbackSubject,
+    topicId: fallbackTopicId,
+    topicName: fallbackTopicName,
+    estimatedMinutes: Math.round(asBoundedNumber(raw.estimatedMinutes, 3, 10, 5)),
+    questions,
+    source: 'ai',
+  };
+}
+
+export function buildFallbackExitTicket(params: {
+  subject: string;
+  topicId: string;
+  topicName: string;
+}): ExitTicketPayload {
+  const { subject, topicId, topicName } = params;
+  return {
+    title: `${topicName} · 5 Dk Çıkış Testi`,
+    subject,
+    topicId,
+    topicName,
+    estimatedMinutes: 5,
+    questions: [
+      {
+        q: `1) [${subject}] "${topicName}" konusunda bir soruyu çözmeye başlamadan önce ilk kontrol edilmesi gereken kritik bilgi nedir?`,
+        options: [
+          'Verilen tanım kümesi ve sınır koşullarını netleştirmek',
+          'İlk gördüğün sayıları doğrudan çarpmak',
+          'Soru kökündeki olumsuz ifadeleri atlamak',
+          'Çözüm adımı yazmadan şık seçmek',
+        ],
+        correct_index: 0,
+        explanation: 'Tanım kümesi ve koşullar netleştirilmeden yapılan işlemler yanıltıcı sonuç üretir.',
+      },
+      {
+        q: `2) "${topicName}" ders çıkış testinde doğru strateji hangisidir?`,
+        options: [
+          'Ara adımları kontrol ederek tek bir temel ilkeyi uygulamak',
+          'Tüm formülleri rastgele denemek',
+          'Birim ve işaret kontrolünü atlamak',
+          'Çözümü yarım bırakmak',
+        ],
+        correct_index: 0,
+        explanation: 'Tek temel ilke ve işaret kontrolü çıkış testinde kavramayı doğrudan ölçer.',
+      },
+      {
+        q: `3) Bu 5 dakikalık "${topicName}" çıkış testinden sonra bir soruda takılırsan sonraki adımın ne olmalı?`,
+        options: [
+          'Soruyu Yanlış Kutusuna ekleyip 15 dk konu özeti tekrar etmek',
+          'Konuyu tamamen kapatıp tekrar etmemek',
+          'Sadece cevap anahtarını ezberlemek',
+          'Hiç not almadan geçmek',
+        ],
+        correct_index: 0,
+        explanation: 'Anında yanlış etiketi ve kısa özet, bilginin kalıcı olmasını sağlar.',
+      },
+    ],
+    source: 'fallback',
+  };
+}
+

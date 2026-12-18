@@ -8,6 +8,7 @@
 import { supabase } from './supabase';
 import {
   buildFallbackExamScanner,
+  buildFallbackExitTicket,
   buildFallbackMicroSteps,
   buildFallbackParentDigest,
   buildFallbackProofQuiz,
@@ -15,6 +16,7 @@ import {
   buildFallbackRescueWeek,
   buildFallbackTwinQuestion,
   validateExamScannerJson,
+  validateExitTicketJson,
   validateMicroStepsJson,
   validateParentDigestJson,
   validateProofQuizJson,
@@ -31,11 +33,14 @@ import {
 import type {
   AiProviderName,
   DistractionTelemetryEvent,
+  ExitTicketPayload,
+  FamilyBusyWindow,
   FamilyRewardItem,
   InstitutionMemberRecord,
   InstitutionOverview,
   MasteryHeatmapStudentRow,
   MasteryHeatmapTopicCol,
+  ParentAutonomyLevel,
   ParentCheerBadge,
   RemedialPackagePayload,
   StudyBlock,
@@ -190,6 +195,9 @@ const V2_STORAGE_KEYS = {
   mastery: 'timecoach_v2_mastery_v1',
   microLogs: 'timecoach_v2_micro_logs_v1',
   demoInvitesV2: 'timecoach_v2_parent_invites_v1',
+  busyWindows: 'timecoach_v2_family_busy_windows_v1',
+  autonomyLevel: 'timecoach_v2_autonomy_level_v1',
+  celebratedMilestones: 'timecoach_v2_celebrated_milestones_v1',
 } as const;
 
 let activeV2Scope: string | null = null;
@@ -359,19 +367,66 @@ export async function callMicroStepsAi(params: {
   };
 }
 
+export function buildRescueAvailableSlots(
+  existingBlocks: StudyBlock[],
+  days = 5
+): Array<{ dayLabel: string; startIso: string }> {
+  const now = new Date();
+  const occupiedMs = existingBlocks
+    .map((b) => {
+      const start = Date.parse(b.baslangicZamani);
+      if (Number.isNaN(start)) return null;
+      return { start, end: start + (b.sureDk || 40) * 60_000 };
+    })
+    .filter((v): v is { start: number; end: number } => Boolean(v));
+
+  const slots: Array<{ dayLabel: string; startIso: string }> = [];
+  for (let offset = 0; offset < days; offset += 1) {
+    const dayDate = new Date(now);
+    dayDate.setDate(now.getDate() + offset);
+    const dayLabel = dayDate.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'short' });
+    for (const hour of [16, 17, 18, 19, 20]) {
+      const candidate = new Date(dayDate);
+      candidate.setHours(hour, 30, 0, 0);
+      if (candidate.getTime() <= now.getTime() + 15 * 60_000) continue;
+      const candEnd = candidate.getTime() + 35 * 60_000;
+      const overlaps = occupiedMs.some((o) => candidate.getTime() < o.end && candEnd > o.start);
+      if (!overlaps) {
+        slots.push({ dayLabel, startIso: candidate.toISOString() });
+      }
+    }
+  }
+  return slots.slice(0, 12);
+}
+
 export async function callRescueWeekAi(params: {
   missedBlocks: StudyBlock[];
   existingBlocks: StudyBlock[];
   energyScore: number;
   preferEdge?: boolean;
 }): Promise<RescueWeekResponsePayload> {
+  const normalizedMissedBlocks = params.missedBlocks.map((b) => ({
+    blockId: b.blockId,
+    dersAdi: b.dersAdi,
+    konuNotu: b.konuNotu,
+    baslangicZamani: b.baslangicZamani,
+    sureDk: b.sureDk,
+    id: String(b.blockId),
+    subject: b.dersAdi,
+    topic: b.konuNotu ?? '',
+    duration_min: b.sureDk,
+    start_at: b.baslangicZamani,
+  }));
+  const availableSlots = buildRescueAvailableSlots(params.existingBlocks);
+
   const raw = await invokeAiBackend<Record<string, unknown>>(
     'ai-rescue-week',
     '/api/v2/rescue-week',
     {
-      missedBlocks: params.missedBlocks,
+      missedBlocks: normalizedMissedBlocks,
       existingBlocks: params.existingBlocks,
       energyScore: params.energyScore,
+      availableSlots,
     },
     Boolean(params.preferEdge)
   );
@@ -529,6 +584,44 @@ export async function callRemedialPackageAi(params: {
   };
 }
 
+export async function callExitTicketAi(params: {
+  subject: string;
+  topicId: string;
+  topicName: string;
+  strugglingCount: number;
+  preferEdge?: boolean;
+}): Promise<ExitTicketPayload> {
+  const raw = await invokeAiBackend<Record<string, unknown>>(
+    'ai-exit-ticket',
+    '/api/v2/exit-ticket',
+    {
+      subject: params.subject,
+      topicId: params.topicId,
+      topicName: params.topicName,
+      strugglingCount: params.strugglingCount,
+    },
+    Boolean(params.preferEdge)
+  );
+  const validated = validateExitTicketJson(
+    raw,
+    params.subject,
+    params.topicId,
+    params.topicName
+  );
+  if (validated) {
+    return {
+      ...validated,
+      source: raw?.source === 'fallback' ? 'fallback' : 'ai',
+      warning: typeof raw?.warning === 'string' ? raw.warning : undefined,
+    };
+  }
+  const fb = buildFallbackExitTicket(params);
+  return {
+    ...fb,
+    warning: resolveFallbackWarning(raw) ?? fb.warning,
+  };
+}
+
 export interface LiveTokenResponse {
   token: string;
   expiresAt: string;
@@ -674,59 +767,23 @@ export async function uploadExamScheduleToStorage(params: {
   return uploadToPrivateBucket({ bucket: 'exam-schedules', file: params.file });
 }
 
-export async function syncStudyBlockToSupabase(draft: {
+export async function syncStudyBlockToSupabase(_draft: {
   dersAdi: string;
   konuNotu?: string | null;
   baslangicZamani: string;
   sureDk: number;
 }): Promise<void> {
-  if (!supabase) return;
-  try {
-    const { data } = await supabase.auth.getSession();
-    const uid = data.session?.user?.id;
-    if (!uid) return;
-    await supabase.from('study_blocks').insert({
-      student_id: uid,
-      subject: draft.dersAdi,
-      topic: draft.konuNotu ?? '',
-      notes: draft.konuNotu ?? '',
-      start_at: draft.baslangicZamani,
-      duration_min: Math.max(5, Math.min(240, Math.round(draft.sureDk))),
-      status: 'pending',
-    });
-  } catch {
-    // Migration henüz deploy edilmediyse sessiz geç
-  }
+  // Çalışma blokları /api/blocks ve PostgreSQL deposu üzerinden kalıcı kaydedilir.
 }
 
-export async function syncExamScheduleToSupabase(ev: {
+export async function syncExamScheduleToSupabase(_ev: {
   baslik: string;
   dersAdi: string;
   tarih: string;
   not?: string;
   sourceFileUrl?: string | null;
 }): Promise<void> {
-  if (!supabase) return;
-  try {
-    const { data } = await supabase.auth.getSession();
-    const uid = data.session?.user?.id;
-    if (!uid) return;
-    await supabase.from('exam_schedules').insert({
-      student_id: uid,
-      exam_title: ev.baslik,
-      subject: ev.dersAdi,
-      exam_date: new Date(`${ev.tarih}T09:00:00`).toISOString(),
-      topics: ev.not
-        ? ev.not
-            .split(',')
-            .map((t) => t.trim())
-            .filter(Boolean)
-        : [],
-      source_file_url: ev.sourceFileUrl ?? null,
-    });
-  } catch {
-    // Migration henüz deploy edilmediyse sessiz geç
-  }
+  // Sınav takvimi /api/academic üzerinden kalıcı kaydedilir.
 }
 
 // ---------------------------------------------------------------------------
@@ -734,6 +791,9 @@ export async function syncExamScheduleToSupabase(ev: {
 // ---------------------------------------------------------------------------
 export interface V2SyncedState {
   requireParentFocusApproval?: boolean;
+  autonomyLevel?: ParentAutonomyLevel;
+  familyBusyWindows?: FamilyBusyWindow[];
+  celebratedMilestoneIds?: string[];
   rewards?: FamilyRewardItem[];
   cheers?: ParentCheerBadge[];
   xpLedger?: Record<string, number>;
@@ -817,6 +877,9 @@ export function extractV2Snapshot(): V2SyncedState {
     xpLedger: readJson<Record<string, number>>(V2_STORAGE_KEYS.xpLedger, {}),
     distractions: readJson<DistractionTelemetryEvent[]>(V2_STORAGE_KEYS.distractions, []),
     parentDigest: readJson<WeeklyParentDigest | null>(V2_STORAGE_KEYS.digest, null),
+    familyBusyWindows: readJson<FamilyBusyWindow[]>(V2_STORAGE_KEYS.busyWindows, []),
+    autonomyLevel: readJson<ParentAutonomyLevel>(V2_STORAGE_KEYS.autonomyLevel, 'rehberli'),
+    celebratedMilestoneIds: readJson<string[]>(V2_STORAGE_KEYS.celebratedMilestones, []),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -846,6 +909,25 @@ export function hydrateV2FromServer(snapshot: Partial<V2SyncedState> | null | un
   }
   if (snapshot.parentDigest !== undefined) {
     if (setRawV2Item(scopedV2Key(V2_STORAGE_KEYS.digest), JSON.stringify(snapshot.parentDigest), false)) {
+      anyChanged = true;
+    }
+  }
+  if (Array.isArray(snapshot.familyBusyWindows)) {
+    if (setRawV2Item(scopedV2Key(V2_STORAGE_KEYS.busyWindows), JSON.stringify(snapshot.familyBusyWindows), false)) {
+      anyChanged = true;
+    }
+  }
+  if (
+    snapshot.autonomyLevel === 'rehberli' ||
+    snapshot.autonomyLevel === 'dengeli' ||
+    snapshot.autonomyLevel === 'ozgur'
+  ) {
+    if (setRawV2Item(scopedV2Key(V2_STORAGE_KEYS.autonomyLevel), JSON.stringify(snapshot.autonomyLevel), false)) {
+      anyChanged = true;
+    }
+  }
+  if (Array.isArray(snapshot.celebratedMilestoneIds)) {
+    if (setRawV2Item(scopedV2Key(V2_STORAGE_KEYS.celebratedMilestones), JSON.stringify(snapshot.celebratedMilestoneIds), false)) {
       anyChanged = true;
     }
   }
@@ -893,7 +975,7 @@ export function listDistractionEvents(): DistractionTelemetryEvent[] {
 
 export async function recordDistractionEvent(
   event: Omit<DistractionTelemetryEvent, 'id' | 'createdAt'>,
-  syncSupabase = false
+  _syncSupabase = false
 ): Promise<DistractionTelemetryEvent> {
   const next: DistractionTelemetryEvent = {
     ...event,
@@ -901,23 +983,8 @@ export async function recordDistractionEvent(
     createdAt: new Date().toISOString(),
   };
   const current = listDistractionEvents();
+  // writeJson(..., true) /api/v2/family-state üzerinden otomatik sunucu senkronizasyonu yapar
   writeJson(V2_STORAGE_KEYS.distractions, [next, ...current].slice(0, 100), true);
-
-  if (syncSupabase && supabase) {
-    try {
-      const { data: sess } = await supabase.auth.getSession();
-      if (sess.session?.user?.id) {
-        await supabase.from('distraction_events').insert({
-          student_id: sess.session.user.id,
-          domain: next.domain,
-          duration_sec: next.durationSec,
-          source: next.source,
-        });
-      }
-    } catch {
-      // yoksay
-    }
-  }
   return next;
 }
 
@@ -1045,6 +1112,33 @@ export function getCachedParentDigest(): WeeklyParentDigest | null {
 
 export function saveCachedParentDigest(digest: WeeklyParentDigest): WeeklyParentDigest {
   return writeJson(V2_STORAGE_KEYS.digest, digest, true);
+}
+
+// Aile Takvimi Meşguliyet Pencereleri, Özerklik Modu & Kilometre Taşı Kutlamaları
+export function listFamilyBusyWindows(): FamilyBusyWindow[] {
+  return readJson<FamilyBusyWindow[]>(V2_STORAGE_KEYS.busyWindows, []);
+}
+
+export function saveFamilyBusyWindows(windows: FamilyBusyWindow[]): FamilyBusyWindow[] {
+  return writeJson(V2_STORAGE_KEYS.busyWindows, windows.slice(0, 20), true);
+}
+
+export function getStoredAutonomyLevel(): ParentAutonomyLevel {
+  return readJson<ParentAutonomyLevel>(V2_STORAGE_KEYS.autonomyLevel, 'rehberli');
+}
+
+export function saveStoredAutonomyLevel(level: ParentAutonomyLevel): ParentAutonomyLevel {
+  return writeJson(V2_STORAGE_KEYS.autonomyLevel, level, true);
+}
+
+export function listCelebratedMilestones(): string[] {
+  return readJson<string[]>(V2_STORAGE_KEYS.celebratedMilestones, []);
+}
+
+export function markMilestoneCelebrated(milestoneId: string): string[] {
+  const prev = listCelebratedMilestones();
+  if (prev.includes(milestoneId)) return prev;
+  return writeJson(V2_STORAGE_KEYS.celebratedMilestones, [milestoneId, ...prev].slice(0, 24), true);
 }
 
 // XP & Haftalık Lig (user_xp_ledger)
@@ -1353,30 +1447,10 @@ export function updateInstitutionNameAndQuota(
 }
 
 // 15-dakikalık Supabase / Yerel 6 haneli Veli Davet Kodu Yardımcıları
-export async function syncThemeModeToSupabase(themeMode: 'light' | 'dark' | 'oled'): Promise<void> {
-  if (!supabase) return;
-  try {
-    const { data } = await supabase.auth.getSession();
-    const uid = data.session?.user?.id;
-    if (!uid) return;
-    await supabase.from('profiles').update({ theme_mode: themeMode }).eq('id', uid);
-  } catch {
-    // sessiz geç
-  }
+export async function syncThemeModeToSupabase(_themeMode: 'light' | 'dark' | 'oled'): Promise<void> {
+  // Tema tercihi localStorage üzerinden istemci tarafında kalıcı saklanır.
 }
 
-export async function awardXpToSupabaseProfile(deltaXp: number, reason: string): Promise<void> {
-  if (!supabase) return;
-  try {
-    const { data } = await supabase.auth.getSession();
-    const uid = data.session?.user?.id;
-    if (!uid) return;
-    await supabase.from('user_xp_ledger').insert({
-      user_id: uid,
-      delta_xp: Math.round(deltaXp),
-      reason,
-    });
-  } catch {
-    // sessiz geç
-  }
+export async function awardXpToSupabaseProfile(_deltaXp: number, _reason: string): Promise<void> {
+  // XP defteri awardUserXp -> /api/v2/family-state üzerinden senkronize edilir.
 }

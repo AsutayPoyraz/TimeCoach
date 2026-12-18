@@ -10,7 +10,6 @@ import { useThemeA11y } from '../hooks/useThemeA11y';
 import { GRADE_OPTIONS } from '../utils/aiCatalog';
 import { KVKK_DISCLOSURE_ITEMS } from '../utils/security';
 import { type VisionModuleId } from '../utils/visionPreview';
-import { validateForgotPasswordPrefill } from '../utils/formValidation';
 import { LandingInteractiveShowcase } from './LandingInteractiveShowcase';
 import {
   GlassActionButton,
@@ -568,18 +567,8 @@ export function AuthScreen({
                           <GlassInteractiveButton
                             contentClassName="relative z-10 inline-flex items-center"
                             onClick={() => {
-                              const check = validateForgotPasswordPrefill(email);
-                              if (!check.ok) {
-                                setLocalError(null);
-                                setLocalSuccess(null);
-                                setForgotEmailError(
-                                  check.error ?? 'Şifre sıfırlama için önce e-posta adresinizi girin.'
-                                );
-                                emailInputRef.current?.focus();
-                                return;
-                              }
                               setForgotEmailError(null);
-                              setResetEmail(email);
+                              setResetEmail(email.trim());
                               setShowResetBox(true);
                               clearAuthMessages();
                             }}
