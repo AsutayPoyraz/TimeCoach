@@ -21,10 +21,14 @@ export interface TeacherTemplateItem {
   studyDurationMin?: number;
   questions?: ProofQuizQuestionItem[];
   recipeBlocks?: StudyRecipeBlockDraft[];
+  shareCode?: string | null;
+  authorName?: string | null;
+  syncedToCloud?: boolean;
   createdAt: string;
 }
 
 const STORAGE_KEY = 'tc_teacher_templates_v1';
+const ZUMRE_SHARE_STORAGE_KEY = 'tc_teacher_zumre_shares_v1';
 
 export const DEFAULT_TEACHER_TEMPLATES: TeacherTemplateItem[] = [
   {
@@ -210,4 +214,106 @@ export function deleteTeacherTemplate(
     existing.filter((item) => item.id !== id),
     storage
   );
+}
+
+export function mergeCloudTeacherTemplates(
+  localItems: TeacherTemplateItem[],
+  cloudItems: TeacherTemplateItem[]
+): TeacherTemplateItem[] {
+  const byId = new Map<string, TeacherTemplateItem>();
+  for (const item of localItems) {
+    byId.set(item.id, item);
+  }
+  for (const item of cloudItems) {
+    byId.set(item.id, { ...item, syncedToCloud: true });
+  }
+  return Array.from(byId.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function generateLocalZumreCode(seedName = ''): string {
+  const clean = seedName.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 2);
+  const rand = Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+  return `ZMR-${(clean + rand + '8472').slice(0, 6)}`;
+}
+
+export function shareLocalZumreTemplate(
+  template: TeacherTemplateItem,
+  authorName: string = 'Zümre Öğretmeni',
+  storage?: StorageLike | null
+): { shareCode: string; templates: TeacherTemplateItem[] } {
+  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+  const shareCode = template.shareCode || generateLocalZumreCode(template.subject || template.name);
+  const updatedTemplate: TeacherTemplateItem = {
+    ...template,
+    shareCode,
+    authorName,
+    syncedToCloud: true,
+  };
+  const nextTemplates = saveTeacherTemplates(
+    loadTeacherTemplates(store).map((t) => (t.id === template.id ? updatedTemplate : t)),
+    store
+  );
+  if (store) {
+    try {
+      const rawMap = store.getItem(ZUMRE_SHARE_STORAGE_KEY);
+      const map = rawMap ? (JSON.parse(rawMap) as Record<string, TeacherTemplateItem>) : {};
+      map[shareCode] = updatedTemplate;
+      store.setItem(ZUMRE_SHARE_STORAGE_KEY, JSON.stringify(map));
+    } catch {
+      // yoksay
+    }
+  }
+  return { shareCode, templates: nextTemplates };
+}
+
+export function importLocalZumreTemplate(
+  code: string,
+  storage?: StorageLike | null
+): { ok: true; imported: TeacherTemplateItem; templates: TeacherTemplateItem[] } | { ok: false; error: string } {
+  const cleanCode = code.trim().toUpperCase();
+  if (!cleanCode) {
+    return { ok: false, error: 'Lütfen geçerli bir zümre paylaşım kodu girin (örn. ZMR-MAT101).' };
+  }
+  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+  let shared: TeacherTemplateItem | undefined;
+
+  if (store) {
+    try {
+      const rawMap = store.getItem(ZUMRE_SHARE_STORAGE_KEY);
+      if (rawMap) {
+        const map = JSON.parse(rawMap) as Record<string, TeacherTemplateItem>;
+        shared = map[cleanCode];
+      }
+    } catch {
+      // yoksay
+    }
+  }
+
+  // Varsayılan şablonlardan veya yerleşik demo kodlarından biriyle de eşleşebilir
+  if (!shared) {
+    shared = loadTeacherTemplates(store).find((t) => t.shareCode?.toUpperCase() === cleanCode);
+  }
+  if (!shared && cleanCode === 'ZMR-TUREV3') {
+    shared = DEFAULT_TEACHER_TEMPLATES.find((t) => t.id === 'tpl-recipe-turev-kamp');
+  }
+  if (!shared && cleanCode === 'ZMR-NEWTON5') {
+    shared = DEFAULT_TEACHER_TEMPLATES.find((t) => t.id === 'tpl-remedial-newton-5q');
+  }
+
+  if (!shared) {
+    return { ok: false, error: `"${cleanCode}" koduna ait paylaşılan bir zümre şablonu bulunamadı.` };
+  }
+
+  const imported: TeacherTemplateItem = {
+    ...shared,
+    id: `tpl-zumre-${Date.now()}`,
+    name: `${shared.name} (Zümre)`,
+    shareCode: cleanCode,
+    syncedToCloud: true,
+    createdAt: new Date().toISOString(),
+  };
+
+  const existing = loadTeacherTemplates(store);
+  const nextTemplates = saveTeacherTemplates([imported, ...existing], store);
+  return { ok: true, imported, templates: nextTemplates };
 }

@@ -29,6 +29,7 @@ import type {
   FocusSession,
   FocusSoundType,
   GuideMessage,
+  InteractiveQuizAttempt,
   MiniQuizResult,
   MistakeDifficulty,
   MistakeExtractionResult,
@@ -41,6 +42,7 @@ import type {
   PresetMessage,
   RoomTimerState,
   ScheduleOperation,
+  StructuredQuizPayload,
   StudyBlock,
   TeacherMicroIntervention,
   TeacherPilotStats,
@@ -150,6 +152,17 @@ import {
   buildSM2ReviewStudyBlockDraft,
 } from '../lib/sm2';
 import type { LiveStateSyncPayload } from './useGeminiLiveCoach';
+import {
+  addTeacherTemplate,
+  deleteTeacherTemplate,
+  importLocalZumreTemplate,
+  loadTeacherTemplates,
+  mergeCloudTeacherTemplates,
+  saveTeacherTemplates,
+  shareLocalZumreTemplate,
+  type TeacherTemplateItem,
+} from '../utils/teacherTemplates';
+import { sanitizeRecurringFixedSlots } from '../utils/coachingSuite2';
 
 export type AuthMode = 'loading' | 'unauthenticated' | 'supabase' | 'demo';
 
@@ -164,6 +177,7 @@ const EMPTY_ACADEMIC_STATE: AcademicToolkitState = {
   examEvents: [],
   hedefNet: null,
   focusReflections: [],
+  recurringFixedSlots: [],
 };
 
 interface StoredDemoState {
@@ -243,6 +257,9 @@ export function useTimeCoach() {
 
   const [focusRooms, setFocusRooms] = useState<FocusRoomDetail[]>([]);
   const [classGroups, setClassGroups] = useState<ClassGroupSummary[]>([]);
+  const [teacherTemplates, setTeacherTemplates] = useState<TeacherTemplateItem[]>(() =>
+    loadTeacherTemplates()
+  );
   const [academicState, setAcademicState] = useState<AcademicToolkitState>(EMPTY_ACADEMIC_STATE);
   const [goalContract, setGoalContract] = useState<ParentGoalContract | null>(null);
   const [parentTeacherMessages, setParentTeacherMessages] = useState<ParentTeacherMessage[]>([]);
@@ -518,6 +535,7 @@ export function useTimeCoach() {
           focusReflections: Array.isArray(parsed.focusReflections)
             ? parsed.focusReflections
             : [],
+          recurringFixedSlots: sanitizeRecurringFixedSlots(parsed.recurringFixedSlots),
         });
       } else {
         const seeded = buildDemoAcademicState();
@@ -1293,6 +1311,7 @@ export function useTimeCoach() {
                   focusReflections: Array.isArray(parsed.focusReflections)
                     ? parsed.focusReflections
                     : [],
+                  recurringFixedSlots: sanitizeRecurringFixedSlots(parsed.recurringFixedSlots),
                 };
               }
             } catch {
@@ -1354,10 +1373,11 @@ export function useTimeCoach() {
             setParentTeacherMessages(msgsData.messages ?? []);
           }
         } else if (syncedProfile.rol === 'ogretmen') {
-          const [statsRes, groupsRes, msgsRes] = await Promise.all([
+          const [statsRes, groupsRes, msgsRes, tplRes] = await Promise.all([
             fetch('/api/teacher/pilot-stats', { headers: { Authorization: `Bearer ${accessToken}` } }),
             fetch('/api/groups', { headers: { Authorization: `Bearer ${accessToken}` } }),
             fetch('/api/messages/parent-teacher', { headers: { Authorization: `Bearer ${accessToken}` } }),
+            fetch('/api/teacher/templates', { headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => null),
           ]);
           if (statsRes.ok) {
             const statsData = await statsRes.json();
@@ -1370,6 +1390,13 @@ export function useTimeCoach() {
           if (msgsRes.ok) {
             const msgsData = await msgsRes.json();
             setParentTeacherMessages(msgsData.messages ?? []);
+          }
+          if (tplRes && tplRes.ok) {
+            const tplData = await tplRes.json();
+            const cloudItems = Array.isArray(tplData.templates) ? (tplData.templates as TeacherTemplateItem[]) : [];
+            const merged = mergeCloudTeacherTemplates(loadTeacherTemplates(), cloudItems);
+            saveTeacherTemplates(merged);
+            setTeacherTemplates(merged);
           }
         }
 
@@ -2103,6 +2130,11 @@ export function useTimeCoach() {
       setErrorMessage(null);
       setIsBusy(true);
       try {
+        const sanitizedSabitBloklar = sanitizeRecurringFixedSlots(updates.haftalikMusaitlik.sabitBloklar);
+        const normalizedAvailability: WeeklyAvailability = {
+          ...updates.haftalikMusaitlik,
+          sabitBloklar: sanitizedSabitBloklar,
+        };
         const smartBalance = updates.smartBalance === true;
         if (authMode === 'supabase') {
           await authFetch('/api/me', {
@@ -2114,7 +2146,7 @@ export function useTimeCoach() {
               gunlukHedefDk: updates.gunlukHedefDk,
               oturumSuresiDk: updates.oturumSuresiDk,
               molaSuresiDk: updates.molaSuresiDk,
-              haftalikMusaitlik: updates.haftalikMusaitlik,
+              haftalikMusaitlik: normalizedAvailability,
             }),
           });
           const generated = await authFetch('/api/planner/generate', {
@@ -2123,11 +2155,15 @@ export function useTimeCoach() {
               gunlukHedefDk: updates.gunlukHedefDk,
               oturumSuresiDk: updates.oturumSuresiDk,
               molaSuresiDk: updates.molaSuresiDk,
-              haftalikMusaitlik: updates.haftalikMusaitlik,
+              haftalikMusaitlik: normalizedAvailability,
               smartBalance,
             }),
           });
-          setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
+          setProfile((prev) => (prev ? { ...prev, ...updates, haftalikMusaitlik: normalizedAvailability } : prev));
+          persistAcademicState((prev) => ({
+            ...prev,
+            recurringFixedSlots: sanitizedSabitBloklar,
+          }));
           setBlocks(generated.blocks ?? []);
           setStatusNotice(
             smartBalance
@@ -2141,12 +2177,13 @@ export function useTimeCoach() {
           ? buildSmartBoostFromAcademicState(academicState)
           : undefined;
         const drafts = generateWeeklySchedule({
-          availability: updates.haftalikMusaitlik,
+          availability: normalizedAvailability,
           gunlukHedefDk: updates.gunlukHedefDk,
           oturumSuresiDk: updates.oturumSuresiDk,
           molaSuresiDk: updates.molaSuresiDk,
           includePastDays: false,
           smartBoost,
+          extraBusyWindows: familyBusyWindows,
         });
         const baseId = Date.now();
         const preserved = blocks.filter(
@@ -2162,7 +2199,15 @@ export function useTimeCoach() {
         if (profile?.rol === 'ogrenci') {
           mutateDemoWorld((w) => ({
             ...w,
-            studentProfile: { ...w.studentProfile, ...updates },
+            studentProfile: {
+              ...w.studentProfile,
+              ...updates,
+              haftalikMusaitlik: normalizedAvailability,
+            },
+            studentAcademicState: {
+              ...w.studentAcademicState,
+              recurringFixedSlots: sanitizedSabitBloklar,
+            },
             studentBlocks: mergedBlocks,
           }));
           writeStoredDemoSession({
@@ -2171,7 +2216,7 @@ export function useTimeCoach() {
             sinifDuzeyi: updates.sinifDuzeyi,
           });
         } else {
-          setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
+          setProfile((prev) => (prev ? { ...prev, ...updates, haftalikMusaitlik: normalizedAvailability } : prev));
           setBlocks(mergedBlocks);
         }
         setStatusNotice(
@@ -4205,6 +4250,7 @@ export function useTimeCoach() {
       dosyaUrl?: string | null;
       dosyaAdi?: string | null;
       sonTarih?: string | null;
+      structuredQuiz?: StructuredQuizPayload | null;
     }) => {
       setErrorMessage(null);
       if (authMode === 'supabase') {
@@ -4231,6 +4277,7 @@ export function useTimeCoach() {
                     dosyaUrl: params.dosyaUrl ?? null,
                     dosyaAdi: params.dosyaAdi ?? null,
                     sonTarih: params.sonTarih ?? null,
+                    structuredQuiz: params.structuredQuiz ?? null,
                     createdAt: new Date().toISOString(),
                     submissions: [],
                   },
@@ -4320,6 +4367,7 @@ export function useTimeCoach() {
       cevapMetni?: string;
       cevapDosyaUrl?: string | null;
       cevapDosyaAdi?: string | null;
+      quizAttempt?: InteractiveQuizAttempt | null;
     }) => {
       setErrorMessage(null);
       if (authMode === 'supabase') {
@@ -4340,8 +4388,11 @@ export function useTimeCoach() {
         cevapMetni: params.cevapMetni ?? null,
         cevapDosyaUrl: params.cevapDosyaUrl ?? null,
         cevapDosyaAdi: params.cevapDosyaAdi ?? null,
-        notPuan: null,
-        ogretmenGeriBildirimi: null,
+        notPuan: params.quizAttempt ? `${params.quizAttempt.scorePct}/100` : null,
+        ogretmenGeriBildirimi: params.quizAttempt
+          ? `Otomatik interaktif test değerlendirmesi (${params.quizAttempt.correctCount}/${params.quizAttempt.totalQuestions} doğru).`
+          : null,
+        quizAttempt: params.quizAttempt ?? null,
         createdAt: new Date().toISOString(),
       };
       mutateDemoWorld((w) => ({
@@ -4588,6 +4639,10 @@ export function useTimeCoach() {
       sinavTipi: TrialExamType;
       tarih: string;
       rows: Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>;
+      isBranchExam?: boolean;
+      branchSubject?: string | null;
+      durationMin?: number | null;
+      totalQuestions?: number | null;
     }) => {
       const record = buildTrialExamRecord({
         id: `exam-${Date.now()}`,
@@ -4595,6 +4650,10 @@ export function useTimeCoach() {
         sinavTipi: input.sinavTipi,
         tarih: input.tarih,
         rows: input.rows,
+        isBranchExam: input.isBranchExam,
+        branchSubject: input.branchSubject,
+        durationMin: input.durationMin,
+        totalQuestions: input.totalQuestions,
       });
       persistAcademicState((prev) => ({
         ...prev,
@@ -5295,6 +5354,136 @@ export function useTimeCoach() {
     [authFetch, authMode, mutateDemoWorld, profile?.rol, setStatusNotice]
   );
 
+  // Öğretmen #10: Bulut Şablon Senkronizasyonu + Zümre Paylaşımı
+  const saveTeacherTemplateCloud = useCallback(
+    async (input: Omit<TeacherTemplateItem, 'id' | 'createdAt'> & { id?: string }) => {
+      const createdId = input.id || `tpl-${input.kind}-${Date.now()}`;
+      const localList = addTeacherTemplate(input);
+      const createdItem = localList[0] ?? {
+        ...input,
+        id: createdId,
+        createdAt: new Date().toISOString(),
+      };
+      setTeacherTemplates(localList);
+
+      if (authMode === 'supabase') {
+        try {
+          const res = await authFetch('/api/teacher/templates', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...createdItem,
+              id: createdItem.id,
+              authorName: profile?.adSoyad ?? undefined,
+            }),
+          });
+          if (Array.isArray(res.templates)) {
+            const merged = mergeCloudTeacherTemplates(localList, res.templates);
+            saveTeacherTemplates(merged);
+            setTeacherTemplates(merged);
+            setStatusNotice('Şablon bulut kütüphanenize kaydedildi.');
+            return merged;
+          }
+        } catch {
+          // Yerel yedek korunur
+        }
+      }
+      setStatusNotice('Şablon kütüphaneye kaydedildi.');
+      return localList;
+    },
+    [authFetch, authMode, profile?.adSoyad, setStatusNotice]
+  );
+
+  const deleteTeacherTemplateCloud = useCallback(
+    async (templateId: string) => {
+      const localNext = deleteTeacherTemplate(templateId);
+      setTeacherTemplates(localNext);
+      if (authMode === 'supabase') {
+        try {
+          const res = await authFetch(`/api/teacher/templates/${encodeURIComponent(templateId)}`, {
+            method: 'DELETE',
+          });
+          if (Array.isArray(res.templates)) {
+            const merged = mergeCloudTeacherTemplates(localNext, res.templates);
+            saveTeacherTemplates(merged);
+            setTeacherTemplates(merged);
+          }
+        } catch {
+          // Yerel silme korunur
+        }
+      }
+    },
+    [authFetch, authMode]
+  );
+
+  const shareTeacherTemplateCode = useCallback(
+    async (template: TeacherTemplateItem): Promise<{ shareCode: string; templates: TeacherTemplateItem[] }> => {
+      const localShare = shareLocalZumreTemplate(template, profile?.adSoyad ?? 'Zümre Öğretmeni');
+      setTeacherTemplates(localShare.templates);
+
+      if (authMode === 'supabase') {
+        try {
+          const res = await authFetch('/api/teacher/templates/share', {
+            method: 'POST',
+            body: JSON.stringify({ template }),
+          });
+          if (res.shareCode) {
+            const cloudList = Array.isArray(res.templates)
+              ? mergeCloudTeacherTemplates(localShare.templates, res.templates)
+              : localShare.templates;
+            saveTeacherTemplates(cloudList);
+            setTeacherTemplates(cloudList);
+            setStatusNotice(`Zümre paylaşım kodu üretildi: ${res.shareCode}`);
+            return { shareCode: String(res.shareCode), templates: cloudList };
+          }
+        } catch {
+          // Yerel zümre kodu ile devam
+        }
+      }
+      setStatusNotice(`Zümre paylaşım kodu hazır: ${localShare.shareCode}`);
+      return localShare;
+    },
+    [authFetch, authMode, profile?.adSoyad, setStatusNotice]
+  );
+
+  const importTeacherTemplateByCode = useCallback(
+    async (
+      code: string
+    ): Promise<{ ok: true; imported: TeacherTemplateItem; templates: TeacherTemplateItem[] } | { ok: false; error: string }> => {
+      const cleanCode = code.trim().toUpperCase();
+      if (!cleanCode) {
+        return { ok: false, error: 'Lütfen geçerli bir zümre paylaşım kodu girin (örn. ZMR-TUREV3).' };
+      }
+
+      if (authMode === 'supabase') {
+        try {
+          const res = await authFetch('/api/teacher/templates/import', {
+            method: 'POST',
+            body: JSON.stringify({ shareCode: cleanCode }),
+          });
+          if (res.imported) {
+            const cloudList = Array.isArray(res.templates)
+              ? mergeCloudTeacherTemplates(loadTeacherTemplates(), res.templates)
+              : [res.imported as TeacherTemplateItem, ...loadTeacherTemplates()];
+            saveTeacherTemplates(cloudList);
+            setTeacherTemplates(cloudList);
+            setStatusNotice(`Zümre şablonu içe aktarıldı: ${res.imported.name}`);
+            return { ok: true, imported: res.imported as TeacherTemplateItem, templates: cloudList };
+          }
+        } catch {
+          // Yerel/yerleşik kodlarla dene
+        }
+      }
+
+      const localRes = importLocalZumreTemplate(cleanCode);
+      if (localRes.ok) {
+        setTeacherTemplates(localRes.templates);
+        setStatusNotice(`Zümre şablonu içe aktarıldı: ${localRes.imported.name}`);
+      }
+      return localRes;
+    },
+    [authFetch, authMode, setStatusNotice]
+  );
+
   return {
     authMode,
     profile,
@@ -5428,6 +5617,11 @@ export function useTimeCoach() {
     reviewMistakeCardSM2,
     updateMistakeCardFields,
     bulkAddStudyBlocks,
+    teacherTemplates,
+    saveTeacherTemplateCloud,
+    deleteTeacherTemplateCloud,
+    shareTeacherTemplateCode,
+    importTeacherTemplateByCode,
     applyRescuedBlocks,
     defaultAvailability: DEFAULT_AVAILABILITY,
   };

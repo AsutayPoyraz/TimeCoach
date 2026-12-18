@@ -19,6 +19,8 @@ export const schemaCapabilities = {
   focusSessionsMolaVerilenDk: true,
   odakOnayMolaVerilenDk: true,
   veliSozlesmeOdulCols: true,
+  assignmentQuizTables: true,
+  teacherTemplatesTable: true,
 };
 
 export function getFocusSessionColumns() {

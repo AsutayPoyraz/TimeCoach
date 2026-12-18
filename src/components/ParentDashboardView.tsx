@@ -12,6 +12,7 @@ import {
   BookOpen,
   CalendarCheck2,
   CalendarClock,
+  CalendarOff,
   CalendarPlus,
   Check,
   CheckCircle2,
@@ -21,6 +22,7 @@ import {
   FileText,
   Gift,
   GraduationCap,
+  HeartHandshake,
   History,
   Layers,
   Link2,
@@ -30,23 +32,29 @@ import {
   Pencil,
   Printer,
   Send,
+  Shield,
   ShieldCheck,
   Sparkles,
+  Trash2,
   TrendingDown,
   TrendingUp,
+  Trophy,
   UserMinus,
   Users,
   X,
   XCircle,
 } from 'lucide-react';
 import type {
+  FamilyBusyWindow,
   FocusApprovalRequest,
+  ParentAutonomyLevel,
   ParentGoalContract,
   ParentStudentSummary,
   ParentTeacherMessage,
   UserProfile,
 } from '../types/timecoach';
 import { toYmdLocal } from '../utils/academicFeatures';
+import { buildParentTimeOfDayDistractionAnalysis } from '../utils/coachingSuite2';
 import { resolveEffectiveWeeklyGoal } from '../utils/crossRoleSync';
 import {
   buildParentPrintableReportHtml,
@@ -63,8 +71,15 @@ import {
   resolveApprovalStudentName,
 } from '../utils/parentSync';
 import { buildParentDailyFocusTrend } from '../utils/phase3Features';
+import {
+  AUTONOMY_LEVEL_CONFIG,
+  buildParentCoachingCards,
+  computeFamilyMilestones,
+  findFamilyBusyConflicts,
+} from '../utils/roleEnhancements';
 import { validateGoalContractInput } from '../utils/smartFeatures';
 import { formatDateTime24h, formatTime24h } from '../utils/timeFormat';
+import { getUserXpBalance, sendParentCheer } from '../lib/v2Service';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { ParentTrustDigestCard } from './ParentTrustDigestCard';
 import { QuickCheerBar } from './QuickCheerBar';
@@ -93,6 +108,17 @@ interface ParentDashboardViewProps {
   parentTeacherMessages?: ParentTeacherMessage[];
   requireParentFocusApproval?: boolean;
   onToggleRequireParentFocusApproval?: (enabled: boolean) => void;
+  autonomyLevel?: ParentAutonomyLevel;
+  onChangeAutonomyLevel?: (level: ParentAutonomyLevel) => void;
+  familyBusyWindows?: FamilyBusyWindow[];
+  onUpdateFamilyBusyWindows?: (windows: FamilyBusyWindow[]) => void;
+  celebratedMilestoneIds?: string[];
+  onCelebrateMilestone?: (
+    milestoneId: string,
+    milestoneTitle: string,
+    studentId: number,
+    customMessage?: string
+  ) => void;
   isBusy: boolean;
   onRedeemCode: (code: string) => Promise<void>;
   onUnlinkStudent?: (baglantiId: number) => Promise<void>;
@@ -151,6 +177,12 @@ export function ParentDashboardView({
   parentTeacherMessages = [],
   requireParentFocusApproval = false,
   onToggleRequireParentFocusApproval,
+  autonomyLevel,
+  onChangeAutonomyLevel,
+  familyBusyWindows = [],
+  onUpdateFamilyBusyWindows,
+  celebratedMilestoneIds = [],
+  onCelebrateMilestone,
   isBusy,
   onRedeemCode,
   onUnlinkStudent,
@@ -350,67 +382,116 @@ export function ParentDashboardView({
   const renderStudentSelector = (allowUnlink: boolean) => {
     if (linkedStudents.length === 0 || !activeStudent) return null;
     return (
-      <div className="tc-glass-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mr-1">
-            <Users className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
-            Bağlı Öğrenciler ({linkedStudents.length}):
-          </span>
-          <GlassSegmentedControl<string>
-            ariaLabel="Bağlı öğrenci seçici"
-            roleMode="tablist"
-            layout="wrap"
-            size="sm"
-            value={String(activeStudent.ogrenciUserId)}
-            onChange={(val) => {
-              const nextId = Number(val);
-              setActiveStudentId(nextId);
-              onSelectStudentId?.(nextId);
-              setConfirmUnlinkBaglantiId(null);
-            }}
-            options={linkedStudents.map((student) => ({
-              id: String(student.ogrenciUserId),
-              label: student.adSoyad,
-            }))}
-          />
-        </div>
+      <div className="tc-glass-panel space-y-3 rounded-2xl px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mr-1">
+              <Users className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+              Bağlı Öğrenciler ({linkedStudents.length}):
+            </span>
+            <GlassSegmentedControl<string>
+              ariaLabel="Bağlı öğrenci seçici"
+              roleMode="tablist"
+              layout="wrap"
+              size="sm"
+              value={String(activeStudent.ogrenciUserId)}
+              onChange={(val) => {
+                const nextId = Number(val);
+                setActiveStudentId(nextId);
+                onSelectStudentId?.(nextId);
+                setConfirmUnlinkBaglantiId(null);
+              }}
+              options={linkedStudents.map((student) => ({
+                id: String(student.ogrenciUserId),
+                label: student.adSoyad,
+              }))}
+            />
+          </div>
 
-        {allowUnlink && onUnlinkStudent && (
-          <div className="flex items-center gap-2">
-            {confirmUnlinkBaglantiId === activeStudent.baglantiId ? (
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-medium text-red-700 dark:text-red-300">
-                  Bağlantıyı kaldır?
-                </span>
+          {allowUnlink && onUnlinkStudent && (
+            <div className="flex items-center gap-2">
+              {confirmUnlinkBaglantiId === activeStudent.baglantiId ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-red-700 dark:text-red-300">
+                    Bağlantıyı kaldır?
+                  </span>
+                  <GlassActionButton
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    disabled={unlinkingBaglantiId === activeStudent.baglantiId}
+                    onClick={() => void handleUnlinkSafe(activeStudent.baglantiId)}
+                  >
+                    {unlinkingBaglantiId === activeStudent.baglantiId ? 'Kaldırılıyor...' : 'Evet, Kaldır'}
+                  </GlassActionButton>
+                  <GlassActionButton
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setConfirmUnlinkBaglantiId(null)}
+                  >
+                    Vazgeç
+                  </GlassActionButton>
+                </div>
+              ) : (
                 <GlassActionButton
                   type="button"
                   variant="danger"
                   size="sm"
-                  disabled={unlinkingBaglantiId === activeStudent.baglantiId}
-                  onClick={() => void handleUnlinkSafe(activeStudent.baglantiId)}
+                  onClick={() => setConfirmUnlinkBaglantiId(activeStudent.baglantiId)}
                 >
-                  {unlinkingBaglantiId === activeStudent.baglantiId ? 'Kaldırılıyor...' : 'Evet, Kaldır'}
+                  <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Bağlantıyı Kaldır
                 </GlassActionButton>
-                <GlassActionButton
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Çoklu Çocuk Kıyaslamasız Hızlı Geçiş Özeti (#7) */}
+        {linkedStudents.length > 1 && (
+          <div
+            data-testid="parent-multi-child-quick-strip"
+            className="grid gap-2 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-3 dark:border-[#1f2633]"
+          >
+            {linkedStudents.map((st) => {
+              const isSelected = st.ogrenciUserId === activeStudent.ogrenciUserId;
+              const pendingCount = pendingApprovals.filter(
+                (req) => req.ogrenciUserId === st.ogrenciUserId
+              ).length;
+              return (
+                <button
+                  key={`quick-st-${st.ogrenciUserId}`}
                   type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setConfirmUnlinkBaglantiId(null)}
+                  onClick={() => {
+                    setActiveStudentId(st.ogrenciUserId);
+                    onSelectStudentId?.(st.ogrenciUserId);
+                    setConfirmUnlinkBaglantiId(null);
+                  }}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition ${
+                    isSelected
+                      ? 'border-sky-600 bg-sky-50/80 text-slate-900 dark:border-sky-400 dark:bg-[#102538] dark:text-white'
+                      : 'border-slate-200 bg-white/80 text-slate-700 hover:border-sky-300 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300'
+                  }`}
                 >
-                  Vazgeç
-                </GlassActionButton>
-              </div>
-            ) : (
-              <GlassActionButton
-                type="button"
-                variant="danger"
-                size="sm"
-                onClick={() => setConfirmUnlinkBaglantiId(activeStudent.baglantiId)}
-              >
-                <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
-                Bağlantıyı Kaldır
-              </GlassActionButton>
-            )}
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold">{st.adSoyad}</p>
+                    <p className="mt-0.5 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                      {st.sinifDuzeyi} · Haftalık hedef %{st.haftalikHedefTamamlanmaYuzdesi}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 font-mono-tabular text-[11px] font-semibold ${
+                      pendingCount > 0
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    {pendingCount > 0 ? `${pendingCount} bekleyen onay` : 'Onay yok'}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -617,8 +698,12 @@ export function ParentDashboardView({
               <ParentStudentCard
                 key={`overview-${activeStudent.baglantiId}`}
                 student={activeStudent}
+                parentId={profile.id}
                 parentName={profile.adSoyad}
                 section="overview"
+                familyBusyWindows={familyBusyWindows}
+                celebratedMilestoneIds={celebratedMilestoneIds}
+                onCelebrateMilestone={onCelebrateMilestone}
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
                 onDeliverContractReward={onDeliverContractReward}
@@ -626,6 +711,7 @@ export function ParentDashboardView({
               />
               <ParentTrustDigestCard
                 student={activeStudent}
+                goalContract={activeStudent.goalContract}
                 preferEdge={authMode === 'supabase'}
               />
             </div>
@@ -648,8 +734,11 @@ export function ParentDashboardView({
               <ParentStudentCard
                 key={`schedule-${activeStudent.baglantiId}`}
                 student={activeStudent}
+                parentId={profile.id}
                 parentName={profile.adSoyad}
                 section="schedule"
+                familyBusyWindows={familyBusyWindows}
+                onUpdateFamilyBusyWindows={onUpdateFamilyBusyWindows}
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
                 onDeliverContractReward={onDeliverContractReward}
@@ -674,6 +763,7 @@ export function ParentDashboardView({
               <ParentStudentCard
                 key={`academic-${activeStudent.baglantiId}`}
                 student={activeStudent}
+                parentId={profile.id}
                 parentName={profile.adSoyad}
                 section="academic"
                 onSaveGoalContract={onSaveGoalContract}
@@ -687,29 +777,74 @@ export function ParentDashboardView({
 
       {activeSection === 'approvals' && (
         <div className="space-y-6">
-          {/* Özellik 10: Opsiyonel Odak Oturumu Onay Ayarı */}
-          {onToggleRequireParentFocusApproval && (
+          {/* Veli #5: Kademeli Özerklik / Güven Seviyesi Modu */}
+          {(onChangeAutonomyLevel || onToggleRequireParentFocusApproval) && (
             <section
-              aria-label="Odak oturumu veli onay tercihi"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 dark:border-[#1f2633] dark:bg-[#0d1017]"
+              aria-label="Kademeli özerklik ve güven seviyesi ayarı"
+              className="tc-glass-panel rounded-2xl p-6 space-y-4"
             >
-              <div>
-                <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                  Odak Oturumu Bitirme ve Kapatmada Veli Onayı İste
-                </h2>
-                <p className="text-xs text-slate-600 dark:text-slate-300">
-                  Açık olduğunda öğrenci odak oturumunu hem erken bitirirken hem tamamlarken sizden onay ister (5 dk içinde yanıt gelmezse doğrulama sorularıyla tamamlayabilir). Esnek kullanım için kapalı bırakabilirsiniz.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Shield className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                    Kademeli Özerklik &amp; Güven Seviyesi Modu
+                  </h2>
+                </div>
+                <span className="text-xs font-semibold text-sky-800 dark:text-sky-300">
+                  {AUTONOMY_LEVEL_CONFIG[
+                    autonomyLevel ?? (requireParentFocusApproval ? 'rehberli' : 'dengeli')
+                  ].shortBadge}
+                </span>
               </div>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                <input
-                  type="checkbox"
-                  checked={requireParentFocusApproval}
-                  onChange={(e) => onToggleRequireParentFocusApproval(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-600"
-                />
-                <span>{requireParentFocusApproval ? 'Zorunlu Onay Açık' : 'Esnek Mod (Kapalı)'}</span>
-              </label>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Öğrencinizin çalışma istikrarına göre odak bitirme denetimini kademeli olarak esnetebilirsiniz. Seçilen seviye öğrencinin program panelinde de görünür.
+              </p>
+
+              {onChangeAutonomyLevel ? (
+                <div className="grid gap-3 md:grid-cols-3">
+                  {(['rehberli', 'dengeli', 'ozgur'] as ParentAutonomyLevel[]).map((lvl) => {
+                    const cfg = AUTONOMY_LEVEL_CONFIG[lvl];
+                    const activeLvl =
+                      autonomyLevel ?? (requireParentFocusApproval ? 'rehberli' : 'dengeli');
+                    const isSelected = activeLvl === lvl;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => onChangeAutonomyLevel(lvl)}
+                        className={`rounded-xl border p-4 text-left transition min-h-[44px] ${
+                          isSelected
+                            ? 'border-sky-600 bg-sky-50/80 ring-1 ring-sky-500/40 dark:border-sky-400 dark:bg-[#102538]'
+                            : 'border-slate-200 bg-white hover:border-slate-300 dark:border-[#1f2633] dark:bg-[#0d1017] dark:hover:border-[#2c3547]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white">
+                            {cfg.label}
+                          </span>
+                          <span className="text-[11px] font-semibold text-sky-800 dark:text-sky-300">
+                            {isSelected ? 'Aktif' : 'Seç'}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                          {cfg.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={requireParentFocusApproval}
+                    onChange={(e) => onToggleRequireParentFocusApproval?.(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-sky-700 focus:ring-sky-600"
+                  />
+                  <span>{requireParentFocusApproval ? 'Zorunlu Onay Açık' : 'Esnek Mod (Kapalı)'}</span>
+                </label>
+              )}
             </section>
           )}
 
@@ -921,8 +1056,11 @@ export function ParentDashboardView({
               <ParentStudentCard
                 key={`contract-${activeStudent.baglantiId}`}
                 student={activeStudent}
+                parentId={profile.id}
                 parentName={profile.adSoyad}
                 section="contract"
+                celebratedMilestoneIds={celebratedMilestoneIds}
+                onCelebrateMilestone={onCelebrateMilestone}
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
                 onDeliverContractReward={onDeliverContractReward}
@@ -1247,16 +1385,31 @@ export function ParentDashboardView({
 
 function ParentStudentCard({
   student,
+  parentId = 1,
   parentName = 'Veli',
   section = 'overview',
+  familyBusyWindows = [],
+  onUpdateFamilyBusyWindows,
+  celebratedMilestoneIds = [],
+  onCelebrateMilestone,
   onSaveGoalContract,
   onApproveRecoveryPlan,
   onDeliverContractReward,
   onOpenAcademic,
 }: {
   student: ParentStudentSummary;
+  parentId?: number;
   parentName?: string;
   section?: 'overview' | 'schedule' | 'academic' | 'contract';
+  familyBusyWindows?: FamilyBusyWindow[];
+  onUpdateFamilyBusyWindows?: (windows: FamilyBusyWindow[]) => void;
+  celebratedMilestoneIds?: string[];
+  onCelebrateMilestone?: (
+    milestoneId: string,
+    milestoneTitle: string,
+    studentId: number,
+    customMessage?: string
+  ) => void;
   onSaveGoalContract?: (input: {
     ogrenciUserId: number;
     haftalikOdakHedefDk?: number;
@@ -1284,6 +1437,25 @@ function ParentStudentCard({
   );
   const [blockFilter, setBlockFilter] = useState<'all' | 'completed' | 'missed' | 'pending'>('all');
   const [showParentReportModal, setShowParentReportModal] = useState(false);
+  const [sentCoachingIds, setSentCoachingIds] = useState<Record<string, boolean>>({});
+  const [newWinDay, setNewWinDay] = useState<'all' | string>('all');
+  const [newWinLabel, setNewWinLabel] = useState('');
+  const [newWinStart, setNewWinStart] = useState('19:00');
+  const [newWinEnd, setNewWinEnd] = useState('20:00');
+  const [winError, setWinError] = useState<string | null>(null);
+
+  const effectiveBusyWindows =
+    familyBusyWindows.length > 0 ? familyBusyWindows : student.familyBusyWindows ?? [];
+  const effectiveCelebratedIds =
+    celebratedMilestoneIds.length > 0
+      ? celebratedMilestoneIds
+      : student.celebratedMilestoneIds ?? [];
+
+  const coachingCards = useMemo(() => buildParentCoachingCards(student), [student]);
+  const busyConflicts = useMemo(
+    () => findFamilyBusyConflicts(student.haftalikBloklar, effectiveBusyWindows),
+    [effectiveBusyWindows, student.haftalikBloklar]
+  );
 
   const parentReportData = useMemo(
     () => computeParentPrintableReport({ student, parentName }),
@@ -1847,6 +2019,269 @@ function ParentStudentCard({
         );
       })()}
 
+      {/* Saat & Ders Bazlı Dikkat Denge Analizi (#6) */}
+      {(() => {
+        const balanceAnalysis = buildParentTimeOfDayDistractionAnalysis(student);
+        return (
+          <div
+            data-testid="parent-time-of-day-balance"
+            className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                  Saat &amp; Ders Bazlı Dikkat Denge Analizi
+                </h3>
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {balanceAnalysis.calmSummaryText}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+              {balanceAnalysis.buckets.map((bucket) => (
+                <div
+                  key={bucket.key}
+                  className="rounded-xl border border-slate-200 bg-white p-3 space-y-1 dark:border-[#252d3d] dark:bg-[#11161f]"
+                >
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                    {bucket.label}
+                  </p>
+                  <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                    {bucket.rangeLabel}
+                  </p>
+                  <p className="font-mono-tabular text-xs font-bold text-sky-800 dark:text-sky-300">
+                    {bucket.completedCount}/{bucket.plannedCount} blok · {bucket.focusMinutes} dk
+                  </p>
+                  <p className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-400">
+                    {bucket.distractionEvents} dikkat uyarısı
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {balanceAnalysis.bySubject.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  Ders Yoğunluğu:
+                </span>
+                {balanceAnalysis.bySubject.slice(0, 4).map((sb) => (
+                  <span
+                    key={sb.dersAdi}
+                    className="font-mono-tabular rounded-lg border border-slate-200 bg-white px-2.5 py-1 dark:border-[#252d3d] dark:bg-[#11161f]"
+                  >
+                    {sb.dersAdi}: {sb.focusMinutes} dk · {sb.estimatedWarnings} uyarı
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Veli #4: Yargılamayan Veli İletişim Rehberi */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <HeartHandshake className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Yargılamayan Veli İletişim Rehberi
+            </h3>
+          </div>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Sinyale göre konuşma &amp; destek önerileri
+          </span>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          {coachingCards.map((card) => {
+            const isSent = Boolean(sentCoachingIds[card.id]);
+            return (
+              <article
+                key={card.id}
+                className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f]"
+              >
+                <div className="space-y-2">
+                  <p className="font-semibold text-sky-800 dark:text-sky-300">
+                    {card.signalLabel}
+                  </p>
+                  <div className="space-y-1.5">
+                    <p className="text-emerald-900 dark:text-emerald-200">
+                      <span className="font-bold">Bunu Söyle: </span>
+                      {card.sayThis}
+                    </p>
+                    <p className="text-amber-900 dark:text-amber-200">
+                      <span className="font-bold">Bundan Kaçın: </span>
+                      {card.avoidThis}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {card.rationale}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex justify-end pt-1">
+                  <GlassActionButton
+                    type="button"
+                    variant={isSent ? 'emerald' : 'secondary'}
+                    size="xs"
+                    disabled={isSent}
+                    onClick={() => {
+                      sendParentCheer({
+                        parentId,
+                        studentId: student.ogrenciUserId,
+                        badgeType: 'gurur_duydum',
+                        message: card.suggestedCheerText,
+                      });
+                      setSentCoachingIds((prev) => ({ ...prev, [card.id]: true }));
+                    }}
+                  >
+                    <Send className="h-3 w-3" aria-hidden="true" />
+                    {isSent ? 'Tebrik Rozeti İletildi' : 'Tebrik Rozeti Olarak Gönder'}
+                  </GlassActionButton>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Veli #7: Kilometre Taşı Kutlamaları + Son Öz-Değerlendirmeler */}
+      {(() => {
+        const dailyTrend =
+          student.gunlukOdakTrendi && student.gunlukOdakTrendi.length > 0
+            ? student.gunlukOdakTrendi
+            : buildParentDailyFocusTrend({
+                gunlukHedefDk: student.gunlukHedefDk || 150,
+                blocks: student.haftalikBloklar,
+                sessions: [],
+              });
+        const frozenSet = new Set(student.restDayState?.frozenDates ?? []);
+        let streakDays = 0;
+        for (let i = dailyTrend.length - 1; i >= 0; i -= 1) {
+          const d = dailyTrend[i];
+          if (d.actualMinutes > 0) streakDays += 1;
+          else if (frozenSet.has(d.dateKey)) continue;
+          else if (i === dailyTrend.length - 1) continue;
+          else break;
+        }
+        const xpTotal = getUserXpBalance(
+          String(student.ogrenciUserId),
+          Math.max(0, counts.completed * 50)
+        );
+        const milestones = computeFamilyMilestones({
+          completedSessionsCount: counts.completed,
+          weeklyTargetPct: haftalikTamamlanmaPct,
+          xpTotal,
+          streakDays,
+          celebratedIds: effectiveCelebratedIds,
+        });
+
+        return (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trophy className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                  Kilometre Taşı Kutlamaları
+                </h3>
+              </div>
+              <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                {milestones.filter((m) => m.achieved).length}/{milestones.length} kilometre taşına ulaşıldı
+              </span>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {milestones.map((ms) => (
+                <div
+                  key={ms.id}
+                  className={`flex flex-col justify-between gap-2 rounded-lg border p-3 text-xs ${
+                    ms.achieved
+                      ? 'border-emerald-300 bg-emerald-50/60 dark:border-emerald-500/35 dark:bg-emerald-950/20'
+                      : 'border-slate-200 bg-white dark:border-[#252d3d] dark:bg-[#11161f]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {ms.title}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] font-bold text-sky-800 dark:text-sky-300">
+                        {ms.progressText}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                      {ms.description}
+                    </p>
+                  </div>
+                  {ms.achieved && onCelebrateMilestone && (
+                    <div className="flex justify-end pt-1">
+                      <GlassActionButton
+                        type="button"
+                        variant={ms.celebrated ? 'secondary' : 'emerald'}
+                        size="xs"
+                        disabled={ms.celebrated}
+                        onClick={() =>
+                          onCelebrateMilestone(ms.id, ms.title, student.ogrenciUserId)
+                        }
+                      >
+                        <Award className="h-3 w-3" aria-hidden="true" />
+                        {ms.celebrated ? 'Kutlandı' : 'Kutla & Mesaj Gönder'}
+                      </GlassActionButton>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
+      {student.recentReflections && student.recentReflections.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+              Son Odak Öz-Değerlendirmeleri
+            </h3>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              Öğrencinin kendi kısa oturum notları
+            </span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {student.recentReflections.slice(0, 3).map((ref) => (
+              <div
+                key={ref.id}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-[#252d3d] dark:bg-[#11161f]"
+              >
+                <p className="font-semibold text-slate-900 dark:text-white">
+                  {ref.dersAdi} ·{' '}
+                  <span
+                    className={
+                      ref.rating === 'peki'
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : ref.rating === 'tekrar'
+                        ? 'text-sky-700 dark:text-sky-300'
+                        : 'text-amber-700 dark:text-amber-300'
+                    }
+                  >
+                    {ref.rating === 'peki'
+                      ? 'Pekiştirdim'
+                      : ref.rating === 'tekrar'
+                      ? 'Tekrar Lazım'
+                      : 'Zorlandım'}
+                  </span>
+                </p>
+                {ref.note && (
+                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                    {ref.note}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
         </>
       )}
 
@@ -2071,6 +2506,202 @@ function ParentStudentCard({
 
       {section === 'schedule' && (
         <div className="space-y-6">
+          {/* Veli #6: Çakışma Önleyici Aile Takvimi Penceresi */}
+          <section
+            aria-label="Aile takvimi meşguliyet pencereleri"
+            className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CalendarOff className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                  Aile Takvimi Meşguliyet Pencereleri (Çakışma Önleyici)
+                </h3>
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Akşam yemeği, servis veya aile etkinlik saatlerinde yeni blok planlanmaz
+              </span>
+            </div>
+
+            {onUpdateFamilyBusyWindows && (
+              <div className="space-y-2.5">
+                <div className="grid gap-2 sm:grid-cols-12 sm:items-end">
+                  <div className="sm:col-span-3">
+                    <label
+                      htmlFor={`busy-day-${student.ogrenciUserId}`}
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Gün
+                    </label>
+                    <select
+                      id={`busy-day-${student.ogrenciUserId}`}
+                      value={newWinDay}
+                      onChange={(e) => setNewWinDay(e.target.value)}
+                      className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                    >
+                      <option value="all">Her Gün</option>
+                      <option value="0">Pazartesi</option>
+                      <option value="1">Salı</option>
+                      <option value="2">Çarşamba</option>
+                      <option value="3">Perşembe</option>
+                      <option value="4">Cuma</option>
+                      <option value="5">Cumartesi</option>
+                      <option value="6">Pazar</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label
+                      htmlFor={`busy-label-${student.ogrenciUserId}`}
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Etkinlik Adı
+                    </label>
+                    <input
+                      id={`busy-label-${student.ogrenciUserId}`}
+                      type="text"
+                      value={newWinLabel}
+                      onChange={(e) => {
+                        setNewWinLabel(e.target.value);
+                        if (winError) setWinError(null);
+                      }}
+                      placeholder="Örn: Aile Akşam Yemeği / Kurs"
+                      className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor={`busy-start-${student.ogrenciUserId}`}
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Başlangıç
+                    </label>
+                    <input
+                      id={`busy-start-${student.ogrenciUserId}`}
+                      type="time"
+                      value={newWinStart}
+                      onChange={(e) => {
+                        setNewWinStart(e.target.value);
+                        if (winError) setWinError(null);
+                      }}
+                      className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono-tabular text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor={`busy-end-${student.ogrenciUserId}`}
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Bitiş
+                    </label>
+                    <input
+                      id={`busy-end-${student.ogrenciUserId}`}
+                      type="time"
+                      value={newWinEnd}
+                      onChange={(e) => {
+                        setNewWinEnd(e.target.value);
+                        if (winError) setWinError(null);
+                      }}
+                      className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono-tabular text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                    />
+                  </div>
+                  <div className="sm:col-span-1 flex justify-end">
+                    <GlassActionButton
+                      type="button"
+                      variant="sky"
+                      size="md"
+                      onClick={() => {
+                        setWinError(null);
+                        if (!newWinLabel.trim()) {
+                          setWinError('Lütfen aile penceresi için kısa bir açıklama yazın.');
+                          return;
+                        }
+                        if (newWinEnd <= newWinStart) {
+                          setWinError('Bitiş saati başlangıç saatinden sonra olmalıdır.');
+                          return;
+                        }
+                        const dayVal: FamilyBusyWindow['dayOfWeek'] =
+                          newWinDay === 'all' ? 'all' : Number(newWinDay);
+                        const created: FamilyBusyWindow = {
+                          id: `bw-${Date.now()}`,
+                          dayOfWeek: dayVal,
+                          startTime: newWinStart,
+                          endTime: newWinEnd,
+                          label: newWinLabel.trim(),
+                          createdAt: new Date().toISOString(),
+                        };
+                        onUpdateFamilyBusyWindows([...effectiveBusyWindows, created]);
+                        setNewWinLabel('');
+                      }}
+                    >
+                      Ekle
+                    </GlassActionButton>
+                  </div>
+                </div>
+                {winError && (
+                  <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+                    {winError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {effectiveBusyWindows.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Henüz tanımlı bir aile meşguliyet penceresi yok.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {effectiveBusyWindows.map((win) => {
+                  const dayLabels = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+                  const dayLabel =
+                    win.dayOfWeek === 'all' ? 'Her Gün' : dayLabels[win.dayOfWeek] ?? 'Gün';
+                  return (
+                    <div
+                      key={win.id}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-[#252d3d] dark:bg-[#11161f]"
+                    >
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {win.label}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                        {dayLabel} · {win.startTime}–{win.endTime}
+                      </span>
+                      {onUpdateFamilyBusyWindows && (
+                        <button
+                          type="button"
+                          aria-label={`${win.label} penceresini sil`}
+                          onClick={() =>
+                            onUpdateFamilyBusyWindows(
+                              effectiveBusyWindows.filter((item) => item.id !== win.id)
+                            )
+                          }
+                          className="rounded p-1 text-slate-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {busyConflicts.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-lg border border-amber-300 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-100"
+              >
+                <strong>{busyConflicts.length} bekleyen blok aile penceresiyle çakışıyor:</strong>{' '}
+                {busyConflicts
+                  .map(
+                    (c) =>
+                      `${c.dersAdi} (${formatTime24h(c.baslangicZamani)} · "${c.windowLabel}")`
+                  )
+                  .join(', ')}. Öğrenci kendi programında tek tıkla çakışmasız saate kaydırabilir.
+              </div>
+            )}
+          </section>
+
           {/* Özellik 1: Veli İçin Tek Tıkla Onaylanabilir Önerilen Telafi Planı */}
           {recoveryProposal && (
             <section

@@ -13,7 +13,12 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core';
-import type { AcademicToolkitState } from '../types/timecoach.ts';
+import type {
+  AcademicToolkitState,
+  InteractiveQuizAttempt,
+  RecurringFixedSlot,
+  StructuredQuizPayload,
+} from '../types/timecoach.ts';
 
 // Öğrencinin haftalık müsaitlik ve ders tercihleri JSON yapısı
 export interface WeeklyAvailability {
@@ -26,6 +31,7 @@ export interface WeeklyAvailability {
     oncelik: 'yuksek' | 'orta' | 'normal';
   }>;
   dikkatDagiticiSiteler: string[];
+  sabitBloklar?: RecurringFixedSlot[];
 }
 
 // 1. Users Tablosu: Öğrenci (1-12 + Mezun), veli veya öğretmen profili + odak sesi tercihi
@@ -332,6 +338,45 @@ export const veliOgretmenMesajlari = pgTable('veli_ogretmen_mesajlari', {
   baslik: text('baslik'),
   icerik: text('icerik').notNull(),
   createdAt: timestamp('created_at').defaultNow(),
+});
+
+// 15. Ödev İnteraktif Test Yapısı (Çıkış Testi / Telafi Paketi / Özel Quiz)
+export const assignmentQuizMeta = pgTable('assignment_quiz_meta', {
+  id: serial('id').primaryKey(),
+  odevId: integer('odev_id')
+    .references(() => odevler.odevId, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  structuredQuizJson: jsonb('structured_quiz_json').$type<StructuredQuizPayload>().notNull(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+// 16. Öğrenci İnteraktif Test Yanıtı
+export const submissionQuizAttempts = pgTable('submission_quiz_attempts', {
+  id: serial('id').primaryKey(),
+  cevapId: integer('cevap_id')
+    .references(() => odevCevaplari.cevapId, { onDelete: 'cascade' })
+    .notNull()
+    .unique(),
+  attemptJson: jsonb('attempt_json').$type<InteractiveQuizAttempt>().notNull(),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+// 17. Öğretmen Bulut Şablon Kütüphanesi & Zümre Paylaşımı
+export const teacherTemplates = pgTable('teacher_templates', {
+  id: serial('id').primaryKey(),
+  ogretmenUserId: integer('ogretmen_user_id')
+    .references(() => users.id, { onDelete: 'cascade' })
+    .notNull(),
+  templateId: text('template_id').notNull().unique(),
+  shareCode: text('share_code'),
+  kind: text('kind').notNull(),
+  name: text('name').notNull(),
+  authorName: text('author_name'),
+  payloadJson: jsonb('payload_json').$type<Record<string, unknown>>().notNull(),
+  isShared: boolean('is_shared').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
 });
 
 // Drizzle ilişkileri (Relations)

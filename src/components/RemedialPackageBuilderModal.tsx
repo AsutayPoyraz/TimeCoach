@@ -18,6 +18,7 @@ import type {
   ClassGroupSummary,
   ProofQuizQuestionItem,
   RemedialPackagePayload,
+  StructuredQuizPayload,
   StudyBlock,
 } from '../types/timecoach';
 import { callRemedialPackageAi } from '../lib/v2Service';
@@ -45,6 +46,7 @@ interface RemedialPackageBuilderModalProps {
     dosyaUrl?: string | null;
     dosyaAdi?: string | null;
     sonTarih?: string | null;
+    structuredQuiz?: StructuredQuizPayload | null;
   }) => Promise<void>;
   onAssignStudyBlocks?: (params: {
     grupId: number;
@@ -349,12 +351,23 @@ export function RemedialPackageBuilderModal({
         return iso;
       };
 
+      const structuredQuiz: StructuredQuizPayload = {
+        kind: 'remedial',
+        subject: initialTarget.subject,
+        topicId: initialTarget.topicId,
+        topicName: initialTarget.topicName,
+        estimatedMinutes: Math.max(5, Math.min(30, questions.length * 2)),
+        studyGuide: studyGuide.trim() || undefined,
+        questions,
+      };
+
       for (const targetGroup of targetGroups) {
         await onCreateAssignment({
           grupId: targetGroup.grupId,
           baslik: title.trim(),
           aciklama,
           sonTarih: dueStr,
+          structuredQuiz,
         });
 
         if (onAssignStudyBlocks) {

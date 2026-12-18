@@ -30,6 +30,10 @@ interface StudentExamsPageProps {
     sinavTipi: TrialExamType;
     tarih: string;
     rows: Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>;
+    isBranchExam?: boolean;
+    branchSubject?: string | null;
+    durationMin?: number | null;
+    totalQuestions?: number | null;
   }) => void;
   onDeleteTrialExam: (examId: string) => void;
   onBoostSubjectBlock: (

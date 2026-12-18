@@ -32,6 +32,7 @@ import {
 } from './aiV2Schemas';
 import type {
   AiProviderName,
+  ClassGroupSummary,
   DistractionTelemetryEvent,
   ExitTicketPayload,
   FamilyBusyWindow,
@@ -44,9 +45,11 @@ import type {
   ParentCheerBadge,
   RemedialPackagePayload,
   StudyBlock,
+  TeacherStudentDetail,
   WeeklyParentDigest,
   XpLeagueEntry,
 } from '../types/timecoach';
+import { mergeRealDataIntoMasteryHeatmap } from '../utils/coachingSuite2';
 
 export const BYOK_MISSING_KEY_WARNING =
   'Lütfen Profilim > AI Sağlayıcı bölümünden API anahtarınızı girin.';
@@ -1203,10 +1206,16 @@ const DEFAULT_TOPIC_COLS: MasteryHeatmapTopicCol[] = [
 ];
 
 export function buildClassMasteryHeatmapData(
-  students: Array<{ userId: number; adSoyad: string }>
+  students: Array<{ userId: number; adSoyad: string }>,
+  options?: {
+    classGroups?: ClassGroupSummary[];
+    studentDetailsById?: Record<number, TeacherStudentDetail | undefined>;
+  }
 ): {
   topics: MasteryHeatmapTopicCol[];
   rows: MasteryHeatmapStudentRow[];
+  hasRealSignals: boolean;
+  liveCellCount: number;
 } {
   const saved = readJson<Record<string, Record<string, { score: number; mistakeCount: number }>>>(
     V2_STORAGE_KEYS.mastery,
@@ -1224,7 +1233,7 @@ export function buildClassMasteryHeatmapData(
           { userId: 5, adSoyad: 'Zeynep Arslan' },
         ];
 
-  const rows: MasteryHeatmapStudentRow[] = effectiveStudents.map((stu, sIdx) => {
+  const baseRows: MasteryHeatmapStudentRow[] = effectiveStudents.map((stu, sIdx) => {
     const existing = saved[String(stu.userId)] ?? {};
     const scoresByTopic: Record<string, { score: number; mistakeCount: number }> = {};
 
@@ -1232,7 +1241,7 @@ export function buildClassMasteryHeatmapData(
       if (existing[col.topicId]) {
         scoresByTopic[col.topicId] = existing[col.topicId];
       } else {
-        // Deterministik eğitim verisi (sütun 1: Türev düşük puanlı örnek senaryo)
+        // Deterministik eğitim verisi (sütun 1: Türev düşük puanlı başlangıç eşiği)
         const baseSeed = ((sIdx * 19 + tIdx * 23) % 68) + 25;
         const score = tIdx === 1 && sIdx % 2 === 0 ? 32 + sIdx * 3 : Math.min(96, baseSeed);
         const mistakeCount = score < 40 ? 4 : score < 75 ? 2 : 0;
@@ -1247,7 +1256,19 @@ export function buildClassMasteryHeatmapData(
     };
   });
 
-  return { topics: DEFAULT_TOPIC_COLS, rows };
+  const merged = mergeRealDataIntoMasteryHeatmap({
+    topics: DEFAULT_TOPIC_COLS,
+    baseRows,
+    classGroups: options?.classGroups,
+    studentDetailsById: options?.studentDetailsById,
+  });
+
+  return {
+    topics: DEFAULT_TOPIC_COLS,
+    rows: merged.rows,
+    hasRealSignals: merged.hasRealSignals,
+    liveCellCount: merged.liveCellCount,
+  };
 }
 
 // Institution B2B Overview Store

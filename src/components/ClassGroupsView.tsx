@@ -13,18 +13,25 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  ClipboardCopy,
   Clock,
+  Cloud,
   Copy,
+  Download,
   Eye,
+  FileText,
   FileUp,
   FolderOpen,
   GraduationCap,
   Loader2,
   Megaphone,
+  MessageSquare,
   Pencil,
   Plus,
+  Printer,
   RotateCcw,
   Send,
+  Share2,
   Sparkles,
   Trash2,
   UserMinus,
@@ -35,15 +42,30 @@ import type {
   AssignmentAiReviewResult,
   ClassAssignmentSubmission,
   ClassGroupSummary,
+  InteractiveQuizAttempt,
+  StructuredQuizPayload,
+  TeacherPilotStats,
   TeacherStudentDetail,
   UserRole,
 } from '../types/timecoach';
+import type { TwinQuestionResponsePayload } from '../lib/aiV2Schemas';
+import { callTwinQuestionAi } from '../lib/v2Service';
+import {
+  analyzeAssignmentQuestionDistractors,
+  buildInteractiveSubmissionSummaryText,
+  gradeInteractiveQuizAttempt,
+} from '../utils/coachingSuite2';
 import { formatDateTime24h, formatTime24h } from '../utils/timeFormat';
 import { isValidYmdDate, toYmdLocal } from '../utils/academicFeatures';
 import {
   buildClassAssignmentMatrix,
   buildMissingAssignmentReminderDraft,
 } from '../utils/coachingInsights';
+import {
+  buildParentMeetingBrief,
+  buildParentMeetingBriefHtml,
+  computeWorkloadCalibration,
+} from '../utils/roleEnhancements';
 import { formatModelNameAscii, formatScoreDisplay } from '../utils/crossRoleSync';
 import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
 import { validateTeacherGradeInput } from '../utils/gradingValidation';
@@ -64,7 +86,9 @@ import { TimePicker24h } from './TimePicker24h';
 import {
   addTeacherTemplate,
   deleteTeacherTemplate,
+  importLocalZumreTemplate,
   loadTeacherTemplates,
+  shareLocalZumreTemplate,
   type TeacherTemplateItem,
 } from '../utils/teacherTemplates';
 
@@ -86,6 +110,7 @@ interface ClassGroupsViewProps {
     dosyaUrl?: string | null;
     dosyaAdi?: string | null;
     sonTarih?: string | null;
+    structuredQuiz?: StructuredQuizPayload | null;
   }) => Promise<void>;
   onUpdateAssignment?: (params: {
     odevId: number;
@@ -99,6 +124,7 @@ interface ClassGroupsViewProps {
     cevapMetni?: string;
     cevapDosyaUrl?: string | null;
     cevapDosyaAdi?: string | null;
+    quizAttempt?: InteractiveQuizAttempt | null;
   }) => Promise<void>;
   onGradeSubmission: (
     cevapId: number,
@@ -113,6 +139,7 @@ interface ClassGroupsViewProps {
   }) => Promise<void>;
   onDeleteAnnouncement?: (grupId: number, duyuruId: number) => Promise<void>;
   hasActiveAiProvider?: boolean;
+  preferEdge?: boolean;
   onAnalyzeAssignment?: (params: {
     odevId: number;
     baslik: string;
@@ -130,6 +157,26 @@ interface ClassGroupsViewProps {
     sureDk: number;
     molaDk?: number;
   }) => Promise<number>;
+  pilotStats?: TeacherPilotStats | null;
+  onPrepareParentMessage?: (draft: {
+    studentId: number;
+    title: string;
+    body: string;
+  }) => void;
+  teacherTemplates?: TeacherTemplateItem[];
+  onSaveTeacherTemplate?: (
+    input: Omit<TeacherTemplateItem, 'id' | 'createdAt'> & { id?: string }
+  ) => Promise<TeacherTemplateItem[]>;
+  onDeleteTeacherTemplate?: (templateId: string) => Promise<void>;
+  onShareTeacherTemplate?: (
+    template: TeacherTemplateItem
+  ) => Promise<{ shareCode: string; templates: TeacherTemplateItem[] }>;
+  onImportTeacherTemplateByCode?: (
+    code: string
+  ) => Promise<
+    | { ok: true; imported: TeacherTemplateItem; templates: TeacherTemplateItem[] }
+    | { ok: false; error: string }
+  >;
 }
 
 export function ClassGroupsView({
@@ -149,9 +196,17 @@ export function ClassGroupsView({
   onCreateAnnouncement,
   onDeleteAnnouncement,
   hasActiveAiProvider = false,
+  preferEdge = false,
   onAnalyzeAssignment,
   onFetchStudentDetail,
   onAssignStudyBlocks,
+  pilotStats = null,
+  onPrepareParentMessage,
+  teacherTemplates,
+  onSaveTeacherTemplate,
+  onDeleteTeacherTemplate,
+  onShareTeacherTemplate,
+  onImportTeacherTemplateByCode,
 }: ClassGroupsViewProps) {
   const [newGroupName, setNewGroupName] = useState('');
   const [groupFormError, setGroupFormError] = useState<string | null>(null);
@@ -194,9 +249,21 @@ export function ClassGroupsView({
   const [assignFile, setAssignFile] = useState<{ url: string; name: string } | null>(null);
   const [assignFormError, setAssignFormError] = useState<string | null>(null);
   const [assignSuccessNotice, setAssignSuccessNotice] = useState<string | null>(null);
-  const [templates, setTemplates] = useState<TeacherTemplateItem[]>(() => loadTeacherTemplates());
+  const [templates, setTemplates] = useState<TeacherTemplateItem[]>(
+    () => teacherTemplates ?? loadTeacherTemplates()
+  );
   const [showTemplateLibrary, setShowTemplateLibrary] = useState(false);
   const [templateNotice, setTemplateNotice] = useState<string | null>(null);
+  const [zumreImportCode, setZumreImportCode] = useState('');
+  const [zumreBusy, setZumreBusy] = useState(false);
+  const [zumreError, setZumreError] = useState<string | null>(null);
+  const [sharingTemplateId, setSharingTemplateId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (teacherTemplates) {
+      setTemplates(teacherTemplates);
+    }
+  }, [teacherTemplates]);
 
   // Öğretmen ödev düzenleme / silme durumları
   const [editingOdevId, setEditingOdevId] = useState<number | null>(null);
@@ -248,6 +315,18 @@ export function ClassGroupsView({
   const [remindingMatrixGroupId, setRemindingMatrixGroupId] = useState<number | null>(null);
   const [matrixReminderNoticeByGroup, setMatrixReminderNoticeByGroup] = useState<Record<number, string>>({});
 
+  // #3 Öğrenci interaktif çıkış/telafi testi durumları
+  const [openQuizOdevId, setOpenQuizOdevId] = useState<number | null>(null);
+  const [quizAnswersByOdev, setQuizAnswersByOdev] = useState<Record<number, number[]>>({});
+  const [quizErrorByOdev, setQuizErrorByOdev] = useState<Record<number, string>>({});
+
+  // #9 Öğretmen soru bazlı çeldirici -> ikiz soru durumları
+  const [twinLoadingKey, setTwinLoadingKey] = useState<string | null>(null);
+  const [twinPreviewByKey, setTwinPreviewByKey] = useState<Record<string, TwinQuestionResponsePayload>>({});
+  const [twinErrorByKey, setTwinErrorByKey] = useState<Record<string, string>>({});
+  const [twinAssigningKey, setTwinAssigningKey] = useState<string | null>(null);
+  const [twinAssignedNoticeByKey, setTwinAssignedNoticeByKey] = useState<Record<string, string>>({});
+
   // Öğretmen haftalık çalışma bloğu atama formu
   const [blockGroupId, setBlockGroupId] = useState<number>(groups[0]?.grupId ?? 0);
   const [blockTargetStudentId, setBlockTargetStudentId] = useState<string>('all');
@@ -259,6 +338,7 @@ export function ClassGroupsView({
   const [blockFormError, setBlockFormError] = useState<string | null>(null);
   const [blockFormSuccess, setBlockFormSuccess] = useState<string | null>(null);
   const [isAssigningBlocks, setIsAssigningBlocks] = useState(false);
+  const [assigningRecipeId, setAssigningRecipeId] = useState<string | null>(null);
 
   // Öğrenci Detay modal durumu
   const [detailModalOpen, setDetailModalOpen] = useState(false);
@@ -266,6 +346,8 @@ export function ClassGroupsView({
   const [detailError, setDetailError] = useState<string | null>(null);
   const [studentDetail, setStudentDetail] = useState<TeacherStudentDetail | null>(null);
   const [detailGroupId, setDetailGroupId] = useState<number | null>(null);
+  const [showMeetingBrief, setShowMeetingBrief] = useState(false);
+  const [copiedBriefDraft, setCopiedBriefDraft] = useState(false);
   const [quickDers, setQuickDers] = useState('Matematik');
   const [quickKonu, setQuickKonu] = useState('');
   const [quickDate, setQuickDate] = useState(() => toYmdLocal(new Date()));
@@ -437,20 +519,27 @@ export function ClassGroupsView({
     }
   };
 
-  const handleSaveAssignmentTemplate = () => {
+  const handleSaveAssignmentTemplate = async () => {
     setAssignFormError(null);
     setTemplateNotice(null);
+    setZumreError(null);
     if (!assignTitle.trim()) {
       setAssignFormError('Şablon olarak kaydetmek için önce ödev başlığını yazın.');
       return;
     }
-    const nextList = addTeacherTemplate({
-      kind: 'assignment',
+    const draft = {
+      kind: 'assignment' as const,
       name: assignTitle.trim(),
       title: assignTitle.trim(),
       description: assignDesc.trim() || 'Sınıf ödev/test çalışması',
-    });
-    setTemplates(nextList);
+    };
+    if (onSaveTeacherTemplate) {
+      const nextList = await onSaveTeacherTemplate(draft);
+      setTemplates(nextList);
+    } else {
+      const nextList = addTeacherTemplate(draft);
+      setTemplates(nextList);
+    }
     setShowTemplateLibrary(true);
     setTemplateNotice(`"${assignTitle.trim()}" şablon kütüphanesine kaydedildi.`);
   };
@@ -463,10 +552,60 @@ export function ClassGroupsView({
     setTemplateNotice(`"${tpl.name}" şablonu forma yüklendi.`);
   };
 
-  const handleDeleteAssignmentTemplate = (tpl: TeacherTemplateItem) => {
-    const nextList = deleteTeacherTemplate(tpl.id);
-    setTemplates(nextList);
+  const handleDeleteAssignmentTemplate = async (tpl: TeacherTemplateItem) => {
+    if (onDeleteTeacherTemplate) {
+      await onDeleteTeacherTemplate(tpl.id);
+      setTemplates((prev) => prev.filter((item) => item.id !== tpl.id));
+    } else {
+      const nextList = deleteTeacherTemplate(tpl.id);
+      setTemplates(nextList);
+    }
     setTemplateNotice(`"${tpl.name}" şablonu kaldırıldı.`);
+  };
+
+  const handleShareZumreTemplate = async (tpl: TeacherTemplateItem) => {
+    setSharingTemplateId(tpl.id);
+    setZumreError(null);
+    try {
+      const result = onShareTeacherTemplate
+        ? await onShareTeacherTemplate(tpl)
+        : shareLocalZumreTemplate(tpl);
+      setTemplates(result.templates);
+      navigator.clipboard?.writeText(result.shareCode).catch(() => undefined);
+      setTemplateNotice(`Zümre paylaşım kodu üretildi ve kopyalandı: ${result.shareCode}`);
+    } catch (err) {
+      setZumreError(err instanceof Error ? err.message : 'Zümre paylaşım kodu üretilemedi.');
+    } finally {
+      setSharingTemplateId(null);
+    }
+  };
+
+  const handleImportZumreTemplate = async () => {
+    if (zumreBusy) return;
+    setZumreError(null);
+    setTemplateNotice(null);
+    const clean = zumreImportCode.trim().toUpperCase();
+    if (!clean) {
+      setZumreError('Lütfen bir zümre paylaşım kodu girin (örn. ZMR-TUREV3).');
+      return;
+    }
+    setZumreBusy(true);
+    try {
+      const res = onImportTeacherTemplateByCode
+        ? await onImportTeacherTemplateByCode(clean)
+        : importLocalZumreTemplate(clean);
+      if (!res.ok) {
+        setZumreError(res.error);
+        return;
+      }
+      setTemplates(res.templates);
+      setZumreImportCode('');
+      setTemplateNotice(`Zümre şablonu içe aktarıldı: "${res.imported.name}"`);
+    } catch (err) {
+      setZumreError(err instanceof Error ? err.message : 'Zümre şablonu içe aktarılamadı.');
+    } finally {
+      setZumreBusy(false);
+    }
   };
 
   const handleCreateAssignment = async (e: FormEvent) => {
@@ -692,6 +831,141 @@ export function ClassGroupsView({
     }
   };
 
+  const handleStudentSubmitInteractiveQuiz = async (
+    odevId: number,
+    quiz: StructuredQuizPayload
+  ) => {
+    if (submitOdevLockRef.current) return;
+    setLocalError(null);
+    setQuizErrorByOdev((prev) => {
+      const next = { ...prev };
+      delete next[odevId];
+      return next;
+    });
+
+    const selected = quizAnswersByOdev[odevId] ?? [];
+    const hasMissing = quiz.questions.some(
+      (q, idx) =>
+        typeof selected[idx] !== 'number' ||
+        selected[idx] < 0 ||
+        selected[idx] >= q.options.length
+    );
+    if (hasMissing) {
+      setQuizErrorByOdev((prev) => ({
+        ...prev,
+        [odevId]: 'Lütfen testi göndermeden önce tüm soruları işaretle.',
+      }));
+      return;
+    }
+
+    const attempt = gradeInteractiveQuizAttempt(quiz, selected);
+    const summaryText = buildInteractiveSubmissionSummaryText(quiz, attempt);
+
+    submitOdevLockRef.current = true;
+    setSubmittingOdevId(odevId);
+    try {
+      await onSubmitAssignment({
+        odevId,
+        cevapMetni: summaryText,
+        quizAttempt: attempt,
+      });
+      setOpenQuizOdevId(null);
+    } catch (err) {
+      setQuizErrorByOdev((prev) => ({
+        ...prev,
+        [odevId]: err instanceof Error ? err.message : 'İnteraktif test yanıtı gönderilemedi.',
+      }));
+    } finally {
+      submitOdevLockRef.current = false;
+      setSubmittingOdevId(null);
+    }
+  };
+
+  const handleGenerateTwinForDistractor = async (
+    odevId: number,
+    quiz: StructuredQuizPayload,
+    questionIndex: number,
+    questionText: string
+  ) => {
+    const key = `${odevId}:${questionIndex}`;
+    if (twinLoadingKey === key) return;
+    setTwinLoadingKey(key);
+    setTwinErrorByKey((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    try {
+      const twin = await callTwinQuestionAi({
+        subject: quiz.subject,
+        topic: quiz.topicName,
+        noteText: questionText,
+        preferEdge,
+      });
+      setTwinPreviewByKey((prev) => ({ ...prev, [key]: twin }));
+    } catch (err) {
+      setTwinErrorByKey((prev) => ({
+        ...prev,
+        [key]: err instanceof Error ? err.message : 'İkiz soru üretilemedi.',
+      }));
+    } finally {
+      setTwinLoadingKey(null);
+    }
+  };
+
+  const handleAssignTwinQuestionHomework = async (params: {
+    grupId: number;
+    odevId: number;
+    odevBaslik: string;
+    quiz: StructuredQuizPayload;
+    questionIndex: number;
+    topWrongLetter: string | null;
+    twin: TwinQuestionResponsePayload;
+  }) => {
+    const key = `${params.odevId}:${params.questionIndex}`;
+    if (twinAssigningKey === key) return;
+    setTwinAssigningKey(key);
+    setTwinErrorByKey((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    try {
+      const followUpQuiz: StructuredQuizPayload = {
+        kind: 'remedial',
+        subject: params.quiz.subject,
+        ...(params.quiz.topicId ? { topicId: params.quiz.topicId } : {}),
+        topicName: params.quiz.topicName,
+        estimatedMinutes: 5,
+        questions: [
+          {
+            q: params.twin.twinQuestion.q,
+            options: params.twin.twinQuestion.options,
+            correct_index: params.twin.twinQuestion.correct_index,
+            explanation: params.twin.twinQuestion.explanation,
+          },
+        ],
+      };
+      await onCreateAssignment({
+        grupId: params.grupId,
+        baslik: `İkiz Soru Pekiştirme · ${params.quiz.topicName}`,
+        aciklama: `${params.odevBaslik} S${params.questionIndex + 1} (${params.topWrongLetter ? `en sık çeldirici: ${params.topWrongLetter}` : 'yanlış oranı yüksek soru'}) için paralel ikiz soru.`,
+        structuredQuiz: followUpQuiz,
+      });
+      setTwinAssignedNoticeByKey((prev) => ({
+        ...prev,
+        [key]: 'İkiz soru sınıfa etkileşimli pekiştirme ödevi olarak atandı.',
+      }));
+    } catch (err) {
+      setTwinErrorByKey((prev) => ({
+        ...prev,
+        [key]: err instanceof Error ? err.message : 'İkiz soru ödevi atanamadı.',
+      }));
+    } finally {
+      setTwinAssigningKey(null);
+    }
+  };
+
   const handleTeacherGrade = async (
     cevapId: number,
     existingGrade: string | null | undefined,
@@ -789,6 +1063,8 @@ export function ClassGroupsView({
     setDetailLoading(true);
     setDetailError(null);
     setQuickMsg(null);
+    setShowMeetingBrief(false);
+    setCopiedBriefDraft(false);
     try {
       const detail = await onFetchStudentDetail(userId);
       if (!detail) {
@@ -858,6 +1134,70 @@ export function ClassGroupsView({
     } finally {
       assignBlocksLockRef.current = false;
       setIsAssigningBlocks(false);
+    }
+  };
+
+  const handleAssignStudyRecipe = async (tpl: TeacherTemplateItem) => {
+    if (
+      !onAssignStudyBlocks ||
+      assignBlocksLockRef.current ||
+      isAssigningBlocks ||
+      assigningRecipeId ||
+      !tpl.recipeBlocks ||
+      tpl.recipeBlocks.length === 0
+    ) {
+      return;
+    }
+    setBlockFormError(null);
+    setBlockFormSuccess(null);
+    const targetGroupId = blockGroupId || groups[0]?.grupId;
+    if (!targetGroupId) {
+      setBlockFormError('Reçete atamak için en az bir sınıf grubu seçin.');
+      return;
+    }
+    const targetStudentUserId =
+      blockTargetStudentId === 'all' ? null : Number(blockTargetStudentId);
+
+    assignBlocksLockRef.current = true;
+    setAssigningRecipeId(tpl.id);
+    try {
+      const now = new Date();
+      const first = tpl.recipeBlocks[0];
+      const [firstHour, firstMin] = first.time.split(':').map((n) => Number(n) || 0);
+      const firstCandidate = new Date(now);
+      firstCandidate.setDate(firstCandidate.getDate() + Math.max(0, first.dayOffset));
+      firstCandidate.setHours(firstHour, firstMin, 0, 0);
+      const shiftDays = firstCandidate.getTime() <= now.getTime() ? 1 : 0;
+
+      let totalAssigned = 0;
+      for (const blk of tpl.recipeBlocks) {
+        const [hh, mm] = blk.time.split(':').map((n) => Number(n) || 0);
+        const startDate = new Date(now);
+        startDate.setDate(startDate.getDate() + Math.max(0, blk.dayOffset) + shiftDays);
+        startDate.setHours(hh, mm, 0, 0);
+        totalAssigned += await onAssignStudyBlocks({
+          grupId: targetGroupId,
+          targetStudentUserId,
+          dersAdi: blk.dersAdi,
+          konuNotu: blk.konuNotu,
+          baslangicZamani: startDate.toISOString(),
+          sureDk: blk.sureDk,
+          molaDk: 10,
+        });
+      }
+
+      setBlockFormSuccess(
+        targetStudentUserId
+          ? `"${tpl.name}" 3 günlük reçetesi (${tpl.recipeBlocks.length} blok) seçili öğrenciye atandı.`
+          : `"${tpl.name}" 3 günlük reçetesi (${tpl.recipeBlocks.length} blok · toplam ${totalAssigned} atama) sınıfa tanımlandı.`
+      );
+    } catch (err) {
+      setBlockFormError(
+        err instanceof Error ? err.message : '3 günlük çalışma reçetesi atanamadı.'
+      );
+    } finally {
+      assignBlocksLockRef.current = false;
+      setAssigningRecipeId(null);
     }
   };
 
@@ -1063,7 +1403,7 @@ export function ClassGroupsView({
                   type="button"
                   variant="secondary"
                   size="xs"
-                  onClick={handleSaveAssignmentTemplate}
+                  onClick={() => void handleSaveAssignmentTemplate()}
                 >
                   <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
                   Şablon Olarak Kaydet
@@ -1084,12 +1424,21 @@ export function ClassGroupsView({
             {showTemplateLibrary && (
               <div
                 data-testid="teacher-assignment-template-library"
-                className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 space-y-2 dark:border-sky-800/60 dark:bg-sky-950/25"
+                className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 space-y-2.5 dark:border-sky-800/60 dark:bg-sky-950/25"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                    Kayıtlı Ödev &amp; Test Şablonları
-                  </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      Kayıtlı Ödev &amp; Zümre Şablonları
+                    </p>
+                    <span
+                      data-testid="teacher-template-cloud-status"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-800 dark:text-sky-300"
+                    >
+                      <Cloud className="h-3 w-3" aria-hidden="true" />
+                      {templates.some((t) => t.syncedToCloud) ? 'Bulut Senkronlu' : 'Yerel + Zümre Hazır'}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setShowTemplateLibrary(false)}
@@ -1098,12 +1447,50 @@ export function ClassGroupsView({
                     Kapat
                   </button>
                 </div>
+
+                {/* Zümre Koduyla İçe Aktar (form içinde form olmaması için div + type="button") */}
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-200/80 bg-white/80 p-2 dark:border-[#252d3d] dark:bg-[#0d1017]">
+                  <label htmlFor="zumre-import-code-input" className="sr-only">
+                    Zümre paylaşım kodu
+                  </label>
+                  <input
+                    id="zumre-import-code-input"
+                    type="text"
+                    value={zumreImportCode}
+                    onChange={(e) => {
+                      setZumreImportCode(e.target.value.toUpperCase());
+                      if (zumreError) setZumreError(null);
+                    }}
+                    placeholder="Zümre kodu gir (örn. ZMR-TUREV3)"
+                    className="min-w-[180px] flex-1 rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs uppercase text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                  />
+                  <GlassActionButton
+                    type="button"
+                    variant="sky"
+                    size="xs"
+                    disabled={zumreBusy}
+                    onClick={() => void handleImportZumreTemplate()}
+                  >
+                    {zumreBusy ? (
+                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    Zümre Koduyla İçe Aktar
+                  </GlassActionButton>
+                </div>
+                {zumreError && (
+                  <p role="alert" className="text-[11px] font-medium text-red-700 dark:text-red-400">
+                    {zumreError}
+                  </p>
+                )}
+
                 {templates.filter((t) => t.kind === 'assignment').length === 0 ? (
                   <p className="text-[11px] text-slate-600 dark:text-slate-300">
                     Henüz kayıtlı ödev şablonu yok. Formu doldurup &ldquo;Şablon Olarak Kaydet&rdquo; butonuna tıklayın.
                   </p>
                 ) : (
-                  <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto">
                     {templates
                       .filter((t) => t.kind === 'assignment')
                       .map((tpl) => (
@@ -1112,9 +1499,16 @@ export function ClassGroupsView({
                           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 dark:border-[#252d3d] dark:bg-[#0d1017]"
                         >
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                              {tpl.name}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                                {tpl.name}
+                              </p>
+                              {tpl.shareCode && (
+                                <span className="font-mono-tabular text-[10px] font-semibold text-sky-800 dark:text-sky-300">
+                                  · {tpl.shareCode}
+                                </span>
+                              )}
+                            </div>
                             <p className="truncate text-[11px] text-slate-600 dark:text-slate-300">
                               {tpl.description}
                             </p>
@@ -1130,10 +1524,24 @@ export function ClassGroupsView({
                             </GlassActionButton>
                             <GlassActionButton
                               type="button"
+                              variant="secondary"
+                              size="xs"
+                              disabled={sharingTemplateId === tpl.id}
+                              onClick={() => void handleShareZumreTemplate(tpl)}
+                            >
+                              {sharingTemplateId === tpl.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Share2 className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              {tpl.shareCode ? 'Kodu Kopyala' : 'Zümre Kodu'}
+                            </GlassActionButton>
+                            <GlassActionButton
+                              type="button"
                               variant="danger"
                               iconOnly
                               size="xs"
-                              onClick={() => handleDeleteAssignmentTemplate(tpl)}
+                              onClick={() => void handleDeleteAssignmentTemplate(tpl)}
                               aria-label={`"${tpl.name}" şablonunu sil`}
                             >
                               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1543,6 +1951,43 @@ export function ClassGroupsView({
                 </div>
               </div>
 
+              {(() => {
+                const blockCalib = computeWorkloadCalibration({
+                  avgPilotWeeklyFocusDk: pilotStats?.ortalamaHaftalikOdakDk,
+                  avgCompletionRate: pilotStats?.ortalamaTamamlanmaOrani,
+                  proposedDurationDk: blockSureDk,
+                });
+                const isHigh = blockCalib.level === 'yuksek';
+                const isWarn = blockCalib.level === 'sinirda';
+                return (
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                      isHigh
+                        ? 'border-red-300 bg-red-50/75 text-red-900 dark:border-red-700/50 dark:bg-red-950/35 dark:text-red-200'
+                        : isWarn
+                        ? 'border-amber-300 bg-amber-50/75 text-amber-900 dark:border-amber-600/50 dark:bg-amber-950/35 dark:text-amber-200'
+                        : 'border-slate-200 bg-slate-50/80 text-slate-700 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300'
+                    }`}
+                  >
+                    <span>
+                      <strong className="font-semibold">İş Yükü Kalibrasyonu:</strong>{' '}
+                      {blockCalib.message}
+                    </span>
+                    {blockCalib.level !== 'uygun' &&
+                      blockCalib.recommendedDurationDk !== blockSureDk && (
+                        <GlassActionButton
+                          type="button"
+                          variant="secondary"
+                          size="xs"
+                          onClick={() => setBlockSureDk(blockCalib.recommendedDurationDk)}
+                        >
+                          Önerilen Süreye Ayarla ({blockCalib.recommendedDurationDk} dk)
+                        </GlassActionButton>
+                      )}
+                  </div>
+                );
+              })()}
+
               <div className="flex flex-col gap-2 sm:flex-row">
                 <input
                   type="text"
@@ -1555,7 +2000,7 @@ export function ClassGroupsView({
                   type="submit"
                   variant="sky"
                   size="md"
-                  disabled={isAssigningBlocks || groups.length === 0}
+                  disabled={isAssigningBlocks || assigningRecipeId !== null || groups.length === 0}
                 >
                   {isAssigningBlocks ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -1565,6 +2010,81 @@ export function ClassGroupsView({
                   {isAssigningBlocks ? 'Atanıyor...' : 'Çalışma Bloğu Ata'}
                 </GlassActionButton>
               </div>
+
+              {(() => {
+                const recipeTemplates = templates.filter(
+                  (t) => t.kind === 'study_recipe' && t.recipeBlocks && t.recipeBlocks.length > 0
+                );
+                if (recipeTemplates.length === 0) return null;
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-display text-xs font-semibold text-slate-900 dark:text-white">
+                          3 Günlük Hazır Çalışma Reçeteleri
+                        </h3>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Yukarıda seçili sınıf grubuna veya öğrenciye tek tıkla 3 günlük ardışık çalışma bloğu serisi atar.
+                        </p>
+                      </div>
+                      <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                        {recipeTemplates.length} hazır reçete
+                      </span>
+                    </div>
+                    <div className="grid gap-2.5 md:grid-cols-3">
+                      {recipeTemplates.map((tpl) => {
+                        const isRunning = assigningRecipeId === tpl.id;
+                        const totalMin = (tpl.recipeBlocks ?? []).reduce(
+                          (acc, b) => acc + b.sureDk,
+                          0
+                        );
+                        return (
+                          <div
+                            key={tpl.id}
+                            className="flex flex-col justify-between gap-2.5 rounded-lg border border-slate-200 bg-white p-3 text-xs dark:border-[#252d3d] dark:bg-[#0d1017]"
+                          >
+                            <div className="space-y-1">
+                              <p className="font-semibold text-slate-900 dark:text-white">
+                                {tpl.name}
+                              </p>
+                              <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                                {tpl.description}
+                              </p>
+                              <ul className="space-y-0.5 pt-1 font-mono-tabular text-[10px] text-slate-500 dark:text-slate-400">
+                                {(tpl.recipeBlocks ?? []).map((b, idx) => (
+                                  <li key={idx}>
+                                    +{b.dayOffset}g · {b.time} · {b.dersAdi} ({b.sureDk} dk)
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                            <GlassActionButton
+                              type="button"
+                              variant="secondary"
+                              size="xs"
+                              disabled={
+                                isAssigningBlocks ||
+                                assigningRecipeId !== null ||
+                                groups.length === 0
+                              }
+                              onClick={() => void handleAssignStudyRecipe(tpl)}
+                            >
+                              {isRunning ? (
+                                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              {isRunning
+                                ? 'Reçete Atanıyor...'
+                                : `3 Günlük Reçeteyi Ata (${totalMin} dk)`}
+                            </GlassActionButton>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {blockFormError && (
                 <p
@@ -2208,11 +2728,34 @@ export function ClassGroupsView({
                         </div>
                       )}
 
-                      {/* Öğrenci görünümü: kendi yanıtını gönder veya puanını gör */}
+                      {/* Öğrenci görünümü: interaktif çıkış/telafi testi çözücü veya klasik yanıt gönderme */}
                       {role === 'ogrenci' && (
-                        <div className="border-t border-slate-200 pt-3 space-y-2 dark:border-[#1f2633]">
+                        <div className="border-t border-slate-200 pt-3 space-y-2.5 dark:border-[#1f2633]">
+                          {odev.structuredQuiz && odev.structuredQuiz.questions.length > 0 && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs dark:border-sky-500/35 dark:bg-sky-950/25">
+                              <span className="font-semibold text-sky-900 dark:text-sky-200">
+                                <BookCheck className="mr-1.5 inline h-3.5 w-3.5" aria-hidden="true" />
+                                İnteraktif {odev.structuredQuiz.kind === 'exit_ticket' ? 'Çıkış Testi' : 'Telafi Testi'} ·{' '}
+                                {odev.structuredQuiz.questions.length} soru · ~{odev.structuredQuiz.estimatedMinutes} dk
+                              </span>
+                              {!odev.mySubmission && (
+                                <GlassActionButton
+                                  type="button"
+                                  variant="sky"
+                                  size="xs"
+                                  data-testid={`toggle-interactive-quiz-${odev.odevId}`}
+                                  onClick={() =>
+                                    setOpenQuizOdevId((prev) => (prev === odev.odevId ? null : odev.odevId))
+                                  }
+                                >
+                                  {openQuizOdevId === odev.odevId ? 'Testi Gizle' : 'İnteraktif Testi Çöz'}
+                                </GlassActionButton>
+                              )}
+                            </div>
+                          )}
+
                           {odev.mySubmission ? (
-                            <div className="rounded-lg border border-emerald-200 bg-white p-3 text-xs space-y-1 dark:border-emerald-500/30 dark:bg-[#11161f]">
+                            <div className="rounded-lg border border-emerald-200 bg-white p-3 text-xs space-y-2 dark:border-emerald-500/30 dark:bg-[#11161f]">
                               <p className="font-semibold text-emerald-800 dark:text-emerald-400">
                                 Gönderdiğin Yanıt
                                 {odev.mySubmission.notPuan
@@ -2222,6 +2765,39 @@ export function ClassGroupsView({
                               {odev.mySubmission.cevapMetni && (
                                 <p className="text-slate-700 dark:text-slate-200">{odev.mySubmission.cevapMetni}</p>
                               )}
+                              {odev.mySubmission.quizAttempt && odev.structuredQuiz && (
+                                <div
+                                  data-testid={`student-quiz-result-${odev.odevId}`}
+                                  className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-[#252d3d] dark:bg-[#0d1017]"
+                                >
+                                  <p className="font-mono-tabular text-xs font-bold text-slate-900 dark:text-white">
+                                    İnteraktif Test Karnesi: {odev.mySubmission.quizAttempt.correctCount}/
+                                    {odev.mySubmission.quizAttempt.totalQuestions} doğru (%
+                                    {odev.mySubmission.quizAttempt.scorePct})
+                                  </p>
+                                  <div className="space-y-1.5">
+                                    {odev.structuredQuiz.questions.map((q, qIdx) => {
+                                      const picked = odev.mySubmission?.quizAttempt?.selectedAnswers[qIdx] ?? -1;
+                                      const isCorrect = picked === q.correct_index;
+                                      return (
+                                        <div
+                                          key={`res-${odev.odevId}-${qIdx}`}
+                                          className={`rounded border px-2.5 py-1.5 text-[11px] ${
+                                            isCorrect
+                                              ? 'border-emerald-200 bg-emerald-50/60 text-emerald-950 dark:border-emerald-500/35 dark:bg-emerald-950/20 dark:text-emerald-200'
+                                              : 'border-amber-200 bg-amber-50/60 text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/20 dark:text-amber-200'
+                                          }`}
+                                        >
+                                          <p className="font-semibold">
+                                            S{qIdx + 1}: {q.q} · {isCorrect ? 'Doğru' : `Yanlış (Doğru: ${String.fromCharCode(65 + q.correct_index)})`}
+                                          </p>
+                                          {q.explanation && <p className="mt-0.5 opacity-90">{q.explanation}</p>}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
                               {odev.mySubmission.ogretmenGeriBildirimi && (
                                 <p className="mt-1 rounded bg-sky-50 px-2.5 py-1.5 text-sky-950 dark:bg-[#102538] dark:text-sky-200">
                                   Öğretmen Geri Bildirimi: {odev.mySubmission.ogretmenGeriBildirimi}
@@ -2229,54 +2805,162 @@ export function ClassGroupsView({
                               )}
                             </div>
                           ) : (
-                            <div className="space-y-2">
-                              <input
-                                type="text"
-                                value={answerTextByOdev[odev.odevId] ?? ''}
-                                onChange={(e) => {
-                                  setAnswerTextByOdev((prev) => ({
-                                    ...prev,
-                                    [odev.odevId]: e.target.value,
-                                  }));
-                                  if (localError) setLocalError(null);
-                                }}
-                                placeholder="Çözüm özetini veya notunu yaz..."
-                                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
-                              />
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 min-h-[40px]">
-                                  <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
-                                  {answerFileByOdev[odev.odevId]?.name || 'Fotoğraf / PDF Yükle'}
-                                  <input
-                                    type="file"
-                                    accept="image/jpeg,image/png,image/webp,application/pdf"
-                                    onChange={(e) =>
-                                      readSafeAttachment(e, (file) =>
-                                        setAnswerFileByOdev((prev) => ({
-                                          ...prev,
-                                          [odev.odevId]: file,
-                                        }))
-                                      )
-                                    }
-                                    className="sr-only"
-                                  />
-                                </label>
-                                <GlassActionButton
-                                  type="button"
-                                  variant="sky"
-                                  size="md"
-                                  disabled={submittingOdevId === odev.odevId}
-                                  onClick={() => void handleStudentSubmitAssignment(odev.odevId)}
-                                >
-                                  {submittingOdevId === odev.odevId ? (
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                                  ) : (
-                                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                                  )}
-                                  {submittingOdevId === odev.odevId ? 'Gönderiliyor...' : 'Yanıtı Gönder'}
-                                </GlassActionButton>
+                            <>
+                              {odev.structuredQuiz &&
+                                odev.structuredQuiz.questions.length > 0 &&
+                                openQuizOdevId === odev.odevId && (() => {
+                                  const quiz = odev.structuredQuiz;
+                                  const selected = quizAnswersByOdev[odev.odevId] ?? [];
+                                  const answeredCount = quiz.questions.filter(
+                                    (q, idx) =>
+                                      typeof selected[idx] === 'number' &&
+                                      selected[idx] >= 0 &&
+                                      selected[idx] < q.options.length
+                                  ).length;
+                                  return (
+                                    <div
+                                      data-testid={`interactive-quiz-panel-${odev.odevId}`}
+                                      className="rounded-xl border border-sky-200 bg-white p-3.5 space-y-3 text-xs dark:border-sky-500/35 dark:bg-[#11161f]"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <p className="font-semibold text-slate-900 dark:text-white">
+                                          {quiz.subject} · {quiz.topicName}
+                                        </p>
+                                        <span className="font-mono-tabular text-[11px] font-semibold text-sky-800 dark:text-sky-300">
+                                          {answeredCount}/{quiz.questions.length} soru yanıtlandı
+                                        </span>
+                                      </div>
+
+                                      {quiz.studyGuide && (
+                                        <p className="rounded-lg border border-sky-200/80 bg-sky-50/70 px-3 py-2 text-[11px] leading-relaxed text-sky-950 dark:border-sky-500/30 dark:bg-sky-950/20 dark:text-sky-200">
+                                          {quiz.studyGuide}
+                                        </p>
+                                      )}
+
+                                      <div className="space-y-3">
+                                        {quiz.questions.map((q, qIdx) => (
+                                          <div
+                                            key={`q-${odev.odevId}-${qIdx}`}
+                                            className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2 dark:border-[#252d3d] dark:bg-[#0d1017]"
+                                          >
+                                            <p className="font-semibold text-slate-900 dark:text-white">
+                                              {qIdx + 1}. {q.q}
+                                            </p>
+                                            <div className="grid gap-1.5 sm:grid-cols-2">
+                                              {q.options.map((opt, optIdx) => {
+                                                const active = selected[qIdx] === optIdx;
+                                                return (
+                                                  <button
+                                                    key={`opt-${odev.odevId}-${qIdx}-${optIdx}`}
+                                                    type="button"
+                                                    onClick={() => {
+                                                      setQuizAnswersByOdev((prev) => {
+                                                        const arr = [...(prev[odev.odevId] ?? [])];
+                                                        arr[qIdx] = optIdx;
+                                                        return { ...prev, [odev.odevId]: arr };
+                                                      });
+                                                      if (quizErrorByOdev[odev.odevId]) {
+                                                        setQuizErrorByOdev((prev) => {
+                                                          const next = { ...prev };
+                                                          delete next[odev.odevId];
+                                                          return next;
+                                                        });
+                                                      }
+                                                    }}
+                                                    className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors min-h-[38px] ${
+                                                      active
+                                                        ? 'border-sky-600 bg-sky-50 font-semibold text-sky-950 dark:border-sky-400 dark:bg-sky-950/50 dark:text-sky-100'
+                                                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200'
+                                                    }`}
+                                                  >
+                                                    <span className="font-mono-tabular font-bold">
+                                                      {String.fromCharCode(65 + optIdx)})
+                                                    </span>
+                                                    <span>{opt}</span>
+                                                  </button>
+                                                );
+                                              })}
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+
+                                      {quizErrorByOdev[odev.odevId] && (
+                                        <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+                                          {quizErrorByOdev[odev.odevId]}
+                                        </p>
+                                      )}
+
+                                      <div className="flex justify-end">
+                                        <GlassActionButton
+                                          type="button"
+                                          variant="primary"
+                                          size="md"
+                                          data-testid={`submit-interactive-quiz-${odev.odevId}`}
+                                          disabled={submittingOdevId === odev.odevId}
+                                          onClick={() => void handleStudentSubmitInteractiveQuiz(odev.odevId, quiz)}
+                                        >
+                                          {submittingOdevId === odev.odevId ? (
+                                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                          ) : (
+                                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                          )}
+                                          {submittingOdevId === odev.odevId ? 'Değerlendiriliyor...' : 'Testi Bitir ve Gönder'}
+                                        </GlassActionButton>
+                                      </div>
+                                    </div>
+                                  );
+                                })()}
+
+                              <div className="space-y-2">
+                                <input
+                                  type="text"
+                                  value={answerTextByOdev[odev.odevId] ?? ''}
+                                  onChange={(e) => {
+                                    setAnswerTextByOdev((prev) => ({
+                                      ...prev,
+                                      [odev.odevId]: e.target.value,
+                                    }));
+                                    if (localError) setLocalError(null);
+                                  }}
+                                  placeholder="Çözüm özetini veya notunu yaz..."
+                                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-sky-500 min-h-[40px]"
+                                />
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200 dark:hover:border-slate-600 min-h-[40px]">
+                                    <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+                                    {answerFileByOdev[odev.odevId]?.name || 'Fotoğraf / PDF Yükle'}
+                                    <input
+                                      type="file"
+                                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                                      onChange={(e) =>
+                                        readSafeAttachment(e, (file) =>
+                                          setAnswerFileByOdev((prev) => ({
+                                            ...prev,
+                                            [odev.odevId]: file,
+                                          }))
+                                        )
+                                      }
+                                      className="sr-only"
+                                    />
+                                  </label>
+                                  <GlassActionButton
+                                    type="button"
+                                    variant="sky"
+                                    size="md"
+                                    disabled={submittingOdevId === odev.odevId}
+                                    onClick={() => void handleStudentSubmitAssignment(odev.odevId)}
+                                  >
+                                    {submittingOdevId === odev.odevId ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                    ) : (
+                                      <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                                    )}
+                                    {submittingOdevId === odev.odevId ? 'Gönderiliyor...' : 'Yanıtı Gönder'}
+                                  </GlassActionButton>
+                                </div>
                               </div>
-                            </div>
+                            </>
                           )}
                         </div>
                       )}
@@ -2314,6 +2998,150 @@ export function ClassGroupsView({
                               </GlassActionButton>
                             )}
                           </div>
+
+                          {/* #9: Soru Bazlı Yanlış Dağılımı & Çeldirici Analizi -> İkiz Soru Üretimi */}
+                          {odev.structuredQuiz && (() => {
+                            const distractors = analyzeAssignmentQuestionDistractors(
+                              odev.structuredQuiz,
+                              odev.submissions ?? []
+                            );
+                            if (distractors.length === 0) return null;
+                            const sorted = [...distractors].sort(
+                              (a, b) => b.wrongPct - a.wrongPct || a.questionIndex - b.questionIndex
+                            );
+                            const quiz = odev.structuredQuiz;
+                            return (
+                              <div
+                                data-testid={`assignment-distractor-analysis-${odev.odevId}`}
+                                className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 space-y-2.5 text-xs dark:border-amber-500/35 dark:bg-amber-950/20"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="font-semibold text-slate-900 dark:text-white">
+                                    Soru Bazlı Yanlış Dağılımı &amp; Çeldirici Analizi
+                                  </p>
+                                  <span className="font-mono-tabular text-[11px] text-amber-900 dark:text-amber-300">
+                                    {quiz.questions.length} soru · {distractors[0]?.totalAttempts ?? 0} çözüm
+                                  </span>
+                                </div>
+                                <div className="space-y-2">
+                                  {sorted.map((d) => {
+                                    const key = `${odev.odevId}:${d.questionIndex}`;
+                                    const isLoadingTwin = twinLoadingKey === key;
+                                    const twin = twinPreviewByKey[key];
+                                    const twinErr = twinErrorByKey[key];
+                                    const assignedNotice = twinAssignedNoticeByKey[key];
+                                    return (
+                                      <div
+                                        key={`dist-${key}`}
+                                        className="rounded-lg border border-slate-200 bg-white p-3 space-y-2 dark:border-[#252d3d] dark:bg-[#11161f]"
+                                      >
+                                        <div className="flex flex-wrap items-start justify-between gap-2">
+                                          <div className="min-w-0 flex-1 space-y-0.5">
+                                            <p className="font-semibold text-slate-900 dark:text-white">
+                                              S{d.questionIndex + 1}. {d.questionText}
+                                            </p>
+                                            <p className="font-mono-tabular text-[11px] text-slate-600 dark:text-slate-300">
+                                              %{d.wrongPct} yanlış ({d.wrongCount}/{d.totalAttempts}) · Doğru: {d.correctOptionLetter}
+                                              {d.topWrongOptionLetter
+                                                ? ` · En çok seçilen çeldirici: ${d.topWrongOptionLetter}) ${d.topWrongOptionText ?? ''} (${d.topWrongCount} öğrenci · %${d.topWrongPct})`
+                                                : ' · Tüm sınıf doğru yanıtladı'}
+                                            </p>
+                                          </div>
+                                          <GlassActionButton
+                                            type="button"
+                                            variant="secondary"
+                                            size="xs"
+                                            disabled={isLoadingTwin}
+                                            onClick={() =>
+                                              void handleGenerateTwinForDistractor(
+                                                odev.odevId,
+                                                quiz,
+                                                d.questionIndex,
+                                                d.questionText
+                                              )
+                                            }
+                                          >
+                                            {isLoadingTwin ? (
+                                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                                            ) : (
+                                              <Sparkles className="h-3 w-3" aria-hidden="true" />
+                                            )}
+                                            {isLoadingTwin ? 'Üretiliyor...' : 'Bu Soru İçin İkiz Soru Üret'}
+                                          </GlassActionButton>
+                                        </div>
+
+                                        {twinErr && (
+                                          <p role="alert" className="text-[11px] font-medium text-red-700 dark:text-red-400">
+                                            {twinErr}
+                                          </p>
+                                        )}
+
+                                        {twin && (
+                                          <div
+                                            data-testid={`twin-question-preview-${odev.odevId}-${d.questionIndex}`}
+                                            className="rounded-lg border border-sky-200 bg-sky-50/60 p-2.5 space-y-2 dark:border-sky-500/35 dark:bg-sky-950/25"
+                                          >
+                                            <p className="font-semibold text-slate-900 dark:text-white">
+                                              İkiz Soru Önizlemesi: {twin.twinQuestion.q}
+                                            </p>
+                                            <ul className="grid gap-1 sm:grid-cols-2 text-[11px]">
+                                              {twin.twinQuestion.options.map((opt: string, oIdx: number) => (
+                                                <li
+                                                  key={`twin-opt-${oIdx}`}
+                                                  className={
+                                                    oIdx === twin.twinQuestion.correct_index
+                                                      ? 'font-semibold text-emerald-800 dark:text-emerald-300'
+                                                      : 'text-slate-700 dark:text-slate-300'
+                                                  }
+                                                >
+                                                  {String.fromCharCode(65 + oIdx)}) {opt}
+                                                  {oIdx === twin.twinQuestion.correct_index ? ' (Doğru)' : ''}
+                                                </li>
+                                              ))}
+                                            </ul>
+                                            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                                              Çözüm: {twin.twinQuestion.explanation}
+                                            </p>
+                                            {assignedNotice && (
+                                              <p role="status" className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                                                {assignedNotice}
+                                              </p>
+                                            )}
+                                            <div className="flex justify-end">
+                                              <GlassActionButton
+                                                type="button"
+                                                variant="sky"
+                                                size="xs"
+                                                disabled={twinAssigningKey === key}
+                                                onClick={() =>
+                                                  void handleAssignTwinQuestionHomework({
+                                                    grupId: grp.grupId,
+                                                    odevId: odev.odevId,
+                                                    odevBaslik: odev.baslik,
+                                                    quiz,
+                                                    questionIndex: d.questionIndex,
+                                                    topWrongLetter: d.topWrongOptionLetter,
+                                                    twin,
+                                                  })
+                                                }
+                                              >
+                                                {twinAssigningKey === key ? (
+                                                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                                                ) : (
+                                                  <Send className="h-3 w-3" aria-hidden="true" />
+                                                )}
+                                                İkiz Soruyu Sınıfa Ödev Ata
+                                              </GlassActionButton>
+                                            </div>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            );
+                          })()}
 
                           {aiReviewByOdev[odev.odevId] && (() => {
                             const review = aiReviewByOdev[odev.odevId];
@@ -2660,15 +3488,28 @@ export function ClassGroupsView({
                     </p>
                   )}
                 </div>
-                <GlassActionButton
-                  type="button"
-                  variant="secondary"
-                  iconOnly
-                  onClick={() => setDetailModalOpen(false)}
-                  aria-label="Öğrenci detay penceresini kapat"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </GlassActionButton>
+                <div className="flex flex-wrap items-center gap-2">
+                  {studentDetail && (
+                    <GlassActionButton
+                      type="button"
+                      variant={showMeetingBrief ? 'sky' : 'secondary'}
+                      size="sm"
+                      onClick={() => setShowMeetingBrief((prev) => !prev)}
+                    >
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      {showMeetingBrief ? 'Öğrenci Detayına Dön' : 'Veli Görüşmesi Özeti'}
+                    </GlassActionButton>
+                  )}
+                  <GlassActionButton
+                    type="button"
+                    variant="secondary"
+                    iconOnly
+                    onClick={() => setDetailModalOpen(false)}
+                    aria-label="Öğrenci detay penceresini kapat"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </GlassActionButton>
+                </div>
               </div>
 
               {detailLoading ? (
@@ -2680,6 +3521,164 @@ export function ClassGroupsView({
                 <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
                   {detailError || 'Öğrenci detay kaydı bulunamadı.'}
                 </p>
+              ) : showMeetingBrief ? (
+                (() => {
+                  const brief = buildParentMeetingBrief(studentDetail);
+                  const handleDownloadBrief = () => {
+                    const html = buildParentMeetingBriefHtml(brief);
+                    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `veli-gorusme-ozeti-${studentDetail.ogrenciUserId}-${toYmdLocal(new Date())}.html`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                  };
+                  const handleCopyBrief = async () => {
+                    try {
+                      if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                        await navigator.clipboard.writeText(brief.parentMessageDraft);
+                        setCopiedBriefDraft(true);
+                        window.setTimeout(() => setCopiedBriefDraft(false), 2000);
+                      }
+                    } catch {
+                      // yoksay
+                    }
+                  };
+                  return (
+                    <div className="space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 dark:border-sky-500/35 dark:bg-[#102538]">
+                        <div>
+                          <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                            1 Sayfalık Veli Görüşmesi Özet Kartı
+                          </p>
+                          <p className="text-xs text-slate-600 dark:text-slate-300">
+                            {brief.studentName} · {brief.gradeAndExam} · {brief.generatedDateLabel}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <GlassActionButton
+                            type="button"
+                            variant="secondary"
+                            size="xs"
+                            onClick={handleDownloadBrief}
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            HTML İndir
+                          </GlassActionButton>
+                          <GlassActionButton
+                            type="button"
+                            variant="secondary"
+                            size="xs"
+                            onClick={() => typeof window !== 'undefined' && window.print()}
+                          >
+                            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                            Yazdır
+                          </GlassActionButton>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-[#1f2633] dark:bg-[#11161f]">
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">Haftalık Odak</p>
+                          <p className="mt-1 font-mono-tabular text-base font-bold text-slate-900 dark:text-white">
+                            {brief.weeklyFocusMin} / {brief.weeklyTargetMin} dk
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-[#1f2633] dark:bg-[#11161f]">
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">Tamamlanan Blok</p>
+                          <p className="mt-1 font-mono-tabular text-base font-bold text-emerald-700 dark:text-emerald-400">
+                            {brief.completedBlocksCount}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-[#1f2633] dark:bg-[#11161f]">
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">Bekleyen Blok</p>
+                          <p className="mt-1 font-mono-tabular text-base font-bold text-amber-700 dark:text-amber-400">
+                            {brief.pendingBlocksCount}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-[#1f2633] dark:bg-[#11161f]">
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">Müfredat</p>
+                          <p className="mt-1 font-mono-tabular text-base font-bold text-sky-800 dark:text-sky-300">
+                            %{brief.curriculumProgressPct}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1 dark:border-[#1f2633] dark:bg-[#11161f]">
+                          <p className="font-semibold text-sky-800 dark:text-sky-300">Deneme Performansı</p>
+                          <p className="text-slate-700 dark:text-slate-300">{brief.latestExamSummary}</p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1 dark:border-[#1f2633] dark:bg-[#11161f]">
+                          <p className="font-semibold text-emerald-800 dark:text-emerald-300">Güçlü Yön &amp; İstikrar</p>
+                          <p className="text-slate-700 dark:text-slate-300">{brief.strengthNote}</p>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-1.5 dark:border-[#1f2633] dark:bg-[#11161f]">
+                        <p className="font-semibold text-amber-800 dark:text-amber-300">Öncelikli Gelişim Alanı &amp; Hata Eğilimi</p>
+                        <p className="text-slate-700 dark:text-slate-300">{brief.priorityFocusNote}</p>
+                        <p className="text-slate-500 dark:text-slate-400">{brief.mistakeTrendNote}</p>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs space-y-2 dark:border-[#1f2633] dark:bg-[#11161f]">
+                        <p className="font-semibold text-slate-900 dark:text-white">
+                          Görüşmede Paylaşılacak Evde Destek Önerileri
+                        </p>
+                        <ul className="list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
+                          {brief.homeSupportActions.map((act, idx) => (
+                            <li key={idx}>{act}</li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs space-y-2.5 dark:border-[#1f2633] dark:bg-[#11161f]">
+                        <p className="font-semibold text-slate-900 dark:text-white">
+                          Hazır Veli İletişim Taslağı
+                        </p>
+                        <p className="leading-relaxed text-slate-700 dark:text-slate-300">
+                          {brief.parentMessageDraft}
+                        </p>
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                          <GlassActionButton
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void handleCopyBrief()}
+                          >
+                            {copiedBriefDraft ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                            ) : (
+                              <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            {copiedBriefDraft ? 'Taslak Kopyalandı' : 'Taslağı Kopyala'}
+                          </GlassActionButton>
+                          {onPrepareParentMessage && (
+                            <GlassActionButton
+                              type="button"
+                              variant="sky"
+                              size="sm"
+                              onClick={() => {
+                                onPrepareParentMessage({
+                                  studentId: studentDetail.ogrenciUserId,
+                                  title: `Veli Görüşmesi Özeti · ${studentDetail.adSoyad}`,
+                                  body: brief.parentMessageDraft,
+                                });
+                                setDetailModalOpen(false);
+                              }}
+                            >
+                              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                              Velisine Mesaj Taslağına Aktar
+                            </GlassActionButton>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()
               ) : (
                 <>
                   {/* 3 KPI */}
@@ -2796,6 +3795,7 @@ export function ClassGroupsView({
                   {/* Bu Öğrenciye Hızlı Çalışma Bloğu Ata */}
                   {onAssignStudyBlocks && (
                     <form
+                      noValidate
                       onSubmit={handleQuickModalAssign}
                       className="rounded-xl border border-sky-200 bg-sky-50/50 p-4 space-y-3 dark:border-sky-500/35 dark:bg-[#0f1b2b]"
                     >
@@ -2837,6 +3837,39 @@ export function ClassGroupsView({
                           className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100 min-h-[40px]"
                         />
                       </div>
+                      {(() => {
+                        const studentCalib = computeWorkloadCalibration({
+                          plannedBlocks: studentDetail.haftalikBloklar,
+                          dailyTargetDk: studentDetail.gunlukHedefDk,
+                          proposedDurationDk: quickSure,
+                        });
+                        const isHigh = studentCalib.level === 'yuksek';
+                        const isWarn = studentCalib.level === 'sinirda';
+                        return (
+                          <div
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[11px] ${
+                              isHigh
+                                ? 'border-red-300 bg-red-50/80 text-red-900 dark:border-red-700/50 dark:bg-red-950/35 dark:text-red-200'
+                                : isWarn
+                                ? 'border-amber-300 bg-amber-50/80 text-amber-900 dark:border-amber-600/50 dark:bg-amber-950/35 dark:text-amber-200'
+                                : 'border-slate-200 bg-white/80 text-slate-700 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300'
+                            }`}
+                          >
+                            <span>{studentCalib.message}</span>
+                            {studentCalib.level !== 'uygun' &&
+                              studentCalib.recommendedDurationDk !== quickSure && (
+                                <GlassActionButton
+                                  type="button"
+                                  variant="secondary"
+                                  size="xs"
+                                  onClick={() => setQuickSure(studentCalib.recommendedDurationDk)}
+                                >
+                                  Önerilen Süreye Ayarla ({studentCalib.recommendedDurationDk} dk)
+                                </GlassActionButton>
+                              )}
+                          </div>
+                        );
+                      })()}
                       <div className="flex flex-col gap-2 sm:flex-row">
                         <input
                           type="text"

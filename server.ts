@@ -57,14 +57,17 @@ import {
   createClassGroup,
   createFocusApprovalRequest,
   createFocusRoom,
+  createTeacherTemplateShareCodeDb,
   deleteClassAssignment,
   deleteClassGroup,
+  deleteTeacherTemplateDb,
   ensureAndListPresetMessages,
   expireFocusApprovalRequestOnTimeout,
   getAssignmentWithSubmissionsForTeacher,
   getFocusRoomDetail,
   getLinkedParentIdsForStudent,
   gradeAssignmentSubmission,
+  importTeacherTemplateByShareCodeDb,
   joinClassGroupByCode,
   joinFocusRoomByCode,
   listClassGroupsForUser,
@@ -73,6 +76,7 @@ import {
   listPendingFocusApprovalsForParent,
   listPendingFocusApprovalsForStudent,
   listRecentFocusApprovalHistoryForStudent,
+  listTeacherTemplatesDb,
   moderateRoomMember,
   postRoomMessage,
   removeClassGroupMember,
@@ -81,7 +85,13 @@ import {
   submitAssignmentAnswer,
   updateClassAssignment,
   updateClassGroupName,
+  upsertTeacherTemplateDb,
 } from './src/db/communityRepository.ts';
+import {
+  sanitizeInteractiveQuizAttempt,
+  sanitizeRecurringFixedSlots,
+  sanitizeStructuredQuizPayload,
+} from './src/utils/coachingSuite2.ts';
 import {
   buildCoachRecoveryBlock,
   generateWeeklySchedule,
@@ -820,8 +830,14 @@ async function startServer() {
       const user = await getOrCreateUser(uid, email);
       if (!enforceRole(user.rol, ['ogrenci'], res)) return;
 
-      const availability =
+      const rawAvailability =
         req.body?.haftalikMusaitlik ?? user.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
+      const availability = {
+        ...rawAvailability,
+        ...(Array.isArray(rawAvailability?.sabitBloklar)
+          ? { sabitBloklar: sanitizeRecurringFixedSlots(rawAvailability.sabitBloklar) }
+          : {}),
+      };
       const rawDaily = Number(req.body?.gunlukHedefDk ?? user.gunlukHedefDk ?? 150);
       const rawSession = Number(req.body?.oturumSuresiDk ?? user.oturumSuresiDk ?? 50);
       const rawBreak = Number(req.body?.molaSuresiDk ?? user.molaSuresiDk ?? 10);
@@ -843,7 +859,10 @@ async function startServer() {
       });
 
       const smartBalance = req.body?.smartBalance === true;
-      const academicState = smartBalance ? await getUserAcademicToolkit(user.id) : null;
+      const [academicState, v2Family] = await Promise.all([
+        smartBalance ? getUserAcademicToolkit(user.id) : Promise.resolve(null),
+        getStudentV2FamilyState(user.id),
+      ]);
       const smartBoost = smartBalance
         ? buildSmartBoostFromAcademicState(academicState)
         : undefined;
@@ -855,6 +874,7 @@ async function startServer() {
         molaSuresiDk,
         includePastDays: false,
         smartBoost,
+        extraBusyWindows: v2Family?.familyBusyWindows ?? [],
       });
 
       await replacePendingRuleBlocks(user.id, drafts);
@@ -2693,7 +2713,7 @@ async function startServer() {
         return;
       }
       const grupId = Number(req.params.grupId);
-      const { baslik, aciklama, dosyaUrl, dosyaAdi, sonTarih } = req.body ?? {};
+      const { baslik, aciklama, dosyaUrl, dosyaAdi, sonTarih, structuredQuiz } = req.body ?? {};
       if (!Number.isInteger(grupId) || typeof baslik !== 'string' || !baslik.trim()) {
         res.status(400).json({ error: 'Geçerli grup ve ödev başlığı gereklidir.' });
         return;
@@ -2703,10 +2723,11 @@ async function startServer() {
         ogretmenUserId: user.id,
         grupId,
         baslik: baslik.trim().slice(0, 120),
-        aciklama: typeof aciklama === 'string' ? aciklama.slice(0, 800) : undefined,
+        aciklama: typeof aciklama === 'string' ? aciklama.slice(0, 3200) : undefined,
         dosyaUrl: safeFileUrl,
         dosyaAdi: typeof dosyaAdi === 'string' ? dosyaAdi.slice(0, 80) : null,
         sonTarih: typeof sonTarih === 'string' ? sonTarih : null,
+        structuredQuiz: sanitizeStructuredQuizPayload(structuredQuiz),
       });
       const groups = await listHydratedGroups(user.id, 'ogretmen');
       res.status(201).json({ groups });
@@ -2767,28 +2788,135 @@ async function startServer() {
         return;
       }
       const odevId = Number(req.params.odevId);
-      const { cevapMetni, cevapDosyaUrl, cevapDosyaAdi } = req.body ?? {};
+      const { cevapMetni, cevapDosyaUrl, cevapDosyaAdi, quizAttempt } = req.body ?? {};
       if (!Number.isInteger(odevId)) {
         res.status(400).json({ error: 'Geçersiz ödev kimliği.' });
         return;
       }
       const safeFileUrl = isSafeAttachmentDataUrl(cevapDosyaUrl) ? cevapDosyaUrl : null;
-      if (!cevapMetni?.trim() && !safeFileUrl) {
-        res.status(400).json({ error: 'Lütfen yazılı çözüm veya PDF/görsel dosyası ekleyin.' });
+      const cleanQuizAttempt = sanitizeInteractiveQuizAttempt(quizAttempt);
+      if (!cevapMetni?.trim() && !safeFileUrl && !cleanQuizAttempt) {
+        res.status(400).json({ error: 'Lütfen yazılı çözüm, interaktif test yanıtı veya PDF/görsel dosyası ekleyin.' });
         return;
       }
       await submitAssignmentAnswer({
         ogrenciUserId: user.id,
         odevId,
-        cevapMetni: typeof cevapMetni === 'string' ? cevapMetni.slice(0, 2000) : undefined,
+        cevapMetni:
+          typeof cevapMetni === 'string' && cevapMetni.trim()
+            ? cevapMetni.slice(0, 2000)
+            : cleanQuizAttempt
+            ? `İnteraktif Test Sonucu: ${cleanQuizAttempt.correctCount}/${cleanQuizAttempt.totalQuestions} doğru (%${cleanQuizAttempt.scorePct})`
+            : undefined,
         cevapDosyaUrl: safeFileUrl,
         cevapDosyaAdi: typeof cevapDosyaAdi === 'string' ? cevapDosyaAdi.slice(0, 80) : null,
+        quizAttempt: cleanQuizAttempt,
       });
       const groups = await listClassGroupsForUser(user.id, 'ogrenci');
       res.status(201).json({ groups });
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Ödev yanıtı gönderilemedi.';
       res.status(400).json({ error: msg });
+    }
+  });
+
+  // Öğretmen Bulut Şablon Kütüphanesi & Zümre Paylaşım Rotaları
+  app.get('/api/teacher/templates', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const templates = await listTeacherTemplatesDb(user.id);
+      res.json({ templates });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Öğretmen şablonları alınamadı.'),
+      });
+    }
+  });
+
+  app.post('/api/teacher/templates', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const tpl = req.body?.template ?? req.body;
+      if (!tpl || typeof tpl.id !== 'string' || typeof tpl.name !== 'string' || !tpl.name.trim()) {
+        res.status(400).json({ error: 'Geçerli şablon verisi gereklidir.' });
+        return;
+      }
+      await upsertTeacherTemplateDb({
+        teacherUserId: user.id,
+        authorName: user.adSoyad,
+        template: tpl,
+      });
+      const templates = await listTeacherTemplatesDb(user.id);
+      res.status(201).json({ templates });
+    } catch (error) {
+      res.status(400).json({
+        error: sanitizePublicErrorMessage(error, 'Şablon buluta kaydedilemedi.'),
+      });
+    }
+  });
+
+  app.delete('/api/teacher/templates/:templateId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      await deleteTeacherTemplateDb(user.id, req.params.templateId);
+      const templates = await listTeacherTemplatesDb(user.id);
+      res.json({ templates });
+    } catch (error) {
+      res.status(400).json({
+        error: sanitizePublicErrorMessage(error, 'Şablon silinemedi.'),
+      });
+    }
+  });
+
+  app.post('/api/teacher/templates/share', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const tpl = req.body?.template;
+      if (!tpl || typeof tpl.id !== 'string' || typeof tpl.name !== 'string') {
+        res.status(400).json({ error: 'Paylaşılacak şablon seçilmelidir.' });
+        return;
+      }
+      const { shareCode } = await createTeacherTemplateShareCodeDb({
+        teacherUserId: user.id,
+        authorName: user.adSoyad,
+        template: tpl,
+      });
+      const templates = await listTeacherTemplatesDb(user.id);
+      res.json({ shareCode, templates });
+    } catch (error) {
+      res.status(400).json({
+        error: sanitizePublicErrorMessage(error, 'Zümre paylaşım kodu üretilemedi.'),
+      });
+    }
+  });
+
+  app.post('/api/teacher/templates/import', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'ogretmen@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const shareCode = typeof req.body?.shareCode === 'string' ? req.body.shareCode : '';
+      if (!shareCode.trim()) {
+        res.status(400).json({ error: 'Lütfen geçerli bir zümre paylaşım kodu girin.' });
+        return;
+      }
+      const imported = await importTeacherTemplateByShareCodeDb({
+        teacherUserId: user.id,
+        shareCode,
+      });
+      if (!imported) {
+        res.status(404).json({ error: 'Bu koda ait paylaşılan zümre şablonu bulunamadı.' });
+        return;
+      }
+      const templates = await listTeacherTemplatesDb(user.id);
+      res.status(201).json({ imported, templates });
+    } catch (error) {
+      res.status(400).json({
+        error: sanitizePublicErrorMessage(error, 'Zümre şablonu içe aktarılamadı.'),
+      });
     }
   });
 
@@ -3731,51 +3859,11 @@ async function startServer() {
 
     let warning: string | undefined;
     try {
-      const creds = await resolveV2ByokCredential(req, caller.verifiedUserId);
-      if (!creds) {
-        throw new ByokKeyMissingError();
-      }
-      const promptText = `Ders: ${subject}, Konu: ${topicName}, Zorlanan öğrenci sayısı: ${strugglingCount}. Öğrencilerin 5 dakikada çözebileceği tam 3 soruluk çoktan seçmeli Türkçe "Çıkış Testi (Exit Ticket)" üret. Yalnızca geçerli JSON döndür: {"title": string, "estimatedMinutes": 5, "questions": [{"q": string, "options": [string, string, string, string], "correct_index": number, "explanation": string}]}.`;
-
-      let parsedJson: unknown;
-      if (creds.provider === 'gemini') {
-        const ai = new GoogleGenAI({
-          apiKey: creds.apiKey,
-          httpOptions: {
-            headers: {
-              'User-Agent': 'aistudio-build',
-            },
-          },
-        });
-        const interaction = await ai.interactions.create({
-          model: 'gemini-4-hydrogen',
-          input: promptText,
-          system_instruction:
-            'Sınıf dersi sonunda kavramayı ölçen kısa 5 dakikalık çıkış testi (Exit Ticket) hazırlayan öğretmensin. Yalnızca geçerli JSON döndür.',
-          store: false,
-        });
-        const outputs = Array.isArray(interaction.outputs) ? interaction.outputs : [];
-        const textOutput = outputs.find(
-          (o): o is { type: 'text'; text: string } =>
-            Boolean(o && typeof o === 'object' && 'type' in o && o.type === 'text' && 'text' in o)
-        );
-        const rawText = textOutput?.text?.trim();
-        if (!rawText) {
-          throw new Error('EMPTY_AI_RESPONSE');
-        }
-        parsedJson = extractJsonPayloadFromText(rawText);
-      } else {
-        const generated = await generateWithUserProviderDetailed({
-          provider: creds.provider,
-          apiKey: creds.apiKey,
-          model: creds.model,
-          systemInstruction:
-            'Sınıf dersi sonunda kavramayı ölçen kısa 5 dakikalık çıkış testi (Exit Ticket) hazırlayan öğretmensin. Yalnızca geçerli JSON döndür.',
-          userPrompt: promptText,
-          maxTokens: 900,
-        });
-        parsedJson = extractJsonPayloadFromText(generated.text);
-      }
+      const parsedJson = await callV2ByokJson(req, caller, {
+        systemInstruction:
+          'Sınıf dersi sonunda kavramayı ölçen kısa 5 dakikalık çıkış testi (Exit Ticket) hazırlayan öğretmensin. Yalnızca geçerli JSON döndür.',
+        promptText: `Ders: ${subject}, Konu: ${topicName}, Zorlanan öğrenci sayısı: ${strugglingCount}. Öğrencilerin 5 dakikada çözebileceği tam 3 soruluk çoktan seçmeli Türkçe "Çıkış Testi (Exit Ticket)" üret. Yalnızca geçerli JSON döndür: {"title": string, "estimatedMinutes": 5, "questions": [{"q": string, "options": [string, string, string, string], "correct_index": number, "explanation": string}]}.`,
+      });
 
       const validated = validateExitTicketJson(parsedJson, subject, topicId, topicName);
       if (validated) {
@@ -3923,7 +4011,37 @@ async function startServer() {
         .filter((c) => !existingSet.has(`${c.table}.${c.column}`))
         .map((c) => c.ddl);
 
-      if (missingDdls.length > 0) {
+      const extraTableDdls = [
+        `CREATE TABLE IF NOT EXISTS assignment_quiz_meta (
+          id SERIAL PRIMARY KEY,
+          odev_id INTEGER NOT NULL UNIQUE REFERENCES odevler(odev_id) ON DELETE CASCADE,
+          structured_quiz_json JSONB NOT NULL,
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+        );`,
+        `CREATE TABLE IF NOT EXISTS submission_quiz_attempts (
+          id SERIAL PRIMARY KEY,
+          cevap_id INTEGER NOT NULL UNIQUE REFERENCES odev_cevaplari(cevap_id) ON DELETE CASCADE,
+          attempt_json JSONB NOT NULL,
+          created_at TIMESTAMPTZ DEFAULT NOW()
+        );`,
+        `CREATE TABLE IF NOT EXISTS teacher_templates (
+          id SERIAL PRIMARY KEY,
+          ogretmen_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          template_id TEXT NOT NULL UNIQUE,
+          share_code TEXT,
+          kind TEXT NOT NULL,
+          name TEXT NOT NULL,
+          author_name TEXT,
+          payload_json JSONB NOT NULL,
+          is_shared BOOLEAN NOT NULL DEFAULT FALSE,
+          created_at TIMESTAMPTZ DEFAULT NOW(),
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+        );`,
+      ];
+
+      const allStartupDdls = [...missingDdls, ...extraTableDdls];
+
+      if (allStartupDdls.length > 0) {
         const adminUser = process.env.SQL_ADMIN_USER?.trim();
         const adminPass = process.env.SQL_ADMIN_PASSWORD?.trim();
         const sqlHost = process.env.SQL_HOST?.trim();
@@ -3939,7 +4057,7 @@ async function startServer() {
             connectionTimeoutMillis: 15000,
           });
           try {
-            await adminPool.query(missingDdls.join('\n'));
+            await adminPool.query(allStartupDdls.join('\n'));
             const refreshedSet = await queryExistingCols();
             applySchemaCapabilitySet(refreshedSet);
           } catch (ddlErr) {
@@ -3952,7 +4070,7 @@ async function startServer() {
           }
         } else {
           try {
-            await pool.query(missingDdls.join('\n'));
+            await pool.query(allStartupDdls.join('\n'));
             const refreshedSet = await queryExistingCols();
             applySchemaCapabilitySet(refreshedSet);
           } catch (ddlErr) {
@@ -3962,6 +4080,21 @@ async function startServer() {
             );
           }
         }
+      }
+
+      try {
+        const { rows: tblRows } = await pool.query<{ table_name: string }>(
+          `SELECT table_name
+           FROM information_schema.tables
+           WHERE table_schema = current_schema()
+             AND table_name IN ('assignment_quiz_meta', 'submission_quiz_attempts', 'teacher_templates')`
+        );
+        const tblSet = new Set(tblRows.map((r) => r.table_name));
+        schemaCapabilities.assignmentQuizTables =
+          tblSet.has('assignment_quiz_meta') && tblSet.has('submission_quiz_attempts');
+        schemaCapabilities.teacherTemplatesTable = tblSet.has('teacher_templates');
+      } catch {
+        // yoksay
       }
     } catch (schemaErr) {
       const msg = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);

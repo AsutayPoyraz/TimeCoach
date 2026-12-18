@@ -19,6 +19,17 @@ export interface SubjectPreference {
 
 export type PeakEnergySlot = 'sabah' | 'ogle' | 'aksam' | 'ozel';
 
+export type RecurringFixedCategory = 'okul' | 'dershane' | 'etut' | 'diger';
+
+export interface RecurringFixedSlot {
+  id: string;
+  label: string;
+  days: number[]; // 0 = Pazartesi .. 6 = Pazar
+  startTime: string; // "HH:mm"
+  endTime: string; // "HH:mm"
+  category: RecurringFixedCategory;
+}
+
 export interface WeeklyAvailability {
   musaitGunler: number[]; // 0 = Pazartesi, 6 = Pazar
   baslangicSaati: string; // "HH:mm"
@@ -28,6 +39,7 @@ export interface WeeklyAvailability {
   peakEnergySlot?: PeakEnergySlot;
   peakStartHour?: number;
   peakEndHour?: number;
+  sabitBloklar?: RecurringFixedSlot[];
 }
 
 export interface UserProfile {
@@ -226,6 +238,7 @@ export interface ParentStudentSummary {
   restDayState?: RestDayFreezeState | null;
   recentReflections?: FocusSelfReflection[];
   celebratedMilestoneIds?: string[];
+  distractionEvents?: DistractionTelemetryEvent[];
   haftalikBloklar: Array<{
     blockId: number;
     dersAdi: string;
@@ -477,6 +490,24 @@ export interface ClassAnnouncement {
   createdAt: string;
 }
 
+export interface StructuredQuizPayload {
+  kind: 'exit_ticket' | 'remedial' | 'custom_quiz';
+  subject: string;
+  topicId?: string;
+  topicName: string;
+  studyGuide?: string;
+  estimatedMinutes?: number;
+  questions: ProofQuizQuestionItem[];
+}
+
+export interface InteractiveQuizAttempt {
+  selectedAnswers: number[];
+  correctCount: number;
+  totalQuestions: number;
+  scorePct: number;
+  completedAt: string;
+}
+
 export interface ClassAssignmentSubmission {
   cevapId: number;
   odevId: number;
@@ -488,6 +519,7 @@ export interface ClassAssignmentSubmission {
   notPuan: string | null;
   ogretmenGeriBildirimi: string | null;
   createdAt: string;
+  quizAttempt?: InteractiveQuizAttempt | null;
 }
 
 export interface ClassAssignment {
@@ -499,6 +531,7 @@ export interface ClassAssignment {
   dosyaAdi: string | null;
   sonTarih: string | null;
   createdAt: string;
+  structuredQuiz?: StructuredQuizPayload | null;
   mySubmission?: ClassAssignmentSubmission | null;
   submissions?: ClassAssignmentSubmission[];
 }
@@ -559,6 +592,10 @@ export interface TrialExamRecord {
   dersSonuclari: TrialExamSubjectScore[];
   toplamNet: number;
   createdAt: string;
+  isBranchExam?: boolean;
+  branchSubject?: string | null;
+  durationMin?: number | null;
+  totalQuestions?: number | null;
 }
 
 export type MistakeReason =
@@ -631,6 +668,7 @@ export interface AcademicToolkitState {
   hedefNet?: number | null;
   restDayState?: RestDayFreezeState | null;
   focusReflections?: FocusSelfReflection[];
+  recurringFixedSlots?: RecurringFixedSlot[];
 }
 
 export interface SubjectRoiScore {
@@ -1015,5 +1053,58 @@ export interface ParentMeetingBrief {
   parentMessageDraft: string;
 }
 
+// Odak Öncesi Kişisel Hata İpucu
+export interface PreFocusMistakeTip {
+  subject: string;
+  totalCards: number;
+  dueCount: number;
+  dominantReason: MistakeReason;
+  dominantLabel: string;
+  recentTopic: string;
+  hintText: string;
+}
 
+// Soru Bazlı Çeldirici & Yanlış Dağılımı Analizi
+export interface QuestionDistractorSummary {
+  questionIndex: number;
+  questionText: string;
+  totalAttempts: number;
+  wrongCount: number;
+  wrongPct: number;
+  topWrongOptionIndex: number | null;
+  topWrongOptionLetter: string | null;
+  topWrongOptionText: string | null;
+  topWrongCount: number;
+  topWrongPct: number;
+  correctOptionLetter: string;
+}
 
+// Veli Saat & Ders Bazlı Dikkat Denge Analizi
+export interface TimeOfDayDistractionBucket {
+  key: 'sabah' | 'ogle' | 'aksam' | 'gece';
+  label: string;
+  rangeLabel: string;
+  plannedCount: number;
+  completedCount: number;
+  focusMinutes: number;
+  distractionEvents: number;
+  completionPct: number;
+}
+
+export interface SubjectDistractionBalance {
+  dersAdi: string;
+  blocksCount: number;
+  completedCount: number;
+  focusMinutes: number;
+  estimatedWarnings: number;
+}
+
+export interface TimeOfDayDistractionAnalysis {
+  hasData: boolean;
+  buckets: TimeOfDayDistractionBucket[];
+  bySubject: SubjectDistractionBalance[];
+  peakFocusBucketLabel: string | null;
+  sensitiveBucketLabel: string | null;
+  totalDistractionEvents: number;
+  calmSummaryText: string;
+}

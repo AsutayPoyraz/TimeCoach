@@ -40,6 +40,7 @@ import { NotificationProvider } from './hooks/useNotifications';
 import { focusSoundEngine } from './utils/focusAudio';
 import { isMistakeReviewDue } from './utils/academicFeatures';
 import { pickNextOpenStudySlot } from './utils/coachingInsights';
+import { pickSlotAvoidingFamilyWindows } from './utils/roleEnhancements';
 import {
   buildUnifiedNotifications,
   loadReadNotificationIds,
@@ -187,9 +188,22 @@ function AppContent() {
     awardXp,
     requireParentFocusApproval,
     setRequireParentFocusApproval,
+    autonomyLevel,
+    setAutonomyLevelMode,
+    familyBusyWindows,
+    updateFamilyBusyWindows,
+    celebratedMilestoneIds,
+    celebrateFamilyMilestone,
+    activateRestDayFreeze,
+    saveFocusReflection,
     reviewMistakeCardSM2,
     updateMistakeCardFields,
     bulkAddStudyBlocks,
+    teacherTemplates,
+    saveTeacherTemplateCloud,
+    deleteTeacherTemplateCloud,
+    shareTeacherTemplateCode,
+    importTeacherTemplateByCode,
     applyRescuedBlocks,
     defaultAvailability,
   } = useTimeCoach();
@@ -560,12 +574,21 @@ function AppContent() {
     options?: { konuNotu?: string; sureDk?: number }
   ) => {
     const sureDk = options?.sureDk || profile.oturumSuresiDk || 50;
-    const start = pickNextOpenStudySlot({
-      existingBlocks: blocks,
-      durationDk: sureDk,
-      dayOffset: 1,
-      preferredStartHour: 18,
-    });
+    const start =
+      familyBusyWindows.length > 0
+        ? pickSlotAvoidingFamilyWindows({
+            existingBlocks: blocks,
+            busyWindows: familyBusyWindows,
+            durationDk: sureDk,
+            minDayOffset: 1,
+            preferredHour: 18,
+          })
+        : pickNextOpenStudySlot({
+            existingBlocks: blocks,
+            durationDk: sureDk,
+            dayOffset: 1,
+            preferredStartHour: 18,
+          });
     await addStudyBlock({
       dersAdi,
       konuNotu: options?.konuNotu || 'Deneme Net Analizi · Eksik Konu Pekiştirme',
@@ -577,12 +600,21 @@ function AppContent() {
 
   const handleAddCurriculumTopicBlock = async (dersAdi: string, topic: string) => {
     const sureDk = profile.oturumSuresiDk || 50;
-    const start = pickNextOpenStudySlot({
-      existingBlocks: blocks,
-      durationDk: sureDk,
-      dayOffset: 1,
-      preferredStartHour: 17,
-    });
+    const start =
+      familyBusyWindows.length > 0
+        ? pickSlotAvoidingFamilyWindows({
+            existingBlocks: blocks,
+            busyWindows: familyBusyWindows,
+            durationDk: sureDk,
+            minDayOffset: 1,
+            preferredHour: 17,
+          })
+        : pickNextOpenStudySlot({
+            existingBlocks: blocks,
+            durationDk: sureDk,
+            dayOffset: 1,
+            preferredStartHour: 17,
+          });
     await addStudyBlock({
       dersAdi,
       konuNotu: `Müfredat Konusu: ${topic}`,
@@ -717,6 +749,12 @@ function AppContent() {
                   parentTeacherMessages={parentTeacherMessages}
                   requireParentFocusApproval={requireParentFocusApproval}
                   onToggleRequireParentFocusApproval={setRequireParentFocusApproval}
+                  autonomyLevel={autonomyLevel}
+                  onChangeAutonomyLevel={setAutonomyLevelMode}
+                  familyBusyWindows={familyBusyWindows}
+                  onUpdateFamilyBusyWindows={updateFamilyBusyWindows}
+                  celebratedMilestoneIds={celebratedMilestoneIds}
+                  onCelebrateMilestone={celebrateFamilyMilestone}
                   isBusy={isBusy}
                   onRedeemCode={redeemParentCode}
                   onUnlinkStudent={unlinkStudentFromParent}
@@ -763,6 +801,11 @@ function AppContent() {
                   onDeleteAccount={deleteMyAccount}
                   hasActiveAiProvider={Boolean(activeAiConnection)}
                   onAnalyzeAssignment={analyzeAssignmentWithAi}
+                  teacherTemplates={teacherTemplates}
+                  onSaveTeacherTemplate={saveTeacherTemplateCloud}
+                  onDeleteTeacherTemplate={deleteTeacherTemplateCloud}
+                  onShareTeacherTemplate={shareTeacherTemplateCode}
+                  onImportTeacherTemplateByCode={importTeacherTemplateByCode}
                   initialMessageDraft={teacherMessageDraft}
                   onPrepareParentMessage={(draft) => {
                     setTeacherMessageDraft(draft);
@@ -853,6 +896,10 @@ function AppContent() {
                     onToggleReminders={toggleReminders}
                     onSendSampleNudge={sendSampleNudgeNow}
                     onSaveGoalContract={saveGoalContract}
+                    familyBusyWindows={familyBusyWindows}
+                    autonomyLevel={autonomyLevel}
+                    celebratedMilestoneIds={celebratedMilestoneIds}
+                    onActivateRestDay={activateRestDayFreeze}
                   />
                 )}
 
@@ -864,6 +911,7 @@ function AppContent() {
                   onAddTrialExam={addTrialExam}
                   onDeleteTrialExam={deleteTrialExam}
                   onBoostSubjectBlock={handleBoostSubjectBlock}
+                  onUpdateCurriculumStatus={updateCurriculumTopicStatus}
                 />
               )}
 
@@ -923,6 +971,9 @@ function AppContent() {
                   onExtractMistakeCard={extractMistakeCardFromMedia}
                   onGenerateMiniQuiz={generateMiniQuiz}
                   onOpenAiSettings={() => navigateToScreen('profile')}
+                  focusReflections={academicState.focusReflections}
+                  mistakeCards={academicState.mistakeCards}
+                  onSaveReflection={saveFocusReflection}
                 />
               )}
 

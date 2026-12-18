@@ -294,6 +294,10 @@ export function buildTrialExamRecord(params: {
   tarih: string;
   rows: Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>;
   createdAt?: string;
+  isBranchExam?: boolean;
+  branchSubject?: string | null;
+  durationMin?: number | null;
+  totalQuestions?: number | null;
 }): TrialExamRecord {
   const dersSonuclari: TrialExamSubjectScore[] = params.rows
     .filter((r) => r.dersAdi.trim().length > 0)
@@ -321,6 +325,14 @@ export function buildTrialExamRecord(params: {
     dersSonuclari,
     toplamNet,
     createdAt: params.createdAt ?? new Date().toISOString(),
+    ...(params.isBranchExam ? { isBranchExam: true } : {}),
+    ...(params.branchSubject ? { branchSubject: params.branchSubject.trim() } : {}),
+    ...(typeof params.durationMin === 'number' && params.durationMin > 0
+      ? { durationMin: Math.round(params.durationMin) }
+      : {}),
+    ...(typeof params.totalQuestions === 'number' && params.totalQuestions > 0
+      ? { totalQuestions: Math.round(params.totalQuestions) }
+      : {}),
   };
 }
 

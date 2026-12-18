@@ -33,6 +33,7 @@ import type {
   FocusSession,
   FocusSoundType,
   MiniQuizResult,
+  MistakeCard,
   MistakeDifficulty,
   MistakeExtractionResult,
   MistakeReason,
@@ -40,6 +41,7 @@ import type {
   ThemeMode,
   UserProfile,
 } from '../types/timecoach';
+import { buildPreFocusMistakeTip } from '../utils/coachingSuite2';
 import { buildReflectionSummaryStats } from '../utils/roleEnhancements';
 import {
   calculateSessionOutcome,
@@ -128,6 +130,7 @@ interface FocusModeViewProps {
   }) => Promise<MiniQuizResult>;
   onOpenAiSettings?: () => void;
   focusReflections?: FocusSelfReflection[];
+  mistakeCards?: MistakeCard[];
   onSaveReflection?: (input: Omit<FocusSelfReflection, 'id' | 'createdAt'>) => Promise<void>;
 }
 
@@ -167,6 +170,7 @@ export function FocusModeView({
   onGenerateMiniQuiz,
   onOpenAiSettings,
   focusReflections = [],
+  mistakeCards = [],
   onSaveReflection,
 }: FocusModeViewProps) {
   const { themeMode, setThemeMode } = useThemeA11y();
@@ -1154,6 +1158,30 @@ export function FocusModeView({
                     </div>
                   )}
                 </div>
+
+                {/* Odak Öncesi Kişisel Hata İpucu (#2) */}
+                {!isRunning && (() => {
+                  const preFocusTip = buildPreFocusMistakeTip(mistakeCards, selectedBlock.dersAdi);
+                  if (!preFocusTip) return null;
+                  return (
+                    <div
+                      data-testid="pre-focus-mistake-tip"
+                      className="mt-4 rounded-xl border border-amber-200 bg-amber-50/75 px-4 py-3 text-left dark:border-amber-500/35 dark:bg-amber-950/25"
+                    >
+                      <p className="font-mono-tabular text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                        Odak Öncesi Kişisel İpucu · {preFocusTip.subject} · {preFocusTip.dominantLabel} · {preFocusTip.totalCards} kayıt
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-amber-950 dark:text-amber-100">
+                        {preFocusTip.hintText}
+                      </p>
+                      {preFocusTip.recentTopic && (
+                        <p className="mt-1 text-[11px] text-amber-800/90 dark:text-amber-200/80">
+                          Son dikkat edilecek konu: {preFocusTip.recentTopic}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Sayaç ekranı */}
                 <div className="py-8 text-center">

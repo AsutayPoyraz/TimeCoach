@@ -59,6 +59,10 @@ import {
   simulateWhatIfExamOutcome,
 } from '../utils/phase4Features';
 import { computeMistakeRootCauseReport } from '../utils/coachingInsights';
+import {
+  calculateQuestionPaceSec,
+  summarizeBranchTrialExams,
+} from '../utils/coachingSuite2';
 import { buildExamCurriculumBridge } from '../utils/roleEnhancements';
 import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
 import { callTwinQuestionAi, uploadMistakeImageToStorage } from '../lib/v2Service';
@@ -80,6 +84,10 @@ interface TrialExamsSectionProps {
     sinavTipi: TrialExamType;
     tarih: string;
     rows: Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>;
+    isBranchExam?: boolean;
+    branchSubject?: string | null;
+    durationMin?: number | null;
+    totalQuestions?: number | null;
   }) => void;
   onDeleteExam: (examId: string) => void;
   onBoostSubjectBlock: (
@@ -113,6 +121,9 @@ export function TrialExamsSection({
   const [showForm, setShowForm] = useState(false);
   const [sinavAdi, setSinavAdi] = useState('');
   const [sinavTipi, setSinavTipi] = useState<TrialExamType>('TYT');
+  const [isBranchExam, setIsBranchExam] = useState(false);
+  const [branchSubject, setBranchSubject] = useState('Matematik');
+  const [durationMinInput, setDurationMinInput] = useState('45');
   const [tarih, setTarih] = useState(() => toYmdLocal(new Date()));
   const [rows, setRows] = useState<
     Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>
@@ -134,6 +145,8 @@ export function TrialExamsSection({
   const [radarNotice, setRadarNotice] = useState<string | null>(null);
   const [radarError, setRadarError] = useState<string | null>(null);
   const [subView, setSubView] = useState<'chart' | 'simulator' | 'tempo'>('chart');
+  const [examModeFilter, setExamModeFilter] = useState<'all' | 'full' | 'branch'>('all');
+  const [branchSubjectFilter, setBranchSubjectFilter] = useState<string>('Tümü');
   const [simDeltas, setSimDeltas] = useState<Record<string, number>>({});
   const examLockRef = useRef(false);
   const boostLockRef = useRef(false);
@@ -155,6 +168,14 @@ export function TrialExamsSection({
   }, [showForm]);
 
   const summary = useMemo(() => summarizeTrialExams(exams), [exams]);
+  const branchSummary = useMemo(
+    () =>
+      summarizeBranchTrialExams(
+        exams,
+        branchSubjectFilter === 'Tümü' ? undefined : branchSubjectFilter
+      ),
+    [branchSubjectFilter, exams]
+  );
   const examCurriculumBridge = useMemo(
     () =>
       buildExamCurriculumBridge({
@@ -179,6 +200,23 @@ export function TrialExamsSection({
         (a, b) => b.tarih.localeCompare(a.tarih) || b.createdAt.localeCompare(a.createdAt)
       ),
     [exams]
+  );
+  const filteredSortedExams = useMemo(
+    () =>
+      sortedExams.filter((exam) => {
+        if (examModeFilter === 'full' && exam.isBranchExam) return false;
+        if (examModeFilter === 'branch') {
+          if (!exam.isBranchExam) return false;
+          if (
+            branchSubjectFilter !== 'Tümü' &&
+            (exam.branchSubject || exam.dersSonuclari[0]?.dersAdi) !== branchSubjectFilter
+          ) {
+            return false;
+          }
+        }
+        return true;
+      }),
+    [branchSubjectFilter, examModeFilter, sortedExams]
   );
 
   const simulatorBaseExamType: TrialExamType = sortedExams[0]?.sinavTipi ?? sinavTipi;
@@ -272,6 +310,14 @@ export function TrialExamsSection({
       return;
     }
 
+    const parsedDuration = Number(durationMinInput);
+    if (isBranchExam && (!Number.isFinite(parsedDuration) || parsedDuration < 5 || parsedDuration > 300)) {
+      setFormError('Branş denemesi süresi 5 ile 300 dakika arasında olmalıdır.');
+      return;
+    }
+
+    const totalQ = validRows.reduce((acc, r) => acc + r.dogru + r.yanlis + r.bos, 0);
+
     examLockRef.current = true;
     setIsSubmittingExam(true);
     try {
@@ -280,6 +326,13 @@ export function TrialExamsSection({
         sinavTipi,
         tarih,
         rows: validRows,
+        isBranchExam,
+        branchSubject: isBranchExam ? (branchSubject.trim() || validRows[0].dersAdi) : null,
+        durationMin:
+          Number.isFinite(parsedDuration) && parsedDuration > 0
+            ? Math.round(parsedDuration)
+            : null,
+        totalQuestions: totalQ > 0 ? totalQ : null,
       });
       setSinavAdi('');
       setShowForm(false);
@@ -998,6 +1051,78 @@ export function TrialExamsSection({
                 ))}
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Deneme Biçimi:
+                </span>
+                <GlassSegmentedControl<'full' | 'branch'>
+                  ariaLabel="Deneme türü seçimi"
+                  roleMode="group"
+                  size="sm"
+                  value={isBranchExam ? 'branch' : 'full'}
+                  onChange={(mode) => {
+                    const nextBranch = mode === 'branch';
+                    setIsBranchExam(nextBranch);
+                    if (nextBranch) {
+                      const sub = branchSubject.trim() || 'Matematik';
+                      setRows([{ dersAdi: sub, dogru: 26, yanlis: 4, bos: 10 }]);
+                      if (!sinavAdi.trim()) {
+                        setSinavAdi(`${sub} Branş Denemesi`);
+                      }
+                    } else {
+                      handleExamTypeChange(sinavTipi);
+                    }
+                  }}
+                  options={[
+                    { id: 'full', label: 'Tam Deneme' },
+                    { id: 'branch', label: 'Branş Denemesi' },
+                  ]}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {isBranchExam && (
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="branch-subject-select" className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Branş:
+                    </label>
+                    <input
+                      id="branch-subject-select"
+                      type="text"
+                      value={branchSubject}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBranchSubject(val);
+                        setRows((prev) =>
+                          prev.length === 1
+                            ? [{ ...prev[0], dersAdi: val }]
+                            : prev
+                        );
+                      }}
+                      placeholder="Örn: Matematik"
+                      className="w-32 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                    />
+                  </div>
+                )}
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="exam-duration-min" className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    Süre (dk):
+                  </label>
+                  <input
+                    id="exam-duration-min"
+                    type="number"
+                    min={5}
+                    max={300}
+                    value={durationMinInput}
+                    onChange={(e) => setDurationMinInput(e.target.value)}
+                    className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <div>
                 <label
@@ -1198,64 +1323,153 @@ export function TrialExamsSection({
         </form>
       )}
 
+      {/* Branş Denemesi & Süre Analizi Filtre ve Özeti (#4) */}
+      {exams.length > 0 && (
+        <section
+          aria-label="Deneme türü filtresi ve branş süre analizi"
+          data-testid="branch-exam-summary"
+          className="tc-glass-panel rounded-2xl p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <GlassSegmentedControl<'all' | 'full' | 'branch'>
+              ariaLabel="Kayıtlı deneme filtresi"
+              roleMode="group"
+              size="sm"
+              value={examModeFilter}
+              onChange={setExamModeFilter}
+              options={[
+                { id: 'all', label: `Tümü (${exams.length})` },
+                { id: 'full', label: `Tam Deneme (${exams.filter((e) => !e.isBranchExam).length})` },
+                { id: 'branch', label: `Branş Denemesi (${exams.filter((e) => e.isBranchExam).length})` },
+              ]}
+            />
+
+            {branchSummary.subjects.length > 0 && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="branch-filter-subject" className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Branş Dersi:
+                </label>
+                <select
+                  id="branch-filter-subject"
+                  value={branchSubjectFilter}
+                  onChange={(e) => setBranchSubjectFilter(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                >
+                  <option value="Tümü">Tüm Branşlar</option>
+                  {branchSummary.subjects.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {branchSummary.totalCount > 0 && (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-[#1f2633] dark:bg-[#07090d]">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Branş Denemesi</p>
+                <p className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                  {branchSummary.totalCount} adet
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-[#1f2633] dark:bg-[#07090d]">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Ort. Branş Net</p>
+                <p className="font-mono-tabular text-sm font-bold text-sky-800 dark:text-sky-300">
+                  {branchSummary.avgNet}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-[#1f2633] dark:bg-[#07090d]">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">En Yüksek Net</p>
+                <p className="font-mono-tabular text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                  {branchSummary.bestNet}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-[#1f2633] dark:bg-[#07090d]">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">Ort. Hız</p>
+                <p className="font-mono-tabular text-sm font-bold text-slate-900 dark:text-white">
+                  {branchSummary.avgPaceSecPerQ !== null
+                    ? `${branchSummary.avgPaceSecPerQ} sn/soru`
+                    : 'Süre girilmedi'}
+                </p>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Net Gelişim Listesi */}
-      {sortedExams.length === 0 ? (
+      {filteredSortedExams.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center dark:border-[#1f2633] dark:bg-[#11161f]">
           <TrendingUp className="mx-auto h-6 w-6 text-slate-400" aria-hidden="true" />
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-            Henüz kayıtlı deneme sınavı yok. Yukarıdaki düğmeden ilk deneme netlerini girebilirsin.
+            {sortedExams.length === 0
+              ? 'Henüz kayıtlı deneme sınavı yok. Yukarıdaki düğmeden ilk deneme netlerini girebilirsin.'
+              : 'Seçili filtreye uygun deneme kaydı bulunamadı.'}
           </p>
         </div>
       ) : (
         <div className="space-y-3">
-          {sortedExams.map((exam) => (
-            <article
-              key={exam.id}
-              className="tc-glass-panel rounded-2xl p-5 space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-sky-800 dark:text-sky-400">
-                    {exam.sinavTipi} · {exam.tarih}
-                  </span>
-                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                    {exam.sinavAdi}
-                  </h3>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-mono-tabular text-lg font-bold text-emerald-700 dark:text-emerald-400">
-                    {exam.toplamNet} Net
-                  </span>
-                  <GlassActionButton
-                    variant="secondary"
-                    iconOnly
-                    onClick={() => onDeleteExam(exam.id)}
-                    aria-label={`${exam.sinavAdi} sınavını sil`}
-                  >
-                    <Trash2 className="h-4 w-4 text-red-600 dark:text-red-400" aria-hidden="true" />
-                  </GlassActionButton>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {exam.dersSonuclari.map((s) => (
-                  <div
-                    key={s.dersAdi}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-[#1f2633] dark:bg-[#07090d]"
-                  >
-                    <div className="flex items-center justify-between font-semibold text-slate-800 dark:text-slate-100">
-                      <span>{s.dersAdi}</span>
-                      <span className="font-mono-tabular text-sky-800 dark:text-sky-300">
-                        {s.net} Net
-                      </span>
-                    </div>
-                    <p className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
-                      {s.dogru}D · {s.yanlis}Y · {s.bos}B
-                    </p>
+          {filteredSortedExams.map((exam) => {
+            const totalQ =
+              exam.totalQuestions ??
+              exam.dersSonuclari.reduce((sum, r) => sum + r.dogru + r.yanlis + r.bos, 0);
+            const paceSec = calculateQuestionPaceSec(exam.durationMin, totalQ);
+            return (
+              <article
+                key={exam.id}
+                className="tc-glass-panel rounded-2xl p-5 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono-tabular text-[11px] font-semibold uppercase tracking-wide text-sky-800 dark:text-sky-400">
+                      {exam.isBranchExam
+                        ? `Branş Denemesi · ${exam.branchSubject || exam.dersSonuclari[0]?.dersAdi || exam.sinavTipi}`
+                        : exam.sinavTipi}{' '}
+                      · {exam.tarih}
+                      {exam.durationMin ? ` · ${exam.durationMin} dk` : ''}
+                      {paceSec !== null ? ` · ${paceSec} sn/soru` : ''}
+                    </span>
+                    <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                      {exam.sinavAdi}
+                    </h3>
                   </div>
-                ))}
-              </div>
-            </article>
-          ))}
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono-tabular text-lg font-bold text-emerald-700 dark:text-emerald-400">
+                      {exam.toplamNet} Net
+                    </span>
+                    <GlassActionButton
+                      variant="secondary"
+                      iconOnly
+                      onClick={() => onDeleteExam(exam.id)}
+                      aria-label={`${exam.sinavAdi} sınavını sil`}
+                    >
+                      <Trash2 className="h-4 w-4 text-red-600 dark:text-red-400" aria-hidden="true" />
+                    </GlassActionButton>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  {exam.dersSonuclari.map((s) => (
+                    <div
+                      key={s.dersAdi}
+                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-[#1f2633] dark:bg-[#07090d]"
+                    >
+                      <div className="flex items-center justify-between font-semibold text-slate-800 dark:text-slate-100">
+                        <span>{s.dersAdi}</span>
+                        <span className="font-mono-tabular text-sky-800 dark:text-sky-300">
+                          {s.net} Net
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                        {s.dogru}D · {s.yanlis}Y · {s.bos}B
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

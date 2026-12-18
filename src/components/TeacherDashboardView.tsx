@@ -24,7 +24,9 @@ import type {
   AssignmentAiReviewResult,
   ClassAssignmentSubmission,
   ClassGroupSummary,
+  InteractiveQuizAttempt,
   ParentTeacherMessage,
+  StructuredQuizPayload,
   TeacherMicroIntervention,
   TeacherPilotStats,
   TeacherStudentDetail,
@@ -44,9 +46,12 @@ import {
 import { formatDateTime24h } from '../utils/timeFormat';
 import { ClassGroupsView } from './ClassGroupsView';
 import { ClassMasteryHeatmap, type RemedialOpenTarget } from './ClassMasteryHeatmap';
+import { ExitTicketModal } from './ExitTicketModal';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { RemedialPackageBuilderModal } from './RemedialPackageBuilderModal';
 import { GlassActionButton } from './GlassMotionControls';
+import { loadTeacherTemplates, type TeacherTemplateItem } from '../utils/teacherTemplates';
+import { computeWorkloadCalibration } from '../utils/roleEnhancements';
 
 export type TeacherDashboardSection =
   | 'classes'
@@ -95,6 +100,7 @@ interface TeacherDashboardViewProps {
     dosyaUrl?: string | null;
     dosyaAdi?: string | null;
     sonTarih?: string | null;
+    structuredQuiz?: StructuredQuizPayload | null;
   }) => Promise<void>;
   onUpdateAssignment?: (params: {
     odevId: number;
@@ -108,6 +114,7 @@ interface TeacherDashboardViewProps {
     cevapMetni?: string;
     cevapDosyaUrl?: string | null;
     cevapDosyaAdi?: string | null;
+    quizAttempt?: InteractiveQuizAttempt | null;
   }) => Promise<void>;
   onGradeSubmission: (
     cevapId: number,
@@ -150,6 +157,20 @@ interface TeacherDashboardViewProps {
     odulHedefi?: string | null;
     note: string;
   }) => Promise<void>;
+  teacherTemplates?: TeacherTemplateItem[];
+  onSaveTeacherTemplate?: (
+    input: Omit<TeacherTemplateItem, 'id' | 'createdAt'> & { id?: string }
+  ) => Promise<TeacherTemplateItem[]>;
+  onDeleteTeacherTemplate?: (templateId: string) => Promise<void>;
+  onShareTeacherTemplate?: (
+    template: TeacherTemplateItem
+  ) => Promise<{ shareCode: string; templates: TeacherTemplateItem[] }>;
+  onImportTeacherTemplateByCode?: (
+    code: string
+  ) => Promise<
+    | { ok: true; imported: TeacherTemplateItem; templates: TeacherTemplateItem[] }
+    | { ok: false; error: string }
+  >;
 }
 
 export function TeacherDashboardView({
@@ -185,6 +206,11 @@ export function TeacherDashboardView({
   onPrepareParentMessage,
   onClearMessageDraft,
   onProposeJointGoal,
+  teacherTemplates,
+  onSaveTeacherTemplate,
+  onDeleteTeacherTemplate,
+  onShareTeacherTemplate,
+  onImportTeacherTemplateByCode,
 }: TeacherDashboardViewProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<number | 'all'>('all');
   const [msgTargetStudentId, setMsgTargetStudentId] = useState<string>(
@@ -201,6 +227,9 @@ export function TeacherDashboardView({
   const [interventionError, setInterventionError] = useState<string | null>(null);
   const [remedialTarget, setRemedialTarget] = useState<RemedialOpenTarget | null>(null);
   const [remedialDefaultGroupId, setRemedialDefaultGroupId] = useState<number | undefined>(undefined);
+  const [exitTicketTarget, setExitTicketTarget] = useState<RemedialOpenTarget | null>(null);
+  const [exitTicketDefaultGroupId, setExitTicketDefaultGroupId] = useState<number | undefined>(undefined);
+  const [assigningInterventionRecipeId, setAssigningInterventionRecipeId] = useState<string | null>(null);
   const [showTeacherReportModal, setShowTeacherReportModal] = useState(false);
   const [showGoalProposalModal, setShowGoalProposalModal] = useState(false);
   const [proposalStudentId, setProposalStudentId] = useState<string>('');
@@ -211,6 +240,8 @@ export function TeacherDashboardView({
   const [proposalBusy, setProposalBusy] = useState(false);
   const [proposalError, setProposalError] = useState<string | null>(null);
   const [analyticsNotice, setAnalyticsNotice] = useState<string | null>(null);
+  const [studentDetailsById, setStudentDetailsById] = useState<Record<number, TeacherStudentDetail | undefined>>({});
+  const fetchedStudentIdsRef = useRef<Set<number>>(new Set());
   const msgLockRef = useRef(false);
   const interventionLockRef = useRef(false);
 
@@ -244,6 +275,43 @@ export function TeacherDashboardView({
       setMsgTargetStudentId(String(uniqueStudents[0].userId));
     }
   }, [uniqueStudents, msgTargetStudentId]);
+
+  useEffect(() => {
+    if (activeSection !== 'intervention' || !onFetchStudentDetail || uniqueStudents.length === 0) {
+      return;
+    }
+    const missing = uniqueStudents
+      .filter((s) => !fetchedStudentIdsRef.current.has(s.userId))
+      .slice(0, 20);
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    missing.forEach((s) => fetchedStudentIdsRef.current.add(s.userId));
+
+    void Promise.allSettled(
+      missing.map(async (s) => {
+        const detail = await onFetchStudentDetail(s.userId);
+        return { userId: s.userId, detail };
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      setStudentDetailsById((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const r of results) {
+          if (r.status === 'fulfilled' && r.value.detail) {
+            next[r.value.userId] = r.value.detail;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, onFetchStudentDetail, uniqueStudents]);
 
   const handleSendMessageToParent = async (e: FormEvent) => {
     e.preventDefault();
@@ -390,6 +458,65 @@ export function TeacherDashboardView({
     } finally {
       interventionLockRef.current = false;
       setAssigningTestInterventionId(null);
+    }
+  };
+
+  const handleAssignInterventionRecipe = async (tpl: TeacherTemplateItem) => {
+    if (
+      !onAssignStudyBlocks ||
+      interventionLockRef.current ||
+      assigningInterventionRecipeId ||
+      !tpl.recipeBlocks ||
+      tpl.recipeBlocks.length === 0
+    ) {
+      return;
+    }
+    const targetGroup =
+      selectedGroupId === 'all'
+        ? classGroups[0]
+        : classGroups.find((g) => g.grupId === selectedGroupId) ?? classGroups[0];
+    if (!targetGroup) {
+      setInterventionError('Reçete atamak için önce en az bir sınıf grubu oluşturun.');
+      return;
+    }
+    setInterventionError(null);
+    setInterventionNotice(null);
+    interventionLockRef.current = true;
+    setAssigningInterventionRecipeId(tpl.id);
+    try {
+      const now = new Date();
+      const first = tpl.recipeBlocks[0];
+      const [firstHour, firstMin] = first.time.split(':').map((n) => Number(n) || 0);
+      const firstCandidate = new Date(now);
+      firstCandidate.setDate(firstCandidate.getDate() + Math.max(0, first.dayOffset));
+      firstCandidate.setHours(firstHour, firstMin, 0, 0);
+      const shiftDays = firstCandidate.getTime() <= now.getTime() ? 1 : 0;
+
+      let assignedCount = 0;
+      for (const blk of tpl.recipeBlocks) {
+        const [hh, mm] = blk.time.split(':').map((n) => Number(n) || 0);
+        const start = new Date(now);
+        start.setDate(start.getDate() + Math.max(0, blk.dayOffset) + shiftDays);
+        start.setHours(hh, mm, 0, 0);
+        assignedCount += await onAssignStudyBlocks({
+          grupId: targetGroup.grupId,
+          dersAdi: blk.dersAdi,
+          konuNotu: blk.konuNotu,
+          baslangicZamani: start.toISOString(),
+          sureDk: blk.sureDk,
+          molaDk: 10,
+        });
+      }
+      setInterventionNotice(
+        `"${tpl.name}" 3 günlük reçetesi ${targetGroup.grupAdi} sınıfına (${tpl.recipeBlocks.length} blok · toplam ${assignedCount} atama) tanımlandı.`
+      );
+    } catch (err) {
+      setInterventionError(
+        err instanceof Error ? err.message : '3 günlük çalışma reçetesi atanamadı.'
+      );
+    } finally {
+      interventionLockRef.current = false;
+      setAssigningInterventionRecipeId(null);
     }
   };
 
@@ -771,11 +898,121 @@ export function TeacherDashboardView({
         <div className="space-y-6">
           <ClassMasteryHeatmap
             students={uniqueStudents}
+            classGroups={classGroups}
+            studentDetailsById={studentDetailsById}
             onOpenRemedialBuilder={(target) => {
               setRemedialDefaultGroupId(selectedGroupId === 'all' ? undefined : selectedGroupId);
               setRemedialTarget(target);
             }}
+            onOpenExitTicket={(target) => {
+              setExitTicketDefaultGroupId(selectedGroupId === 'all' ? undefined : selectedGroupId);
+              setExitTicketTarget(target);
+            }}
           />
+
+          {onAssignStudyBlocks &&
+            (() => {
+              const allTemplates = teacherTemplates ?? loadTeacherTemplates();
+              const recipeTemplates = allTemplates.filter(
+                (t) => t.kind === 'study_recipe' && t.recipeBlocks && t.recipeBlocks.length > 0
+              );
+              if (recipeTemplates.length === 0) return null;
+              const targetGroup =
+                selectedGroupId === 'all'
+                  ? classGroups[0]
+                  : classGroups.find((g) => g.grupId === selectedGroupId) ?? classGroups[0];
+              return (
+                <section
+                  aria-label="3 günlük çalışma reçeteleri"
+                  className="tc-glass-panel rounded-2xl p-6 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+                        3 Günlük Hazır Çalışma Reçeteleri
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                        {targetGroup
+                          ? `Tek tıkla ${targetGroup.grupAdi} sınıfına 3 günlük ardışık çalışma bloğu serisi atar ve iş yükü kalibrasyonunu gösterir.`
+                          : 'Reçete atamak için önce bir sınıf grubu oluşturun.'}
+                      </p>
+                    </div>
+                  </div>
+                  {interventionError && (
+                    <p role="alert" className="text-xs font-medium text-red-700 dark:text-red-400">
+                      {interventionError}
+                    </p>
+                  )}
+                  {interventionNotice && (
+                    <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                      {interventionNotice}
+                    </p>
+                  )}
+                  <div className="grid gap-3 md:grid-cols-3">
+                    {recipeTemplates.map((tpl) => {
+                      const totalMin = (tpl.recipeBlocks ?? []).reduce(
+                        (acc, b) => acc + b.sureDk,
+                        0
+                      );
+                      const calib = computeWorkloadCalibration({
+                        avgPilotWeeklyFocusDk: reconciledStats?.ortalamaHaftalikOdakDk,
+                        avgCompletionRate: reconciledStats?.ortalamaTamamlanmaOrani,
+                        proposedDurationDk: totalMin,
+                      });
+                      const isRunning = assigningInterventionRecipeId === tpl.id;
+                      return (
+                        <article
+                          key={tpl.id}
+                          className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 text-xs dark:border-[#252d3d] dark:bg-[#0d1017]"
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                                {tpl.name}
+                              </h3>
+                              <span className="font-mono-tabular text-[11px] font-semibold text-sky-800 dark:text-sky-300">
+                                {totalMin} dk
+                              </span>
+                            </div>
+                            <p className="text-slate-600 dark:text-slate-300">{tpl.description}</p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Kalibrasyon: %{calib.utilizationPct} kapasite (
+                              {calib.level === 'uygun'
+                                ? 'Uygun'
+                                : calib.level === 'sinirda'
+                                ? 'Sınırda'
+                                : 'Yoğun'}
+                              )
+                              {tpl.shareCode ? ` · Zümre: ${tpl.shareCode}` : ''}
+                              {tpl.syncedToCloud ? ' · Bulut Senkronlu' : ''}
+                            </p>
+                          </div>
+                          <GlassActionButton
+                            type="button"
+                            variant="sky"
+                            size="sm"
+                            disabled={
+                              !targetGroup ||
+                              isRunning ||
+                              assigningInterventionRecipeId !== null ||
+                              assigningInterventionId !== null
+                            }
+                            onClick={() => void handleAssignInterventionRecipe(tpl)}
+                          >
+                            {isRunning ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            {isRunning ? 'Reçete Atanıyor...' : '3 Günlük Reçeteyi Ata'}
+                          </GlassActionButton>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })()}
 
           {/* Özellik 1: Sınıf Yanlış Kutusu Kümeleme — Mikro Müdahale Önerisi */}
           {visibleInterventions.length === 0 ? (
@@ -943,6 +1180,14 @@ export function TeacherDashboardView({
           onAnalyzeAssignment={onAnalyzeAssignment}
           onFetchStudentDetail={onFetchStudentDetail}
           onAssignStudyBlocks={onAssignStudyBlocks}
+          pilotStats={reconciledStats}
+          preferEdge={authMode === 'supabase'}
+          onPrepareParentMessage={onPrepareParentMessage}
+          teacherTemplates={teacherTemplates}
+          onSaveTeacherTemplate={onSaveTeacherTemplate}
+          onDeleteTeacherTemplate={onDeleteTeacherTemplate}
+          onShareTeacherTemplate={onShareTeacherTemplate}
+          onImportTeacherTemplateByCode={onImportTeacherTemplateByCode}
         />
       )}
 
@@ -1153,6 +1398,16 @@ export function TeacherDashboardView({
         onCreateAssignment={onCreateAssignment}
         onAssignStudyBlocks={onAssignStudyBlocks}
         onClose={() => setRemedialTarget(null)}
+      />
+
+      <ExitTicketModal
+        isOpen={exitTicketTarget !== null}
+        initialTarget={exitTicketTarget}
+        classGroups={classGroups}
+        defaultGroupId={exitTicketDefaultGroupId}
+        preferEdge={authMode === 'supabase'}
+        onCreateAssignment={onCreateAssignment}
+        onClose={() => setExitTicketTarget(null)}
       />
 
       {showTeacherReportModal &&

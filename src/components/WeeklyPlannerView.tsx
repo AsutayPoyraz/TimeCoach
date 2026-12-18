@@ -38,12 +38,20 @@ import type {
   ParentAutonomyLevel,
   ParentGoalContract,
   PeakEnergySlot,
+  RecurringFixedCategory,
+  RecurringFixedSlot,
   StudyBlock,
   SubjectPreference,
   UserProfile,
   WeeklyAnalysis,
   WeeklyAvailability,
 } from '../types/timecoach';
+import {
+  FIXED_CATEGORY_LABELS,
+  checkTimestampOverlapsFixedWindows,
+  expandRecurringFixedSlotsToBusyWindows,
+  sanitizeRecurringFixedSlots,
+} from '../utils/coachingSuite2';
 import {
   AUTONOMY_LEVEL_CONFIG,
   computeStreakWithFreezes,
@@ -308,6 +316,15 @@ export function WeeklyPlannerView({
     initialAvail.peakEnergySlot ?? 'aksam'
   );
   const [dersler, setDersler] = useState<SubjectPreference[]>(initialAvail.dersler);
+  const [sabitBloklar, setSabitBloklar] = useState<RecurringFixedSlot[]>(() =>
+    sanitizeRecurringFixedSlots(initialAvail.sabitBloklar ?? academicState.recurringFixedSlots)
+  );
+  const [fixedLabel, setFixedLabel] = useState('');
+  const [fixedCategory, setFixedCategory] = useState<RecurringFixedCategory>('okul');
+  const [fixedDays, setFixedDays] = useState<number[]>([0, 1, 2, 3, 4]);
+  const [fixedStart, setFixedStart] = useState('08:30');
+  const [fixedEnd, setFixedEnd] = useState('15:30');
+  const [fixedError, setFixedError] = useState<string | null>(null);
   const [sitelerText, setSitelerText] = useState(
     initialAvail.dikkatDagiticiSiteler.join(', ')
   );
@@ -518,6 +535,7 @@ export function WeeklyPlannerView({
     configLockRef.current = true;
     setIsSubmittingConfig(true);
     try {
+      const cleanSabitBloklar = sanitizeRecurringFixedSlots(sabitBloklar);
       await onSaveAvailabilityAndGenerate(
         {
           musaitGunler,
@@ -527,6 +545,7 @@ export function WeeklyPlannerView({
           dikkatDagiticiSiteler:
             parsedSites.length > 0 ? parsedSites : DEFAULT_AVAILABILITY.dikkatDagiticiSiteler,
           peakEnergySlot,
+          sabitBloklar: cleanSabitBloklar,
         },
         smartBalance
       );
@@ -562,9 +581,16 @@ export function WeeklyPlannerView({
     [academicState.restDayState, sessions]
   );
 
+  const combinedBusyWindows = useMemo(() => {
+    const recurring = expandRecurringFixedSlotsToBusyWindows(
+      profile.haftalikMusaitlik?.sabitBloklar ?? academicState.recurringFixedSlots
+    );
+    return [...familyBusyWindows, ...recurring];
+  }, [academicState.recurringFixedSlots, familyBusyWindows, profile.haftalikMusaitlik?.sabitBloklar]);
+
   const busyConflicts = useMemo(
-    () => findFamilyBusyConflicts(blocks, familyBusyWindows),
-    [blocks, familyBusyWindows]
+    () => findFamilyBusyConflicts(blocks, combinedBusyWindows),
+    [blocks, combinedBusyWindows]
   );
 
   const showRescueBanner =
@@ -715,8 +741,20 @@ export function WeeklyPlannerView({
     if (!isValidYmdDate(manualDate) || !/^\d{2}:\d{2}$/.test(saat)) return null;
     const [yyyy, mm, dd] = manualDate.split('-').map(Number);
     const [hh, min] = saat.split(':').map(Number);
-    const candStart = new Date(yyyy, mm - 1, dd, hh, min, 0, 0).getTime();
-    const candEnd = candStart + Math.max(15, Number(sureDk) || 50) * 60000;
+    const durMin = Math.max(15, Number(sureDk) || 50);
+    const candDate = new Date(yyyy, mm - 1, dd, hh, min, 0, 0);
+    const candStart = candDate.getTime();
+    const candEnd = candStart + durMin * 60000;
+    const fixedOverlap = checkTimestampOverlapsFixedWindows({
+      startIso: candDate.toISOString(),
+      durationMin: durMin,
+      recurringSlots:
+        profile.haftalikMusaitlik?.sabitBloklar ?? academicState.recurringFixedSlots,
+      familyBusyWindows,
+    });
+    if (fixedOverlap) {
+      return `Seçilen saat (${saat}), kilitli program (${fixedOverlap.label} · ${fixedOverlap.rangeLabel}) ile çakışıyor; dilersen farklı bir saat seçebilirsin.`;
+    }
     const overlapping = blocks.find((b) => {
       if (b.durum === 'atlandi' || b.durum === 'kurtarildi') return false;
       const startMs = new Date(b.baslangicZamani).getTime();
@@ -725,7 +763,15 @@ export function WeeklyPlannerView({
     });
     if (!overlapping) return null;
     return `Seçilen saat (${saat}), "${overlapping.dersAdi}" bloğu ile çakışıyor; dilersen saati veya günü değiştirebilirsin.`;
-  }, [blocks, manualDate, saat, sureDk]);
+  }, [
+    academicState.recurringFixedSlots,
+    blocks,
+    familyBusyWindows,
+    manualDate,
+    profile.haftalikMusaitlik?.sabitBloklar,
+    saat,
+    sureDk,
+  ]);
 
   const weeklyReportMetrics = useMemo(
     () =>
@@ -2460,6 +2506,223 @@ export function WeeklyPlannerView({
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
                     Seçili pencere: <strong>{resolveEnergyWindow(null, peakEnergySlot).label}</strong>
                   </p>
+                </div>
+              </section>
+
+              {/* Sabit Okul / Dershane Saatleri (#1) */}
+              <section
+                aria-label="Sabit okul ve dershane saatleri"
+                data-testid="recurring-fixed-slots-editor"
+                className="space-y-3 border-t border-slate-200 pt-5 dark:border-[#1f2633]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
+                      Sabit Okul / Dershane Saatleri
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Otomatik program oluşturucu bu kilitli saatleri atlayarak blokları yerleştirir.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <GlassActionButton
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => {
+                        setFixedError(null);
+                        setSabitBloklar((prev) =>
+                          sanitizeRecurringFixedSlots([
+                            ...prev,
+                            {
+                              id: `fixed-okul-${Date.now()}`,
+                              label: 'Okul Dersleri',
+                              days: [0, 1, 2, 3, 4],
+                              startTime: '08:30',
+                              endTime: '15:30',
+                              category: 'okul',
+                            },
+                          ])
+                        );
+                      }}
+                    >
+                      + Hafta İçi Okul (08:30–15:30)
+                    </GlassActionButton>
+                    <GlassActionButton
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => {
+                        setFixedError(null);
+                        setSabitBloklar((prev) =>
+                          sanitizeRecurringFixedSlots([
+                            ...prev,
+                            {
+                              id: `fixed-dershane-${Date.now()}`,
+                              label: 'Dershane Etüt & Ders',
+                              days: [5],
+                              startTime: '09:00',
+                              endTime: '13:00',
+                              category: 'dershane',
+                            },
+                          ])
+                        );
+                      }}
+                    >
+                      + Cmt Dershane (09:00–13:00)
+                    </GlassActionButton>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+                  <div className="grid gap-2.5 sm:grid-cols-12">
+                    <div className="sm:col-span-4">
+                      <label htmlFor="fixed-slot-cat" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Kategori
+                      </label>
+                      <select
+                        id="fixed-slot-cat"
+                        value={fixedCategory}
+                        onChange={(e) => setFixedCategory(e.target.value as RecurringFixedCategory)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-100 min-h-[36px]"
+                      >
+                        {(Object.keys(FIXED_CATEGORY_LABELS) as RecurringFixedCategory[]).map((cat) => (
+                          <option key={cat} value={cat}>
+                            {FIXED_CATEGORY_LABELS[cat]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label htmlFor="fixed-slot-label" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Başlık
+                      </label>
+                      <input
+                        id="fixed-slot-label"
+                        type="text"
+                        value={fixedLabel}
+                        onChange={(e) => setFixedLabel(e.target.value)}
+                        placeholder="Örn: Lise Dersleri"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-100 min-h-[36px]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="fixed-slot-start" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Başlangıç
+                      </label>
+                      <TimePicker24h
+                        id="fixed-slot-start"
+                        value={fixedStart}
+                        onChange={setFixedStart}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="fixed-slot-end" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                        Bitiş
+                      </label>
+                      <TimePicker24h
+                        id="fixed-slot-end"
+                        value={fixedEnd}
+                        onChange={setFixedEnd}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {DAY_NAMES.map((name, idx) => {
+                        const active = fixedDays.includes(idx);
+                        return (
+                          <button
+                            key={name}
+                            type="button"
+                            onClick={() =>
+                              setFixedDays((prev) =>
+                                prev.includes(idx) ? prev.filter((d) => d !== idx) : [...prev, idx].sort()
+                              )
+                            }
+                            className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                              active
+                                ? 'border-sky-600 bg-sky-100 text-sky-950 dark:border-sky-400 dark:bg-sky-950/60 dark:text-sky-100'
+                                : 'border-slate-300 bg-white text-slate-600 dark:border-[#252d3d] dark:bg-[#0d1017] dark:text-slate-400'
+                            }`}
+                          >
+                            {name}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <GlassActionButton
+                      type="button"
+                      variant="primary"
+                      size="xs"
+                      onClick={() => {
+                        setFixedError(null);
+                        const lbl = fixedLabel.trim() || FIXED_CATEGORY_LABELS[fixedCategory];
+                        if (fixedDays.length === 0) {
+                          setFixedError('Lütfen en az bir gün seçin.');
+                          return;
+                        }
+                        const [sh, sm] = fixedStart.split(':').map(Number);
+                        const [eh, em] = fixedEnd.split(':').map(Number);
+                        if (eh * 60 + em <= sh * 60 + sm) {
+                          setFixedError('Bitiş saati başlangıç saatinden sonra olmalıdır.');
+                          return;
+                        }
+                        setSabitBloklar((prev) =>
+                          sanitizeRecurringFixedSlots([
+                            ...prev,
+                            {
+                              id: `fixed-${Date.now()}`,
+                              label: lbl,
+                              days: fixedDays,
+                              startTime: fixedStart,
+                              endTime: fixedEnd,
+                              category: fixedCategory,
+                            },
+                          ])
+                        );
+                        setFixedLabel('');
+                      }}
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      Sabit Saat Ekle
+                    </GlassActionButton>
+                  </div>
+
+                  {fixedError && (
+                    <p role="alert" className="text-[11px] font-medium text-red-700 dark:text-red-400">
+                      {fixedError}
+                    </p>
+                  )}
+
+                  {sabitBloklar.length > 0 && (
+                    <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white dark:divide-[#1f2633] dark:border-[#1f2633] dark:bg-[#0d1017]">
+                      {sabitBloklar.map((slot) => (
+                        <li key={slot.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                          <div className="min-w-0">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {FIXED_CATEGORY_LABELS[slot.category]}: {slot.label}
+                            </span>
+                            <span className="ml-2 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
+                              {slot.days.map((d) => DAY_NAMES[d]).join(', ')} · {slot.startTime}–{slot.endTime}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSabitBloklar((prev) => prev.filter((item) => item.id !== slot.id))
+                            }
+                            aria-label={`${slot.label} sabit saatini kaldır`}
+                            className="rounded p-1 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </section>
 

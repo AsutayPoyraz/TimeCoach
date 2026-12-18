@@ -15,18 +15,28 @@ import {
   Share2,
   Sparkles,
 } from 'lucide-react';
-import type { ParentStudentSummary, WeeklyParentDigest } from '../types/timecoach';
+import type {
+  ParentGoalContract,
+  ParentStudentSummary,
+  WeeklyParentDigest,
+} from '../types/timecoach';
 import {
   callParentDigestAi,
   getCachedParentDigest,
+  listParentCheers,
   saveCachedParentDigest,
   V2_DATA_UPDATED_EVENT,
 } from '../lib/v2Service';
-import { escapeHtml, toYmdLocal } from '../utils/academicFeatures';
+import { toYmdLocal } from '../utils/academicFeatures';
+import {
+  buildConsolidatedWeeklyFamilyReportHtml,
+  getWeeklyDigestAutomationStatus,
+} from '../utils/coachingSuite2';
 import { GlassActionButton } from './GlassMotionControls';
 
 interface ParentTrustDigestCardProps {
   student: ParentStudentSummary;
+  goalContract?: ParentGoalContract | null;
   preferEdge?: boolean;
 }
 
@@ -46,6 +56,7 @@ export function ConversationStarterBox({ starter }: { starter: string }) {
 
 export function ParentTrustDigestCard({
   student,
+  goalContract = null,
   preferEdge = false,
 }: ParentTrustDigestCardProps) {
   const [digest, setDigest] = useState<WeeklyParentDigest | null>(() => {
@@ -141,21 +152,22 @@ export function ParentTrustDigestCard({
     }
   };
 
+  const automationStatus = getWeeklyDigestAutomationStatus();
+
   const handleDownloadPrintable = () => {
     if (!digest) return;
-    const safeName = escapeHtml(student.adSoyad);
-    const safeDate = escapeHtml(digest.weekStart);
-    const safeHighlights = digest.highlights
-      .map((h) => `<li>${escapeHtml(h)}</li>`)
-      .join('');
-    const safeEnergy = escapeHtml(digest.energyNote);
-    const safeStarter = escapeHtml(digest.conversationStarter);
-    const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>${safeName} Güven Özeti</title><style>body{font-family:system-ui,sans-serif;padding:32px;max-width:720px;margin:auto;color:#0f172a}h1{font-size:20px}li{margin:6px 0}.box{background:#f8fafc;border:1px solid #cbd5e1;padding:16px;border-radius:10px;margin-top:16px}</style></head><body><h1>${safeName} · Haftalık Güven Özeti</h1><p><strong>İstikrar Skoru:</strong> %${digest.consistencyScore} · <strong>Tarih:</strong> ${safeDate}</p><ul>${safeHighlights}</ul><div class="box"><strong>Enerji &amp; Denge:</strong><p>${safeEnergy}</p></div><div class="box"><strong>Sohbet Başlatıcısı:</strong><p>“${safeStarter}”</p></div></body></html>`;
+    const cheers = listParentCheers(student.ogrenciUserId);
+    const html = buildConsolidatedWeeklyFamilyReportHtml({
+      student,
+      digest,
+      goalContract,
+      cheers,
+    });
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `timecoach-guven-ozeti-${digest.weekStart}.html`;
+    a.download = `timecoach-aile-ozeti-${digest.weekStart}.html`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -178,6 +190,12 @@ export function ParentTrustDigestCard({
             <h2 className="mt-0.5 font-display text-lg font-bold text-slate-900 dark:text-white">
               {student.adSoyad} · Haftalık Çaba ve İlerleme Özeti
             </h2>
+            <p
+              data-testid="weekly-digest-automation-status"
+              className="mt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400"
+            >
+              {automationStatus.badgeText} · {automationStatus.helperText}
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 print:hidden">

@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { db, getOdakOnayColumns, schemaCapabilities } from './index.ts';
 import {
+  assignmentQuizMeta,
   grupUyeleri,
   hazirMesajlar,
   odaMesajlari,
@@ -18,11 +19,17 @@ import {
   sinifDuyurulari,
   sinifGruplari,
   studyBlocks,
+  submissionQuizAttempts,
+  teacherTemplates,
   users,
   veliOgrenciBaglantilari,
 } from './schema.ts';
 import { PRESET_MESSAGES_100 } from '../utils/aiCatalog.ts';
 import { recordFocusSession } from './studyRepository.ts';
+import {
+  sanitizeInteractiveQuizAttempt,
+  sanitizeStructuredQuizPayload,
+} from '../utils/coachingSuite2.ts';
 import type {
   ClassAssignment,
   ClassAssignmentSubmission,
@@ -30,7 +37,9 @@ import type {
   ClassGroupSummary,
   FocusApprovalRequest,
   FocusRoomDetail,
+  InteractiveQuizAttempt,
   PresetMessage,
+  StructuredQuizPayload,
 } from '../types/timecoach.ts';
 
 function generateInviteToken(prefix: string): string {
@@ -960,6 +969,36 @@ export async function listClassGroupsForUser(
       : [];
   const subStudentMap = new Map(subStudentUsers.map((u) => [u.id, u.adSoyad]));
 
+  const quizByAssignmentId = new Map<number, StructuredQuizPayload>();
+  const attemptBySubId = new Map<number, InteractiveQuizAttempt>();
+  if (schemaCapabilities.assignmentQuizTables && assignmentIds.length > 0) {
+    try {
+      const subIds = subRows.map((s) => s.cevapId);
+      const [quizRows, attemptRows] = await Promise.all([
+        db
+          .select()
+          .from(assignmentQuizMeta)
+          .where(inArray(assignmentQuizMeta.odevId, assignmentIds)),
+        subIds.length > 0
+          ? db
+              .select()
+              .from(submissionQuizAttempts)
+              .where(inArray(submissionQuizAttempts.cevapId, subIds))
+          : Promise.resolve([]),
+      ]);
+      for (const q of quizRows) {
+        const clean = sanitizeStructuredQuizPayload(q.structuredQuizJson);
+        if (clean) quizByAssignmentId.set(q.odevId, clean);
+      }
+      for (const att of attemptRows) {
+        const clean = sanitizeInteractiveQuizAttempt(att.attemptJson);
+        if (clean) attemptBySubId.set(att.cevapId, clean);
+      }
+    } catch {
+      // Tablo henüz yoksa temel akış bozulmasın
+    }
+  }
+
   return groupRows.map((g) => {
     const groupMembers = memberRows.filter((m) => m.grupId === g.grupId);
     const uyeler: ClassGroupMember[] | undefined =
@@ -986,6 +1025,7 @@ export async function listClassGroupsForUser(
             notPuan: s.notPuan,
             ogretmenGeriBildirimi: s.ogretmenGeriBildirimi,
             createdAt: (s.createdAt ?? new Date()).toISOString(),
+            quizAttempt: attemptBySubId.get(s.cevapId) ?? null,
           }));
 
         return {
@@ -997,6 +1037,7 @@ export async function listClassGroupsForUser(
           dosyaAdi: a.dosyaAdi,
           sonTarih: a.sonTarih ? a.sonTarih.toISOString() : null,
           createdAt: (a.createdAt ?? new Date()).toISOString(),
+          structuredQuiz: quizByAssignmentId.get(a.odevId) ?? null,
           mySubmission:
             role === 'ogrenci'
               ? mappedSubs.find((s) => s.ogrenciUserId === userId) ?? null
@@ -1205,6 +1246,7 @@ export async function createClassAssignment(params: {
   dosyaUrl?: string | null;
   dosyaAdi?: string | null;
   sonTarih?: string | null;
+  structuredQuiz?: StructuredQuizPayload | null;
 }) {
   const grp = await db
     .select()
@@ -1242,7 +1284,20 @@ export async function createClassAssignment(params: {
     })
     .returning();
 
-  return inserted[0];
+  const created = inserted[0];
+  const cleanQuiz = sanitizeStructuredQuizPayload(params.structuredQuiz);
+  if (created && cleanQuiz && schemaCapabilities.assignmentQuizTables) {
+    try {
+      await db.insert(assignmentQuizMeta).values({
+        odevId: created.odevId,
+        structuredQuizJson: cleanQuiz,
+      });
+    } catch {
+      // yoksay
+    }
+  }
+
+  return created;
 }
 
 export async function submitAssignmentAnswer(params: {
@@ -1251,6 +1306,7 @@ export async function submitAssignmentAnswer(params: {
   cevapMetni?: string;
   cevapDosyaUrl?: string | null;
   cevapDosyaAdi?: string | null;
+  quizAttempt?: InteractiveQuizAttempt | null;
 }) {
   const odevRows = await db
     .select()
@@ -1277,6 +1333,9 @@ export async function submitAssignmentAnswer(params: {
     throw new Error('Bu ödeve yanıt göndermek için ilgili sınıf grubunun üyesi olmalısınız.');
   }
 
+  const cleanAttempt = sanitizeInteractiveQuizAttempt(params.quizAttempt);
+  const autoGradeStr = cleanAttempt ? `${cleanAttempt.scorePct}/100` : null;
+
   const existing = await db
     .select()
     .from(odevCevaplari)
@@ -1288,6 +1347,8 @@ export async function submitAssignmentAnswer(params: {
     )
     .limit(1);
 
+  let savedSubmission: typeof odevCevaplari.$inferSelect;
+
   if (existing.length > 0) {
     const updated = await db
       .update(odevCevaplari)
@@ -1295,23 +1356,50 @@ export async function submitAssignmentAnswer(params: {
         cevapMetni: params.cevapMetni?.trim() || null,
         cevapDosyaUrl: params.cevapDosyaUrl ?? existing[0].cevapDosyaUrl,
         cevapDosyaAdi: params.cevapDosyaAdi ?? existing[0].cevapDosyaAdi,
+        ...(autoGradeStr ? { notPuan: autoGradeStr } : {}),
       })
       .where(eq(odevCevaplari.cevapId, existing[0].cevapId))
       .returning();
-    return updated[0];
+    savedSubmission = updated[0];
+  } else {
+    const inserted = await db
+      .insert(odevCevaplari)
+      .values({
+        odevId: params.odevId,
+        ogrenciUserId: params.ogrenciUserId,
+        cevapMetni: params.cevapMetni?.trim() || null,
+        cevapDosyaUrl: params.cevapDosyaUrl ?? null,
+        cevapDosyaAdi: params.cevapDosyaAdi ?? null,
+        ...(autoGradeStr ? { notPuan: autoGradeStr } : {}),
+      })
+      .returning();
+    savedSubmission = inserted[0];
   }
 
-  const inserted = await db
-    .insert(odevCevaplari)
-    .values({
-      odevId: params.odevId,
-      ogrenciUserId: params.ogrenciUserId,
-      cevapMetni: params.cevapMetni?.trim() || null,
-      cevapDosyaUrl: params.cevapDosyaUrl ?? null,
-      cevapDosyaAdi: params.cevapDosyaAdi ?? null,
-    })
-    .returning();
-  return inserted[0];
+  if (savedSubmission && cleanAttempt && schemaCapabilities.assignmentQuizTables) {
+    try {
+      const existingAtt = await db
+        .select()
+        .from(submissionQuizAttempts)
+        .where(eq(submissionQuizAttempts.cevapId, savedSubmission.cevapId))
+        .limit(1);
+      if (existingAtt.length > 0) {
+        await db
+          .update(submissionQuizAttempts)
+          .set({ attemptJson: cleanAttempt })
+          .where(eq(submissionQuizAttempts.cevapId, savedSubmission.cevapId));
+      } else {
+        await db.insert(submissionQuizAttempts).values({
+          cevapId: savedSubmission.cevapId,
+          attemptJson: cleanAttempt,
+        });
+      }
+    } catch {
+      // yoksay
+    }
+  }
+
+  return savedSubmission;
 }
 
 export async function gradeAssignmentSubmission(params: {
@@ -1431,5 +1519,187 @@ export async function getAssignmentWithSubmissionsForTeacher(
       createdAt: (s.createdAt ?? new Date()).toISOString(),
     })),
   };
+}
+
+// ==========================================
+// ÖĞRETMEN BULUT ŞABLON KÜTÜPHANESİ & ZÜMRE PAYLAŞIMI
+// ==========================================
+
+export async function listTeacherTemplatesDb(teacherUserId: number): Promise<Array<Record<string, unknown>>> {
+  if (!schemaCapabilities.teacherTemplatesTable) return [];
+  try {
+    const rows = await db
+      .select()
+      .from(teacherTemplates)
+      .where(eq(teacherTemplates.ogretmenUserId, teacherUserId))
+      .orderBy(desc(teacherTemplates.createdAt));
+
+    return rows.map((r) => ({
+      ...(r.payloadJson ?? {}),
+      id: r.templateId,
+      kind: r.kind,
+      name: r.name,
+      shareCode: r.shareCode,
+      authorName: r.authorName,
+      syncedToCloud: true,
+      createdAt: (r.createdAt ?? new Date()).toISOString(),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function upsertTeacherTemplateDb(params: {
+  teacherUserId: number;
+  authorName: string;
+  template: Record<string, unknown> & {
+    id: string;
+    kind: string;
+    name: string;
+    shareCode?: string | null;
+    isShared?: boolean;
+  };
+}) {
+  if (!schemaCapabilities.teacherTemplatesTable) return null;
+  const { teacherUserId, authorName, template } = params;
+  const cleanId = String(template.id).trim().slice(0, 100);
+  const existing = await db
+    .select()
+    .from(teacherTemplates)
+    .where(eq(teacherTemplates.templateId, cleanId))
+    .limit(1);
+
+  if (existing.length > 0) {
+    if (existing[0].ogretmenUserId !== teacherUserId) {
+      throw new Error('Bu şablonu güncelleme yetkiniz yok.');
+    }
+    const updated = await db
+      .update(teacherTemplates)
+      .set({
+        kind: String(template.kind).slice(0, 40),
+        name: String(template.name).trim().slice(0, 120),
+        shareCode: template.shareCode ?? existing[0].shareCode,
+        isShared: Boolean(template.shareCode || template.isShared || existing[0].isShared),
+        payloadJson: { ...template, syncedToCloud: true },
+        updatedAt: new Date(),
+      })
+      .where(eq(teacherTemplates.templateId, cleanId))
+      .returning();
+    return updated[0];
+  }
+
+  const inserted = await db
+    .insert(teacherTemplates)
+    .values({
+      ogretmenUserId: teacherUserId,
+      templateId: cleanId,
+      kind: String(template.kind).slice(0, 40),
+      name: String(template.name).trim().slice(0, 120),
+      authorName,
+      shareCode: template.shareCode ?? null,
+      isShared: Boolean(template.shareCode || template.isShared),
+      payloadJson: { ...template, syncedToCloud: true },
+    })
+    .returning();
+  return inserted[0];
+}
+
+export async function deleteTeacherTemplateDb(teacherUserId: number, templateId: string) {
+  if (!schemaCapabilities.teacherTemplatesTable) return false;
+  const deleted = await db
+    .delete(teacherTemplates)
+    .where(
+      and(
+        eq(teacherTemplates.ogretmenUserId, teacherUserId),
+        eq(teacherTemplates.templateId, templateId.trim())
+      )
+    )
+    .returning();
+  return deleted.length > 0;
+}
+
+export async function createTeacherTemplateShareCodeDb(params: {
+  teacherUserId: number;
+  authorName: string;
+  template: Record<string, unknown> & {
+    id: string;
+    kind: string;
+    name: string;
+    shareCode?: string | null;
+  };
+}): Promise<{ shareCode: string }> {
+  if (!schemaCapabilities.teacherTemplatesTable) {
+    throw new Error('Bulut şablon paylaşım tablosu şu an kullanılamıyor.');
+  }
+  const cleanId = String(params.template.id).trim().slice(0, 100);
+  const existing = await db
+    .select()
+    .from(teacherTemplates)
+    .where(
+      and(
+        eq(teacherTemplates.ogretmenUserId, params.teacherUserId),
+        eq(teacherTemplates.templateId, cleanId)
+      )
+    )
+    .limit(1);
+
+  const shareCode =
+    existing[0]?.shareCode || params.template.shareCode || generateInviteToken('ZMR');
+
+  await upsertTeacherTemplateDb({
+    teacherUserId: params.teacherUserId,
+    authorName: params.authorName,
+    template: {
+      ...params.template,
+      shareCode,
+      authorName: params.authorName,
+      isShared: true,
+    },
+  });
+
+  return { shareCode };
+}
+
+export async function importTeacherTemplateByShareCodeDb(params: {
+  teacherUserId: number;
+  shareCode: string;
+}): Promise<Record<string, unknown> | null> {
+  if (!schemaCapabilities.teacherTemplatesTable) return null;
+  const cleanCode = params.shareCode.trim().toUpperCase();
+  if (!cleanCode) return null;
+
+  const found = await db
+    .select()
+    .from(teacherTemplates)
+    .where(eq(teacherTemplates.shareCode, cleanCode))
+    .limit(1);
+
+  if (found.length === 0) return null;
+  const src = found[0];
+  const importedId = `tpl-zumre-${Date.now()}`;
+  const importedName = `${src.name} (Zümre)`;
+  const payload = {
+    ...(src.payloadJson ?? {}),
+    id: importedId,
+    name: importedName,
+    kind: src.kind,
+    shareCode: cleanCode,
+    authorName: src.authorName ?? 'Zümre Öğretmeni',
+    syncedToCloud: true,
+    createdAt: new Date().toISOString(),
+  };
+
+  await db.insert(teacherTemplates).values({
+    ogretmenUserId: params.teacherUserId,
+    templateId: importedId,
+    kind: src.kind,
+    name: importedName,
+    authorName: src.authorName ?? 'Zümre Öğretmeni',
+    shareCode: cleanCode,
+    isShared: true,
+    payloadJson: payload,
+  });
+
+  return payload;
 }
 

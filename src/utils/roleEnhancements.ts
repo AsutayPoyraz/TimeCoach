@@ -22,11 +22,11 @@ import type {
   WorkloadCalibrationResult,
 } from '../types/timecoach.ts';
 import {
+  escapeHtml,
   getCurriculumCatalogForProfile,
   summarizeTrialExams,
   toYmdLocal,
 } from './academicFeatures.ts';
-import { escapeHtml } from './jointGoalReport.ts';
 
 function normalizeSubject(val: string): string {
   return val.trim().toLocaleLowerCase('tr-TR');

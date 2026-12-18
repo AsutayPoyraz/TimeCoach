@@ -4,9 +4,13 @@
 // Düşük skorlu bir konu başlığına veya hücreye tıklanınca tek tıkla "Telafi Paketi Üret" aksiyonu açılır.
 
 import { useMemo, useState } from 'react';
-import { Grid3X3, Sparkles } from 'lucide-react';
+import { Clock, Grid3X3, Sparkles } from 'lucide-react';
 import { buildClassMasteryHeatmapData } from '../lib/v2Service';
-import type { MasteryHeatmapTopicCol } from '../types/timecoach';
+import type {
+  ClassGroupSummary,
+  MasteryHeatmapTopicCol,
+  TeacherStudentDetail,
+} from '../types/timecoach';
 import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
 export interface RemedialOpenTarget {
@@ -18,7 +22,10 @@ export interface RemedialOpenTarget {
 
 interface ClassMasteryHeatmapProps {
   students: Array<{ userId: number; adSoyad: string }>;
+  classGroups?: ClassGroupSummary[];
+  studentDetailsById?: Record<number, TeacherStudentDetail | undefined>;
   onOpenRemedialBuilder: (target: RemedialOpenTarget) => void;
+  onOpenExitTicket?: (target: RemedialOpenTarget) => void;
 }
 
 function getScoreBadgeClasses(score: number): string {
@@ -33,9 +40,15 @@ function getScoreBadgeClasses(score: number): string {
 
 export function ClassMasteryHeatmap({
   students,
+  classGroups = [],
+  studentDetailsById = {},
   onOpenRemedialBuilder,
+  onOpenExitTicket,
 }: ClassMasteryHeatmapProps) {
-  const heatmap = useMemo(() => buildClassMasteryHeatmapData(students), [students]);
+  const heatmap = useMemo(
+    () => buildClassMasteryHeatmapData(students, { classGroups, studentDetailsById }),
+    [classGroups, studentDetailsById, students]
+  );
 
   const [selectedTopicId, setSelectedTopicId] = useState<string>(() => {
     const defaultCol = heatmap.topics.find((col) =>
@@ -67,11 +80,19 @@ export function ClassMasteryHeatmap({
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Grid3X3 className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
               Sınıf Konu Hakimiyeti Isı Haritası
             </h2>
+            <span
+              data-testid="heatmap-data-source-badge"
+              className="font-mono-tabular text-[11px] font-semibold text-sky-800 dark:text-sky-300"
+            >
+              {heatmap.hasRealSignals
+                ? `Canlı öğrenci verisi · ${heatmap.liveCellCount} hücre güncellendi`
+                : 'Başlangıç profili (ödev ve müfredat verisi geldikçe canlı güncellenir)'}
+            </span>
           </div>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Kırmızı (%0–39) veya sarı (%40–74) hücrelere tıklayarak o konu için tek tıkla 25 dk telafi paketi üretin.
@@ -176,22 +197,42 @@ export function ClassMasteryHeatmap({
             </p>
           </div>
 
-          <GlassActionButton
-            type="button"
-            variant="sky"
-            size="md"
-            onClick={() =>
-              onOpenRemedialBuilder({
-                subject: selectedCol.subject,
-                topicId: selectedCol.topicId,
-                topicName: selectedCol.topicName,
-                strugglingStudents: selectedSummary.struggling,
-              })
-            }
-          >
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            Telafi Paketi Üret (5 Soru + 25 Dk Blok)
-          </GlassActionButton>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenExitTicket && (
+              <GlassActionButton
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={() =>
+                  onOpenExitTicket({
+                    subject: selectedCol.subject,
+                    topicId: selectedCol.topicId,
+                    topicName: selectedCol.topicName,
+                    strugglingStudents: selectedSummary.struggling,
+                  })
+                }
+              >
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                5 Dk Çıkış Testi Üret
+              </GlassActionButton>
+            )}
+            <GlassActionButton
+              type="button"
+              variant="sky"
+              size="md"
+              onClick={() =>
+                onOpenRemedialBuilder({
+                  subject: selectedCol.subject,
+                  topicId: selectedCol.topicId,
+                  topicName: selectedCol.topicName,
+                  strugglingStudents: selectedSummary.struggling,
+                })
+              }
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              Telafi Paketi Üret (5 Soru + 25 Dk Blok)
+            </GlassActionButton>
+          </div>
         </div>
       )}
     </section>

@@ -771,6 +771,7 @@ export function projectStudentSummaryForParent(
     restDayState: academic.restDayState ?? null,
     recentReflections: (academic.focusReflections ?? []).slice(0, 6),
     celebratedMilestoneIds: world.celebratedMilestoneIds ?? [],
+    distractionEvents: (world.v2DistractionEvents ?? []).slice(0, 40),
     haftalikBloklar: buildParentBlocksWithActualDuration({
       blocks: visibleBlocks,
       sessions,

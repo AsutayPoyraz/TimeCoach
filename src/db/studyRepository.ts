@@ -1035,6 +1035,7 @@ export async function getLinkedStudentsForParent(
         restDayState: toolkit?.restDayState ?? null,
         recentReflections: (toolkit?.focusReflections ?? []).slice(0, 6),
         celebratedMilestoneIds: v2Family.celebratedMilestoneIds ?? [],
+        distractionEvents: (v2Family.distractions ?? []).slice(0, 40),
         haftalikBloklar: buildParentBlocksWithActualDuration({
           blocks: visibleBlocks,
           sessions,
@@ -1207,6 +1208,9 @@ export function normalizeAcademicToolkitPayload(raw: unknown): AcademicToolkitSt
     restDayState: normalizedRest,
     focusReflections: Array.isArray(input.focusReflections)
       ? input.focusReflections.slice(0, 40)
+      : [],
+    recurringFixedSlots: Array.isArray(input.recurringFixedSlots)
+      ? input.recurringFixedSlots.slice(0, 24)
       : [],
   };
 }

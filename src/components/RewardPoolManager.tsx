@@ -2,7 +2,7 @@
 // Özellik 11: Veli tarafı Ödül Havuzu & Teslim Yönetimi (family_rewards).
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { Award, CheckCircle2, Gift, Plus } from 'lucide-react';
+import { Award, CheckCircle2, Gift, Plus, Sparkles } from 'lucide-react';
 import type { FamilyRewardItem } from '../types/timecoach';
 import {
   V2_DATA_UPDATED_EVENT,
@@ -10,6 +10,7 @@ import {
   listFamilyRewards,
   updateFamilyRewardStatus,
 } from '../lib/v2Service';
+import { FAMILY_ACTIVITY_REWARD_TEMPLATES } from '../utils/roleEnhancements';
 import { GlassActionButton } from './GlassMotionControls';
 
 interface RewardPoolManagerProps {
@@ -29,6 +30,7 @@ export function RewardPoolManager({
   const [title, setTitle] = useState('');
   const [requiredXp, setRequiredXp] = useState(200);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setRewards(listFamilyRewards(studentId));
@@ -44,6 +46,7 @@ export function RewardPoolManager({
   const handleCreate = (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     if (!title.trim()) {
       setError('Lütfen ödül adını yazın (örn. Sinema bileti veya Hafta sonu piknik).');
       return;
@@ -60,8 +63,30 @@ export function RewardPoolManager({
       requiredXp: Math.round(parsedXp),
     });
     setRewards(listFamilyRewards(studentId));
+    setNotice(`"${title.trim()}" ödül havuzuna eklendi.`);
     setTitle('');
     setRequiredXp(200);
+  };
+
+  const handleQuickAddTemplate = (tpl: { title: string; requiredXp: number }) => {
+    setError(null);
+    const alreadyExists = rewards.some(
+      (r) =>
+        r.title.trim().toLocaleLowerCase('tr-TR') ===
+        tpl.title.trim().toLocaleLowerCase('tr-TR')
+    );
+    if (alreadyExists) {
+      setNotice(`"${tpl.title}" zaten bu öğrencinin ödül listesinde mevcut.`);
+      return;
+    }
+    createFamilyReward({
+      parentId,
+      studentId,
+      title: tpl.title,
+      requiredXp: tpl.requiredXp,
+    });
+    setRewards(listFamilyRewards(studentId));
+    setNotice(`"${tpl.title}" (${tpl.requiredXp} XP) ortak aile etkinliği olarak eklendi.`);
   };
 
   const handleMarkFulfilled = (rewardId: string) => {
@@ -84,6 +109,56 @@ export function RewardPoolManager({
         <span className="text-xs text-slate-500 dark:text-slate-400">
           Öğrenci XP kazandıkça ödül talep edebilir
         </span>
+      </div>
+
+      {/* Ortak Aile Etkinliği Ödül Şablonları (Tek Tıkla Ekle) */}
+      <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-2.5 dark:border-[#1f2633] dark:bg-[#07090d]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+            <Sparkles className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            Ortak Aile Etkinliği Ödül Şablonları (Ekran Dışı Bağ)
+          </span>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Tek tıkla ödül havuzuna ekleyin
+          </span>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {FAMILY_ACTIVITY_REWARD_TEMPLATES.map((tpl) => {
+            const exists = rewards.some(
+              (r) =>
+                r.title.trim().toLocaleLowerCase('tr-TR') ===
+                tpl.title.trim().toLocaleLowerCase('tr-TR')
+            );
+            return (
+              <button
+                key={tpl.id}
+                type="button"
+                disabled={exists}
+                onClick={() => handleQuickAddTemplate(tpl)}
+                className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition min-h-[40px] ${
+                  exists
+                    ? 'border-emerald-200 bg-emerald-50/60 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/25 dark:text-emerald-200 cursor-default'
+                    : 'border-slate-200 bg-white text-slate-800 hover:border-sky-500 hover:bg-sky-50/60 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100 dark:hover:border-sky-500/60'
+                }`}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold">{tpl.title}</span>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    {tpl.tag} · <span className="font-mono-tabular">{tpl.requiredXp} XP</span>
+                  </span>
+                </span>
+                <span className="shrink-0 font-semibold text-sky-700 dark:text-sky-300">
+                  {exists ? 'Eklendi' : '+ Ekle'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {notice && (
+          <p role="status" className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+            {notice}
+          </p>
+        )}
       </div>
 
       <form

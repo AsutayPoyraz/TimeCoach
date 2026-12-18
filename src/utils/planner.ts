@@ -3,12 +3,18 @@
 // Maliyet ve hız için program üretimi tamamen deterministik yerel kurallarla yapılır;
 // LLM API'si yalnızca program optimizasyonu ve koçluk mesajları için kullanılır.
 
-import type { BlockSource, SubjectPreference, WeeklyAvailability } from '../types/timecoach';
+import type {
+  BlockSource,
+  FamilyBusyWindow,
+  SubjectPreference,
+  WeeklyAvailability,
+} from '../types/timecoach';
 import {
   classifySubjectCognitiveLoad,
   isMinuteInEnergyWindow,
   resolveEnergyWindow,
 } from './calendarAndEnergy.ts';
+import { findBlockedIntervalOverlap } from './coachingSuite2.ts';
 
 export interface GeneratedBlockDraft {
   dersAdi: string;
@@ -161,6 +167,7 @@ function buildSubjectQuotaPool(
  * 3. Varsayılan olarak 50 dk çalışma + 10 dk mola (veya kullanıcı tercihi) bloklar üretir.
  * 4. Aynı gün içinde dersleri çeşitlendirerek zihinsel yorgunluğu azaltır.
  * 5. Akıllı dengeleme açıksa zayıf deneme dersini, vadesi gelen yanlış kartlarını ve yakın sınavları öne alır.
+ * 6. Sabit okul / dershane kilitli saatleri (sabitBloklar) otomatik atlar.
  */
 export function generateWeeklySchedule(params: {
   availability: WeeklyAvailability;
@@ -170,6 +177,7 @@ export function generateWeeklySchedule(params: {
   weekStartDate?: Date;
   includePastDays?: boolean;
   smartBoost?: SmartScheduleBoost;
+  extraBusyWindows?: FamilyBusyWindow[];
 }): GeneratedBlockDraft[] {
   const {
     availability,
@@ -179,6 +187,7 @@ export function generateWeeklySchedule(params: {
     weekStartDate = new Date(),
     includePastDays = false,
     smartBoost,
+    extraBusyWindows,
   } = params;
 
   const sessionLen = Math.max(15, Math.min(90, Math.round(oturumSuresiDk || 50)));
@@ -231,16 +240,20 @@ export function generateWeeklySchedule(params: {
   let rotationIndex = 0;
 
   for (const dayDate of targetDates) {
+    const dayIdx = getMondayBasedDayIndex(dayDate);
     let currentMinuteOfDay = startMins;
     let dayStudyAccumulated = 0;
     let lastSubjectForDay = '';
     let blockCounterInDay = 0;
+    let loopGuard = 0;
 
     while (
       currentMinuteOfDay + 20 <= endMins &&
       dayStudyAccumulated + 20 <= dailyCap &&
-      blockCounterInDay < 8
+      blockCounterInDay < 8 &&
+      loopGuard < 48
     ) {
+      loopGuard += 1;
       const remainingDailyGoal = dailyCap - dayStudyAccumulated;
       const remainingWindow = endMins - currentMinuteOfDay;
       const maxUsable = Math.min(remainingDailyGoal, remainingWindow);
@@ -249,6 +262,19 @@ export function generateWeeklySchedule(params: {
       const blockDuration = maxUsable >= sessionLen ? sessionLen : maxUsable;
       if (blockDuration < 20) {
         break;
+      }
+
+      // Sabit okul/dershane veya aile meşguliyet penceresiyle çakışıyorsa kilitli saati atla
+      const lockedOverlap = findBlockedIntervalOverlap({
+        dayIndex: dayIdx,
+        startMinute: currentMinuteOfDay,
+        endMinute: currentMinuteOfDay + blockDuration,
+        recurringSlots: availability.sabitBloklar,
+        familyBusyWindows: extraBusyWindows,
+      });
+      if (lockedOverlap) {
+        currentMinuteOfDay = Math.max(currentMinuteOfDay + 10, lockedOverlap.endMin + 5);
+        continue;
       }
 
       // Kalan kotası olan ve bir önceki bloktan farklı bir ders seç (ders çeşitliliği + enerji penceresi kuralı)
