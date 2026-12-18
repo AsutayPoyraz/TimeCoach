@@ -20,6 +20,13 @@ import {
   TrialExamsSection,
 } from './AcademicToolkitViews';
 import { GlassPanelTransition, GlassSegmentedControl } from './GlassMotionControls';
+import {
+  FlashcardsPanel,
+  FormulaSheetPanel,
+  OpticalExamPanel,
+  QuestionPaceTimerCard,
+  StudyBooksPanel,
+} from './StudentPowerTools';
 
 interface StudentExamsPageProps {
   profile: UserProfile;
@@ -41,6 +48,12 @@ interface StudentExamsPageProps {
     options?: { konuNotu?: string; sureDk?: number }
   ) => Promise<void>;
   onUpdateCurriculumStatus?: (topicId: string, status: CurriculumTopicStatus) => void;
+  onAddMistakeCard?: (input: {
+    dersAdi: string;
+    konu: string;
+    hataNedeni: MistakeReason;
+    notMetni: string;
+  }) => MistakeCard | void;
 }
 
 export function StudentExamsPage({
@@ -51,32 +64,88 @@ export function StudentExamsPage({
   onDeleteTrialExam,
   onBoostSubjectBlock,
   onUpdateCurriculumStatus,
+  onAddMistakeCard,
 }: StudentExamsPageProps) {
+  const [examsTab, setExamsTab] = useState<'tracking' | 'optical'>('tracking');
+
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
-          {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav} · Deneme &amp; Net
-        </p>
-        <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
-          Deneme &amp; Net Takibi
-        </h1>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+            {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav} · Deneme &amp; Net
+          </p>
+          <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+            Deneme &amp; Net Takibi
+          </h1>
+        </div>
+        <GlassSegmentedControl<'tracking' | 'optical'>
+          ariaLabel="Deneme görünümü"
+          roleMode="tablist"
+          value={examsTab}
+          onChange={setExamsTab}
+          className="self-start"
+          options={[
+            { id: 'tracking', label: 'Deneme & Net Analizi' },
+            { id: 'optical', label: 'Optik Form Provası' },
+          ]}
+        />
       </div>
 
-      <TrialExamsSection
-        exams={academicState.trialExams}
-        mistakeCards={academicState.mistakeCards}
-        curriculumStatus={academicState.curriculumStatus}
-        sinifDuzeyi={profile.sinifDuzeyi}
-        hedefSinav={profile.hedefSinav}
-        userUid={profile.uid}
-        hedefNet={academicState.hedefNet}
-        onUpdateTargetNet={onUpdateTargetNet}
-        onAddExam={onAddTrialExam}
-        onDeleteExam={onDeleteTrialExam}
-        onBoostSubjectBlock={onBoostSubjectBlock}
-        onUpdateCurriculumStatus={onUpdateCurriculumStatus}
-      />
+      <GlassPanelTransition key={`exams-${examsTab}`}>
+        {examsTab === 'tracking' ? (
+          <TrialExamsSection
+            exams={academicState.trialExams}
+            mistakeCards={academicState.mistakeCards}
+            curriculumStatus={academicState.curriculumStatus}
+            sinifDuzeyi={profile.sinifDuzeyi}
+            hedefSinav={profile.hedefSinav}
+            userUid={profile.uid}
+            hedefNet={academicState.hedefNet}
+            onUpdateTargetNet={onUpdateTargetNet}
+            onAddExam={onAddTrialExam}
+            onDeleteExam={onDeleteTrialExam}
+            onBoostSubjectBlock={onBoostSubjectBlock}
+            onUpdateCurriculumStatus={onUpdateCurriculumStatus}
+          />
+        ) : (
+          <div className="space-y-6">
+            <OpticalExamPanel
+              userUid={profile.uid}
+              defaultExamType={
+                profile.hedefSinav.toUpperCase().includes('LGS')
+                  ? 'LGS'
+                  : profile.hedefSinav.toUpperCase().includes('AYT') &&
+                    !profile.hedefSinav.toUpperCase().includes('TYT')
+                  ? 'AYT'
+                  : 'TYT'
+              }
+              onSaveToTrialExams={onAddTrialExam}
+              onSendWrongsToMistakes={
+                onAddMistakeCard
+                  ? (wrongs, examType) => {
+                      const grouped = new Map<string, number[]>();
+                      for (const w of wrongs) {
+                        const list = grouped.get(w.dersAdi) ?? [];
+                        list.push(w.questionNumber);
+                        grouped.set(w.dersAdi, list);
+                      }
+                      for (const [dersAdi, nums] of grouped.entries()) {
+                        onAddMistakeCard({
+                          dersAdi,
+                          konu: `${examType} Optik Prova Yanlışları (${nums.length} soru)`,
+                          hataNedeni: 'dikkat_hatasi',
+                          notMetni: `Cevap anahtarıyla yanlış çıkan soru numaraları: ${nums.join(', ')}.`,
+                        });
+                      }
+                    }
+                  : undefined
+              }
+            />
+            <QuestionPaceTimerCard userUid={profile.uid} />
+          </div>
+        )}
+      </GlassPanelTransition>
     </div>
   );
 }
@@ -85,7 +154,7 @@ interface StudentReviewPageProps {
   profile: UserProfile;
   academicState: AcademicToolkitState;
   hasActiveAiProvider: boolean;
-  initialSubTab?: 'mistakes' | 'curriculum';
+  initialSubTab?: 'mistakes' | 'curriculum' | 'flashcards' | 'books' | 'notes';
   onAddMistakeCard: (input: {
     dersAdi: string;
     konu: string;
@@ -138,7 +207,9 @@ export function StudentReviewPage({
   onAddTopicBlock,
   onBoostSubjectBlock,
 }: StudentReviewPageProps) {
-  const [subTab, setSubTab] = useState<'mistakes' | 'curriculum'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'mistakes' | 'curriculum' | 'flashcards' | 'books' | 'notes'>(
+    initialSubTab
+  );
 
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -158,9 +229,10 @@ export function StudentReviewPage({
           </h1>
         </div>
 
-        <GlassSegmentedControl<'mistakes' | 'curriculum'>
+        <GlassSegmentedControl<'mistakes' | 'curriculum' | 'flashcards' | 'books' | 'notes'>
           ariaLabel="Tekrar ve müfredat görünümü"
           roleMode="tablist"
+          layout="wrap"
           value={subTab}
           onChange={setSubTab}
           className="self-start"
@@ -169,10 +241,13 @@ export function StudentReviewPage({
               id: 'mistakes',
               label:
                 dueMistakesCount > 0
-                  ? `Yanlış Kutusu (${dueMistakesCount} Tekrar)`
+                  ? `Yanlış Kutusu (${dueMistakesCount})`
                   : `Yanlış Kutusu (${academicState.mistakeCards.length})`,
             },
-            { id: 'curriculum', label: 'Müfredat Haritası' },
+            { id: 'curriculum', label: 'Müfredat' },
+            { id: 'flashcards', label: 'Flashcard' },
+            { id: 'books', label: 'Kaynaklar' },
+            { id: 'notes', label: 'Formül Kağıdı' },
           ]}
         />
       </div>
@@ -194,13 +269,36 @@ export function StudentReviewPage({
               onGenerateMiniQuiz={onGenerateMiniQuiz}
               onBoostSubjectBlock={onBoostSubjectBlock}
             />
-          ) : (
+          ) : subTab === 'curriculum' ? (
             <CurriculumProgressSection
               statusMap={academicState.curriculumStatus}
               sinifDuzeyi={profile.sinifDuzeyi}
               hedefSinav={profile.hedefSinav}
               onUpdateStatus={onUpdateCurriculumStatus}
               onAddTopicBlock={onAddTopicBlock}
+            />
+          ) : subTab === 'flashcards' ? (
+            <FlashcardsPanel
+              userUid={profile.uid}
+              mistakeCards={academicState.mistakeCards}
+              curriculumStatus={academicState.curriculumStatus}
+            />
+          ) : subTab === 'books' ? (
+            <StudyBooksPanel
+              userUid={profile.uid}
+              onAddBookStudyBlock={
+                onBoostSubjectBlock
+                  ? async (dersAdi, konuNotu, sureDk) => {
+                      await onBoostSubjectBlock(dersAdi, { konuNotu, sureDk });
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            <FormulaSheetPanel
+              userUid={profile.uid}
+              studentName={profile.adSoyad}
+              mistakeCards={academicState.mistakeCards}
             />
           )}
         </GlassPanelTransition>

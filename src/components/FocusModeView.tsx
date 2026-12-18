@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  StickyNote,
   Volume2,
   X,
 } from 'lucide-react';
@@ -43,6 +44,7 @@ import type {
 } from '../types/timecoach';
 import { buildPreFocusMistakeTip } from '../utils/coachingSuite2';
 import { buildReflectionSummaryStats } from '../utils/roleEnhancements';
+import { FocusMiniNotesDrawer } from './StudentPowerTools';
 import {
   calculateSessionOutcome,
   canCompleteFocusSession,
@@ -204,6 +206,7 @@ export function FocusModeView({
   const [proofBadgeNotice, setProofBadgeNotice] = useState<string | null>(null);
   const [completeValidationError, setCompleteValidationError] = useState<string | null>(null);
   const [isOledFullscreen, setIsOledFullscreen] = useState(false);
+  const [showMiniNotesDrawer, setShowMiniNotesDrawer] = useState(false);
   const [sideTab, setSideTab] = useState<'tools' | 'history' | 'solver'>('tools');
   const [parentDecisionBanner, setParentDecisionBanner] = useState<{
     type: 'approved' | 'rejected';
@@ -1132,31 +1135,42 @@ export function FocusModeView({
                     </p>
                   </div>
 
-                  {waitingBlocks.length > 1 && (
-                    <div>
-                      <label htmlFor="focus-block-select" className="sr-only">
-                        Çalışma bloğu seç
-                      </label>
-                      <select
-                        id="focus-block-select"
-                        value={selectedBlock.blockId}
-                        disabled={isRunning}
-                        onChange={(e) => {
-                          const found = waitingBlocks.find(
-                            (b) => b.blockId === Number(e.target.value)
-                          );
-                          if (found) onSelectBlock(found);
-                        }}
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 disabled:opacity-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
-                      >
-                        {waitingBlocks.map((b) => (
-                          <option key={b.blockId} value={b.blockId}>
-                            {b.dersAdi} ({b.sureDk} dk)
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <GlassActionButton
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => setShowMiniNotesDrawer((v) => !v)}
+                    >
+                      <StickyNote className="h-3.5 w-3.5" aria-hidden="true" />
+                      Mini Notlar
+                    </GlassActionButton>
+                    {waitingBlocks.length > 1 && (
+                      <div>
+                        <label htmlFor="focus-block-select" className="sr-only">
+                          Çalışma bloğu seç
+                        </label>
+                        <select
+                          id="focus-block-select"
+                          value={selectedBlock.blockId}
+                          disabled={isRunning}
+                          onChange={(e) => {
+                            const found = waitingBlocks.find(
+                              (b) => b.blockId === Number(e.target.value)
+                            );
+                            if (found) onSelectBlock(found);
+                          }}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 disabled:opacity-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-slate-100"
+                        >
+                          {waitingBlocks.map((b) => (
+                            <option key={b.blockId} value={b.blockId}>
+                              {b.dersAdi} ({b.sureDk} dk)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Odak Öncesi Kişisel Hata İpucu (#2) */}
@@ -1719,6 +1733,13 @@ export function FocusModeView({
           setIsRunning(true);
         }}
         onClose={() => setShowProofQuiz(false)}
+      />
+
+      <FocusMiniNotesDrawer
+        isOpen={showMiniNotesDrawer}
+        userUid={profile.uid}
+        dersAdi={selectedBlock?.dersAdi ?? 'Genel'}
+        onClose={() => setShowMiniNotesDrawer(false)}
       />
     </div>
   );

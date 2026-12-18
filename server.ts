@@ -88,6 +88,15 @@ import {
   upsertTeacherTemplateDb,
 } from './src/db/communityRepository.ts';
 import {
+  ALLOWED_POWER_SUITE_SCOPES,
+  createAppointmentDb,
+  getPowerSuiteStateDb,
+  getTeacherAvailabilityForUserDb,
+  listAppointmentsForUserDb,
+  updateAppointmentStatusDb,
+  upsertPowerSuiteStateDb,
+} from './src/db/powerSuiteRepository.ts';
+import {
   sanitizeInteractiveQuizAttempt,
   sanitizeRecurringFixedSlots,
   sanitizeStructuredQuizPayload,
@@ -586,6 +595,180 @@ async function startServer() {
     } catch (error) {
       res.status(500).json({
         error: sanitizePublicErrorMessage(error, 'Akademik veriler kaydedilemedi.'),
+      });
+    }
+  });
+
+  // Power Suite Çoklu Cihaz Senkronizasyonu (Flashcard, Kaynaklar, Formül Notları, Optik Geçmiş, Yoklama, Şablon, Özel Not)
+  app.get('/api/power-suite/:scope', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const scope = String(req.params.scope ?? '').trim();
+      if (!ALLOWED_POWER_SUITE_SCOPES.has(scope)) {
+        res.status(400).json({ error: 'Geçersiz senkronizasyon alanı.' });
+        return;
+      }
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      const result = await getPowerSuiteStateDb(user.id, scope);
+      res.json(result);
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Çalışma verisi okunamadı.'),
+      });
+    }
+  });
+
+  app.put('/api/power-suite/:scope', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const scope = String(req.params.scope ?? '').trim();
+      if (!ALLOWED_POWER_SUITE_SCOPES.has(scope)) {
+        res.status(400).json({ error: 'Geçersiz senkronizasyon alanı.' });
+        return;
+      }
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      const data = req.body?.data;
+      if (data === undefined) {
+        res.status(400).json({ error: 'Kaydedilecek veri eksik.' });
+        return;
+      }
+      if (JSON.stringify(data).length > 512_000) {
+        res.status(413).json({ error: 'Veri boyutu sınırı aşıldı (maks 500 KB).' });
+        return;
+      }
+      const saved = await upsertPowerSuiteStateDb(user.id, scope, data);
+      res.json({ ok: true, data: saved });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Çalışma verisi kaydedilemedi.'),
+      });
+    }
+  });
+
+  // Veli–Öğretmen 15 dk Randevu & Müsaitlik Slotları (Çoklu Cihaz)
+  app.get('/api/appointments/availability', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['veli', 'ogretmen'], res)) return;
+      const slots = await getTeacherAvailabilityForUserDb(user);
+      res.json({ slots });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Müsaitlik bilgisi alınamadı.'),
+      });
+    }
+  });
+
+  app.put('/api/appointments/availability', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const rawSlots = Array.isArray(req.body?.slots) ? req.body.slots : [];
+      const sanitized = rawSlots
+        .slice(0, 40)
+        .map((s: Record<string, unknown>, idx: number) => ({
+          id: typeof s?.id === 'string' && s.id.trim() ? s.id.trim().slice(0, 64) : `slot-${idx}`,
+          dayOfWeek: Math.max(0, Math.min(6, Math.round(Number(s?.dayOfWeek) || 0))),
+          time:
+            typeof s?.time === 'string' && /^\d{2}:\d{2}$/.test(s.time.trim())
+              ? s.time.trim()
+              : '16:30',
+        }));
+      await upsertPowerSuiteStateDb(user.id, 'teacher_availability', sanitized);
+      res.json({ ok: true, slots: sanitized });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Müsaitlik slotları kaydedilemedi.'),
+      });
+    }
+  });
+
+  app.get('/api/appointments', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['veli', 'ogretmen'], res)) return;
+      const appointments = await listAppointmentsForUserDb(user);
+      res.json({ appointments });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Görüşme talepleri alınamadı.'),
+      });
+    }
+  });
+
+  app.post('/api/appointments', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['veli'], res)) return;
+      const date = typeof req.body?.date === 'string' ? req.body.date.trim() : '';
+      const time = typeof req.body?.time === 'string' ? req.body.time.trim() : '';
+      const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim().slice(0, 280) : '';
+      const studentName =
+        typeof req.body?.studentName === 'string' ? req.body.studentName.trim().slice(0, 120) : '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time) || !topic) {
+        res.status(400).json({ error: 'Geçerli tarih, saat ve görüşme konusu gerekli.' });
+        return;
+      }
+
+      const rawStudentId = Number(req.body?.studentId);
+      let studentUserId: number | null = null;
+      if (Number.isInteger(rawStudentId) && rawStudentId > 0) {
+        const linked = await isParentLinkedToStudent(user.id, rawStudentId);
+        if (!linked) {
+          res.status(403).json({ error: 'Yalnızca bağlı olduğunuz öğrenci için talep açabilirsiniz.' });
+          return;
+        }
+        studentUserId = rawStudentId;
+      }
+
+      const appointment = await createAppointmentDb({
+        appointmentId: `apt-${crypto.randomUUID()}`,
+        studentUserId,
+        studentName: studentName || 'Öğrenci',
+        parentUserId: user.id,
+        parentName: user.adSoyad || 'Veli',
+        teacherUserId: null,
+        date,
+        time,
+        topic,
+      });
+      res.status(201).json({ appointment });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Görüşme talebi oluşturulamadı.'),
+      });
+    }
+  });
+
+  app.patch('/api/appointments/:appointmentId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const status = req.body?.status;
+      if (status !== 'onaylandi' && status !== 'reddedildi') {
+        res.status(400).json({ error: 'Geçersiz randevu durumu.' });
+        return;
+      }
+      const teacherNote =
+        typeof req.body?.teacherNote === 'string'
+          ? req.body.teacherNote.trim().slice(0, 240)
+          : null;
+      const updated = await updateAppointmentStatusDb({
+        appointmentId: String(req.params.appointmentId ?? '').trim(),
+        teacherUserId: user.id,
+        status,
+        teacherNote,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Görüşme talebi bulunamadı.' });
+        return;
+      }
+      if (updated === 'forbidden') {
+        res.status(403).json({ error: 'Bu görüşme talebini güncelleme yetkiniz yok.' });
+        return;
+      }
+      res.json({ appointment: updated });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Görüşme talebi güncellenemedi.'),
       });
     }
   });
@@ -4011,20 +4194,44 @@ async function startServer() {
         .filter((c) => !existingSet.has(`${c.table}.${c.column}`))
         .map((c) => c.ddl);
 
-      const extraTableDdls = [
-        `CREATE TABLE IF NOT EXISTS assignment_quiz_meta (
+      const queryExistingTables = async () => {
+        const { rows: tblRows } = await pool.query<{ table_name: string }>(
+          `SELECT table_name
+           FROM information_schema.tables
+           WHERE table_schema = current_schema()
+             AND table_name IN ('assignment_quiz_meta', 'submission_quiz_attempts', 'teacher_templates')`
+        );
+        return new Set(tblRows.map((r) => r.table_name));
+      };
+
+      const applyTableCapabilitySet = (tblSet: Set<string>) => {
+        schemaCapabilities.assignmentQuizTables =
+          tblSet.has('assignment_quiz_meta') && tblSet.has('submission_quiz_attempts');
+        schemaCapabilities.teacherTemplatesTable = tblSet.has('teacher_templates');
+      };
+
+      const extraTables: Array<{ name: string; ddl: string }> = [
+        {
+          name: 'assignment_quiz_meta',
+          ddl: `CREATE TABLE IF NOT EXISTS assignment_quiz_meta (
           id SERIAL PRIMARY KEY,
           odev_id INTEGER NOT NULL UNIQUE REFERENCES odevler(odev_id) ON DELETE CASCADE,
           structured_quiz_json JSONB NOT NULL,
           updated_at TIMESTAMPTZ DEFAULT NOW()
         );`,
-        `CREATE TABLE IF NOT EXISTS submission_quiz_attempts (
+        },
+        {
+          name: 'submission_quiz_attempts',
+          ddl: `CREATE TABLE IF NOT EXISTS submission_quiz_attempts (
           id SERIAL PRIMARY KEY,
           cevap_id INTEGER NOT NULL UNIQUE REFERENCES odev_cevaplari(cevap_id) ON DELETE CASCADE,
           attempt_json JSONB NOT NULL,
           created_at TIMESTAMPTZ DEFAULT NOW()
         );`,
-        `CREATE TABLE IF NOT EXISTS teacher_templates (
+        },
+        {
+          name: 'teacher_templates',
+          ddl: `CREATE TABLE IF NOT EXISTS teacher_templates (
           id SERIAL PRIMARY KEY,
           ogretmen_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
           template_id TEXT NOT NULL UNIQUE,
@@ -4037,9 +4244,17 @@ async function startServer() {
           created_at TIMESTAMPTZ DEFAULT NOW(),
           updated_at TIMESTAMPTZ DEFAULT NOW()
         );`,
+        },
       ];
 
-      const allStartupDdls = [...missingDdls, ...extraTableDdls];
+      const existingTableSet = await queryExistingTables();
+      applyTableCapabilitySet(existingTableSet);
+
+      const missingTableDdls = extraTables
+        .filter((t) => !existingTableSet.has(t.name))
+        .map((t) => t.ddl);
+
+      const allStartupDdls = [...missingDdls, ...missingTableDdls];
 
       if (allStartupDdls.length > 0) {
         const adminUser = process.env.SQL_ADMIN_USER?.trim();
@@ -4060,6 +4275,8 @@ async function startServer() {
             await adminPool.query(allStartupDdls.join('\n'));
             const refreshedSet = await queryExistingCols();
             applySchemaCapabilitySet(refreshedSet);
+            const refreshedTables = await queryExistingTables();
+            applyTableCapabilitySet(refreshedTables);
           } catch (ddlErr) {
             const msg = ddlErr instanceof Error ? ddlErr.message : String(ddlErr);
             console.log(
@@ -4073,6 +4290,8 @@ async function startServer() {
             await pool.query(allStartupDdls.join('\n'));
             const refreshedSet = await queryExistingCols();
             applySchemaCapabilitySet(refreshedSet);
+            const refreshedTables = await queryExistingTables();
+            applyTableCapabilitySet(refreshedTables);
           } catch (ddlErr) {
             const msg = ddlErr instanceof Error ? ddlErr.message : String(ddlErr);
             console.log(
@@ -4080,21 +4299,6 @@ async function startServer() {
             );
           }
         }
-      }
-
-      try {
-        const { rows: tblRows } = await pool.query<{ table_name: string }>(
-          `SELECT table_name
-           FROM information_schema.tables
-           WHERE table_schema = current_schema()
-             AND table_name IN ('assignment_quiz_meta', 'submission_quiz_attempts', 'teacher_templates')`
-        );
-        const tblSet = new Set(tblRows.map((r) => r.table_name));
-        schemaCapabilities.assignmentQuizTables =
-          tblSet.has('assignment_quiz_meta') && tblSet.has('submission_quiz_attempts');
-        schemaCapabilities.teacherTemplatesTable = tblSet.has('teacher_templates');
-      } catch {
-        // yoksay
       }
     } catch (schemaErr) {
       const msg = schemaErr instanceof Error ? schemaErr.message : String(schemaErr);

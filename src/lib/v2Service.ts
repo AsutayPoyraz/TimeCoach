@@ -1031,7 +1031,13 @@ const DEFAULT_REWARDS: FamilyRewardItem[] = [
 
 export function listFamilyRewards(studentId?: string | number): FamilyRewardItem[] {
   const items = readJson<FamilyRewardItem[] | null>(V2_STORAGE_KEYS.rewards, null);
-  const resolved = items ?? writeJson(V2_STORAGE_KEYS.rewards, DEFAULT_REWARDS, false);
+  let resolved: FamilyRewardItem[];
+  if (items) {
+    resolved = items;
+  } else {
+    resolved = DEFAULT_REWARDS;
+    setRawV2Item(scopedV2Key(V2_STORAGE_KEYS.rewards), JSON.stringify(DEFAULT_REWARDS), false);
+  }
   if (studentId === undefined || studentId === null || studentId === '') {
     return resolved;
   }

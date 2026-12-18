@@ -61,10 +61,10 @@ import {
 } from '../utils/roleEnhancements';
 import {
   ENERGY_WINDOW_PRESETS,
-  buildWeeklyScheduleIcs,
   optimizeBlocksForEnergyWindow,
   resolveEnergyWindow,
 } from '../utils/calendarAndEnergy';
+import { createWeeklyScheduleIcsContent } from '../utils/powerSuite';
 import { buildStudentGoalResponsePatch } from '../utils/jointGoalReport';
 import {
   CURRICULUM_CATALOG,
@@ -106,6 +106,7 @@ import { RescueWeekBanner } from './RescueWeekBanner';
 import { RescheduleDiffPreviewModal } from './RescheduleDiffPreviewModal';
 import { MicroStartDrawer } from './MicroStartDrawer';
 import { RewardProgressWallet } from './RewardProgressWallet';
+import { WeeklyComparisonCard } from './WeeklyComparisonCard';
 import { callRescueWeekAi } from '../lib/v2Service';
 import type { RescuedBlockSuggestion } from '../types/timecoach';
 import type { NudgeCopyResult } from '../utils/phase4Features';
@@ -1087,8 +1088,9 @@ export function WeeklyPlannerView({
   };
 
   const handleDownloadIcsSchedule = () => {
-    const ics = buildWeeklyScheduleIcs({
+    const ics = createWeeklyScheduleIcsContent({
       blocks,
+      exams: academicState?.examEvents,
       studentName: profile.adSoyad,
     });
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
@@ -1100,7 +1102,7 @@ export function WeeklyPlannerView({
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-    setMoveStatusNotice('.ics takvim dosyası indirildi; Google/Apple/Outlook takvimine aktarabilirsin.');
+    setMoveStatusNotice('Program ve sınav takvimi (.ics) indirildi; Google/Apple/Outlook takvimine aktarabilirsin.');
   };
 
   const handleOptimizeForEnergy = async () => {
@@ -1812,6 +1814,8 @@ export function WeeklyPlannerView({
         celebratedMilestoneIds={celebratedMilestoneIds}
         compact
       />
+
+      <WeeklyComparisonCard blocks={blocks} sessions={sessions} />
 
       {/* Pasif gün tespit edildiğinde empatik AI Koç bildirimi */}
       {showCoachBanner && latestCoachLog && (

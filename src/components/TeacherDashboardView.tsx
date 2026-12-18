@@ -52,6 +52,13 @@ import { RemedialPackageBuilderModal } from './RemedialPackageBuilderModal';
 import { GlassActionButton } from './GlassMotionControls';
 import { loadTeacherTemplates, type TeacherTemplateItem } from '../utils/teacherTemplates';
 import { computeWorkloadCalibration } from '../utils/roleEnhancements';
+import {
+  ClassAttendancePanel,
+  ClassComparisonCard,
+  ExamBlueprintPanel,
+  TeacherAppointmentsCard,
+  TeacherStudentNotesCard,
+} from './TeacherPowerTools';
 
 export type TeacherDashboardSection =
   | 'classes'
@@ -638,7 +645,7 @@ export function TeacherDashboardView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-400">
-            {profile.adSoyad} · Öğretmen Paneli {authMode === 'demo' ? '· Demo Modu' : ''}
+            {profile.adSoyad} · Öğretmen Paneli
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             {sectionTitle}
@@ -891,6 +898,13 @@ export function TeacherDashboardView({
               </div>
             )}
           </section>
+
+          <ClassComparisonCard
+            classGroups={classGroups}
+            studentDetailsById={studentDetailsById}
+            stats={stats}
+          />
+          <ExamBlueprintPanel teacherUid={profile.uid} />
         </div>
       )}
 
@@ -1147,6 +1161,8 @@ export function TeacherDashboardView({
               </div>
             </section>
           )}
+
+          <TeacherStudentNotesCard classGroups={classGroups} />
         </div>
       )}
 
@@ -1188,6 +1204,28 @@ export function TeacherDashboardView({
           onDeleteTeacherTemplate={onDeleteTeacherTemplate}
           onShareTeacherTemplate={onShareTeacherTemplate}
           onImportTeacherTemplateByCode={onImportTeacherTemplateByCode}
+        />
+      )}
+
+      {activeSection === 'classes' && classGroups.length > 0 && (
+        <ClassAttendancePanel
+          classGroups={classGroups}
+          onSendMissingReminderBlocks={async ({ grupId, studentIds, subject }) => {
+            if (!onAssignStudyBlocks || studentIds.length === 0) return;
+            const start = new Date();
+            start.setHours(18, 0, 0, 0);
+            for (const sid of studentIds) {
+              await onAssignStudyBlocks({
+                grupId,
+                targetStudentUserId: sid,
+                dersAdi: subject,
+                konuNotu: 'Ödev tamamlama hatırlatması',
+                baslangicZamani: start.toISOString(),
+                sureDk: 30,
+                molaDk: 5,
+              });
+            }
+          }}
         />
       )}
 
@@ -1356,6 +1394,8 @@ export function TeacherDashboardView({
       </section>
       )}
 
+      {activeSection === 'messages' && <TeacherAppointmentsCard />}
+
       {activeSection === 'profile' && (
         <div className="space-y-6">
           <section className="rounded-xl border border-slate-200 bg-white p-6 dark:border-[#1f2633] dark:bg-[#0d1017]">
@@ -1374,7 +1414,7 @@ export function TeacherDashboardView({
               <div>
                 <dt className="text-slate-500 dark:text-slate-400">Rol / Mod</dt>
                 <dd className="mt-1 font-semibold text-sky-800 dark:text-sky-300">
-                  Öğretmen {authMode === 'demo' ? '(Demo)' : ''}
+                  Öğretmen
                 </dd>
               </div>
             </dl>

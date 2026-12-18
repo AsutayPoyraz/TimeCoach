@@ -54,7 +54,6 @@ export function ConfirmDeleteModal({
         onClick={(e) => e.stopPropagation()}
         className="tc-glass-panel w-full max-w-md overflow-hidden rounded-2xl shadow-2xl"
       >
-        <div className="h-[2px] w-full bg-red-600" aria-hidden="true" />
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-[#1f2633]">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">

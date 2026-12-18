@@ -78,6 +78,13 @@ import {
   findFamilyBusyConflicts,
 } from '../utils/roleEnhancements';
 import { validateGoalContractInput } from '../utils/smartFeatures';
+import {
+  ExamWeekHomePlanCard,
+  ParentAppointmentCard,
+  ParentMultiChildOverviewCard,
+  ParentWeeklyDigestToggle,
+  PositiveMilestoneCalendarCard,
+} from './ParentPowerTools';
 import { formatDateTime24h, formatTime24h } from '../utils/timeFormat';
 import { getUserXpBalance, sendParentCheer } from '../lib/v2Service';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
@@ -563,7 +570,7 @@ export function ParentDashboardView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-400">
-            {profile.adSoyad} · Veli Hesabı {authMode === 'demo' ? '· Demo Modu' : ''}
+            {profile.adSoyad} · Veli Hesabı
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             {sectionTitle}
@@ -694,7 +701,21 @@ export function ParentDashboardView({
             </div>
           ) : (
             <div className="space-y-6">
+              {linkedStudents.length > 1 && (
+                <ParentMultiChildOverviewCard
+                  students={linkedStudents}
+                  activeStudentId={activeStudentId}
+                  onSelectStudent={(nextId) => {
+                    setActiveStudentId(nextId);
+                    onSelectStudentId?.(nextId);
+                  }}
+                />
+              )}
               {linkedStudents.length > 1 && renderStudentSelector(false)}
+              <ParentWeeklyDigestToggle
+                userUid={profile.uid}
+                studentSummaryLine={`${activeStudent.adSoyad}: ${activeStudent.toplamOdakDakika} dk odak, ${activeStudent.tamamlananOturumSayisi} oturum tamamlandı.`}
+              />
               <ParentStudentCard
                 key={`overview-${activeStudent.baglantiId}`}
                 student={activeStudent}
@@ -713,6 +734,20 @@ export function ParentDashboardView({
                 student={activeStudent}
                 goalContract={activeStudent.goalContract}
                 preferEdge={authMode === 'supabase'}
+              />
+              <PositiveMilestoneCalendarCard
+                blocks={activeStudent.haftalikBloklar.map((b) => ({
+                  blockId: b.blockId,
+                  userId: activeStudent.ogrenciUserId,
+                  dersAdi: b.dersAdi,
+                  konuNotu: null,
+                  baslangicZamani: b.baslangicZamani,
+                  sureDk: b.sureDk,
+                  molaDk: 10,
+                  durum: b.durum,
+                  kaynak: 'kural_motoru' as const,
+                }))}
+                sessions={[]}
               />
             </div>
           )}
@@ -742,6 +777,14 @@ export function ParentDashboardView({
                 onSaveGoalContract={onSaveGoalContract}
                 onApproveRecoveryPlan={onApproveRecoveryPlan}
                 onDeliverContractReward={onDeliverContractReward}
+              />
+              <ExamWeekHomePlanCard
+                userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`}
+                exams={(activeStudent.yaklasanSinavlar ?? []).map((e) => ({
+                  title: e.baslik,
+                  date: e.tarih,
+                  subject: e.dersAdi,
+                }))}
               />
             </div>
           )}
@@ -1340,6 +1383,12 @@ export function ParentDashboardView({
               </div>
             )}
           </section>
+
+          <ParentAppointmentCard
+            parentName={profile.adSoyad}
+            studentId={activeStudent?.ogrenciUserId}
+            studentName={activeStudent?.adSoyad ?? 'Bağlı Öğrenci'}
+          />
         </div>
       )}
 
@@ -1361,7 +1410,7 @@ export function ParentDashboardView({
               <div>
                 <dt className="text-slate-500 dark:text-slate-400">Rol / Mod</dt>
                 <dd className="mt-1 font-semibold text-sky-800 dark:text-sky-300">
-                  Veli {authMode === 'demo' ? '(Demo)' : ''}
+                  Veli
                 </dd>
               </div>
             </dl>

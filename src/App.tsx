@@ -2,7 +2,7 @@
 // TimeCoach AI ana uygulama kabuğu: URL tabanlı SPA yönlendirme (/giris, /program, /odak, /ai-koc, /odalar, /profil, 404),
 // Rol bazlı yetkilendirme, AI Koç, Web Odak Modu, Sosyal Odak Odaları ve Sınıf Grupları.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Compass } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { AuthScreen } from './components/AuthScreen';
@@ -15,23 +15,43 @@ import {
 } from './components/GlassMotionControls';
 import { SidebarShell } from './components/SidebarShell';
 import { WeeklyPlannerView } from './components/WeeklyPlannerView';
-import { StudentExamsPage, StudentReviewPage } from './components/StudentAcademicPages';
-import { FocusModeView } from './components/FocusModeView';
-import { AiCoachPanel } from './components/AiCoachPanel';
-import { ProfileSetupView } from './components/ProfileSetupView';
 import { ApiSetupWizardModal } from './components/ApiSetupWizardModal';
-import {
-  ParentDashboardView,
-  type ParentDashboardSection,
-} from './components/ParentDashboardView';
-import {
-  TeacherDashboardView,
-  type TeacherDashboardSection,
-} from './components/TeacherDashboardView';
-import { FocusRoomsView } from './components/FocusRoomsView';
-import { ClassGroupsView } from './components/ClassGroupsView';
+import type { ParentDashboardSection } from './components/ParentDashboardView';
+import type { TeacherDashboardSection } from './components/TeacherDashboardView';
+
+const StudentExamsPage = lazy(() =>
+  import('./components/StudentAcademicPages').then((m) => ({ default: m.StudentExamsPage }))
+);
+const StudentReviewPage = lazy(() =>
+  import('./components/StudentAcademicPages').then((m) => ({ default: m.StudentReviewPage }))
+);
+const FocusModeView = lazy(() =>
+  import('./components/FocusModeView').then((m) => ({ default: m.FocusModeView }))
+);
+const AiCoachPanel = lazy(() =>
+  import('./components/AiCoachPanel').then((m) => ({ default: m.AiCoachPanel }))
+);
+const ProfileSetupView = lazy(() =>
+  import('./components/ProfileSetupView').then((m) => ({ default: m.ProfileSetupView }))
+);
+const ParentDashboardView = lazy(() =>
+  import('./components/ParentDashboardView').then((m) => ({ default: m.ParentDashboardView }))
+);
+const TeacherDashboardView = lazy(() =>
+  import('./components/TeacherDashboardView').then((m) => ({ default: m.TeacherDashboardView }))
+);
+const FocusRoomsView = lazy(() =>
+  import('./components/FocusRoomsView').then((m) => ({ default: m.FocusRoomsView }))
+);
+const ClassGroupsView = lazy(() =>
+  import('./components/ClassGroupsView').then((m) => ({ default: m.ClassGroupsView }))
+);
 import { ThemeA11yControls } from './components/ThemeA11yControls';
 import { NotificationCenterBell } from './components/NotificationCenterBell';
+import {
+  CommandPaletteModal,
+  type CommandPaletteAction,
+} from './components/CommandPaletteModal';
 import { useTimeCoach } from './hooks/useTimeCoach';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useStudyReminders } from './hooks/useStudyReminders';
@@ -229,7 +249,10 @@ function AppContent() {
   const parsedRoute = useMemo(() => parseAppRoute(routePath), [routePath]);
 
   const [currentScreen, setCurrentScreen] = useState<AppScreen>('planner');
-  const [reviewInitialTab, setReviewInitialTab] = useState<'mistakes' | 'curriculum'>('mistakes');
+  const [reviewInitialTab, setReviewInitialTab] = useState<
+    'mistakes' | 'curriculum' | 'flashcards' | 'books' | 'notes'
+  >('mistakes');
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [communitySection, setCommunitySection] = useState<'rooms' | 'classes'>(() => {
     if (typeof window !== 'undefined') {
       try {
@@ -283,7 +306,7 @@ function AppContent() {
       screen: AppScreen,
       options?: {
         replace?: boolean;
-        reviewTab?: 'mistakes' | 'curriculum';
+        reviewTab?: 'mistakes' | 'curriculum' | 'flashcards' | 'books' | 'notes';
         communitySection?: 'rooms' | 'classes';
       }
     ) => {
@@ -333,6 +356,107 @@ function AppContent() {
     profile,
     readNotifIds,
   ]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const commandPaletteActions = useMemo<CommandPaletteAction[]>(() => {
+    if (!profile) return [];
+    const list: CommandPaletteAction[] = [];
+
+    if (profile.rol === 'ogrenci') {
+      list.push(
+        { id: 'go-planner', label: 'Haftalık Programım', category: 'Gezinme', keywords: 'takvim blok plan', onRun: () => navigateToScreen('planner') },
+        { id: 'go-exams', label: 'Deneme & Net / Optik Form', category: 'Gezinme', keywords: 'sınav net optik', onRun: () => navigateToScreen('exams') },
+        { id: 'go-mistakes', label: 'Yanlış Kutusu', category: 'Tekrar', keywords: 'hata tekrar', onRun: () => navigateToScreen('review', { reviewTab: 'mistakes' }) },
+        { id: 'go-curriculum', label: 'Müfredat Haritası', category: 'Tekrar', keywords: 'konu müfredat', onRun: () => navigateToScreen('review', { reviewTab: 'curriculum' }) },
+        { id: 'go-flashcards', label: 'Flashcard Konu Kartları (Sesli)', category: 'Aktif Hatırlama', keywords: 'kart sesli sm2', onRun: () => navigateToScreen('review', { reviewTab: 'flashcards' }) },
+        { id: 'go-books', label: 'Kaynak & Soru Bankası Takibi', category: 'Kaynaklar', keywords: 'kitap test', onRun: () => navigateToScreen('review', { reviewTab: 'books' }) },
+        { id: 'go-notes', label: 'Formül Kağıdı & Notlar', category: 'Notlar', keywords: 'özet pdf yazdır', onRun: () => navigateToScreen('review', { reviewTab: 'notes' }) },
+        { id: 'go-focus', label: 'Odak Modu', category: 'Gezinme', keywords: 'sayaç pomodoro', onRun: () => navigateToScreen('focus') },
+        { id: 'go-coach', label: 'AI Koç', category: 'Gezinme', keywords: 'sohbet sesli koç', onRun: () => navigateToScreen('coach') },
+        { id: 'go-community', label: 'Odalar & Sınıflarım', category: 'Gezinme', keywords: 'oda sınıf ödev', onRun: () => navigateToScreen('community') },
+        { id: 'go-profile', label: 'Profilim & AI Ayarları', category: 'Hesap', onRun: () => navigateToScreen('profile') },
+        {
+          id: 'quick-block-math',
+          label: 'Hızlı Blok Ekle: Matematik (45 dk)',
+          category: 'Hızlı İşlem',
+          keywords: 'ekle blok matematik',
+          onRun: () => {
+            const start = new Date();
+            start.setMinutes(0, 0, 0);
+            if (start.getHours() >= 22) {
+              start.setDate(start.getDate() + 1);
+              start.setHours(9);
+            } else {
+              start.setHours(start.getHours() + 1);
+            }
+            void addStudyBlock({
+              dersAdi: 'Matematik',
+              konuNotu: 'Komut paletinden hızlı blok',
+              baslangicZamani: start.toISOString(),
+              sureDk: 45,
+              molaDk: 10,
+            });
+            navigateToScreen('planner');
+          },
+        }
+      );
+    } else if (profile.rol === 'veli') {
+      list.push(
+        { id: 'p-overview', label: 'Genel Bakış & Olumlu Takvim', category: 'Veli Paneli', onRun: () => navigateToScreen('parent_overview') },
+        { id: 'p-schedule', label: 'Program, Telafi & Sınav Haftası Ev Planı', category: 'Veli Paneli', onRun: () => navigateToScreen('parent_schedule') },
+        { id: 'p-academic', label: 'Deneme & Müfredat', category: 'Veli Paneli', onRun: () => navigateToScreen('parent_academic') },
+        { id: 'p-approvals', label: 'Odak Onayları', category: 'Veli Paneli', onRun: () => navigateToScreen('parent_approvals') },
+        { id: 'p-contract', label: 'Sözleşme & Ödül', category: 'Veli Paneli', onRun: () => navigateToScreen('parent_contract') },
+        { id: 'p-messages', label: 'Duyuru, Mesajlar & Randevu Talebi', category: 'Veli Paneli', keywords: 'görüşme randevu', onRun: () => navigateToScreen('parent_announcements') },
+        { id: 'p-profile', label: 'Profilim & KVKK', category: 'Hesap', onRun: () => navigateToScreen('profile') }
+      );
+      for (const s of linkedStudents) {
+        list.push({
+          id: `p-stu-${s.ogrenciUserId}`,
+          label: `Öğrenci Seç: ${s.adSoyad}`,
+          category: 'Öğrenciler',
+          onRun: () => {
+            setSelectedParentStudentId(s.ogrenciUserId);
+            navigateToScreen('parent_overview');
+          },
+        });
+      }
+    } else {
+      list.push(
+        { id: 't-classes', label: 'Sınıflar, Öğrenciler & Yoklama', category: 'Öğretmen Paneli', keywords: 'yoklama checklist', onRun: () => navigateToScreen('teacher_classes') },
+        { id: 't-assignments', label: 'Ödevler', category: 'Öğretmen Paneli', onRun: () => navigateToScreen('teacher_assignments') },
+        { id: 't-announcements', label: 'Duyuru & Blok Ata', category: 'Öğretmen Paneli', onRun: () => navigateToScreen('teacher_announcements') },
+        { id: 't-analytics', label: 'Analiz, Raporlar & Sınav Şablonu', category: 'Öğretmen Paneli', keywords: 'şablon grafik', onRun: () => navigateToScreen('teacher_analytics') },
+        { id: 't-intervention', label: 'Müdahale, Harita & Gözlem Notları', category: 'Öğretmen Paneli', keywords: 'ısı haritası not', onRun: () => navigateToScreen('teacher_intervention') },
+        { id: 't-messages', label: 'Veli Mesajları & Görüşme Talepleri', category: 'Öğretmen Paneli', keywords: 'randevu görüşme', onRun: () => navigateToScreen('teacher_messages') },
+        { id: 't-profile', label: 'Profilim & KVKK', category: 'Hesap', onRun: () => navigateToScreen('profile') }
+      );
+      const seen = new Set<number>();
+      for (const g of classGroups) {
+        for (const u of g.uyeler ?? []) {
+          if (seen.has(u.userId)) continue;
+          seen.add(u.userId);
+          list.push({
+            id: `t-stu-${u.userId}`,
+            label: `${u.adSoyad} (${g.grupAdi})`,
+            category: 'Öğrenci Ara',
+            onRun: () => navigateToScreen('teacher_intervention'),
+          });
+        }
+      }
+    }
+    return list;
+  }, [addStudyBlock, classGroups, linkedStudents, navigateToScreen, profile]);
 
   const handleMarkAllNotificationsRead = useCallback(() => {
     if (!notifStorageKey) return;
@@ -696,7 +820,18 @@ function AppContent() {
 
       <div className="flex-1 min-w-0">
         <main className="mx-auto w-full max-w-5xl p-6 space-y-6 pb-20 md:pb-10">
-          <div className="hidden md:flex items-center justify-end gap-3 print:hidden">
+          <div className="hidden md:flex items-center justify-end gap-2.5 print:hidden">
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              aria-label="Hızlı komut paletini aç (Ctrl+K)"
+              className="tc-glass-btn-secondary inline-flex min-h-[38px] items-center gap-2 rounded-xl px-3 text-xs font-semibold text-slate-700 dark:text-slate-200"
+            >
+              <span>Hızlı Ara</span>
+              <kbd className="rounded border border-slate-300/80 px-1.5 py-0.5 font-mono-tabular text-[10px] text-slate-500 dark:border-slate-600 dark:text-slate-400">
+                Ctrl+K
+              </kbd>
+            </button>
             <NotificationCenterBell
               items={unifiedNotifications}
               onSelectItem={handleSelectUnifiedNotification}
@@ -735,6 +870,13 @@ function AppContent() {
             </div>
           )}
 
+          <Suspense
+            fallback={
+              <div className="tc-glass-panel rounded-2xl p-8 text-center text-xs font-medium text-slate-600 dark:text-slate-300">
+                Ekran yükleniyor...
+              </div>
+            }
+          >
             {profile.rol === 'veli' && canAccessCapability(profile.rol, 'parent:students_read') ? (
               <GlassPanelTransition key={`parent-${parentSection}`}>
                 <ParentDashboardView
@@ -912,6 +1054,7 @@ function AppContent() {
                   onDeleteTrialExam={deleteTrialExam}
                   onBoostSubjectBlock={handleBoostSubjectBlock}
                   onUpdateCurriculumStatus={updateCurriculumTopicStatus}
+                  onAddMistakeCard={addMistakeCard}
                 />
               )}
 
@@ -1109,8 +1252,14 @@ function AppContent() {
               />
               </GlassPanelTransition>
             )}
+          </Suspense>
         </main>
       </div>
+      <CommandPaletteModal
+        isOpen={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        actions={commandPaletteActions}
+      />
     </div>
     </MotionConfig>
   );

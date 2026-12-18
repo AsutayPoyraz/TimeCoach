@@ -12,6 +12,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import type {
   AcademicToolkitState,
@@ -375,6 +376,39 @@ export const teacherTemplates = pgTable('teacher_templates', {
   authorName: text('author_name'),
   payloadJson: jsonb('payload_json').$type<Record<string, unknown>>().notNull(),
   isShared: boolean('is_shared').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow(),
+  updatedAt: timestamp('updated_at').defaultNow(),
+});
+
+// 18. Power Suite Çoklu Cihaz Senkronizasyon Durumu (Flashcard, Kaynaklar, Formül Notları, Yoklama, Şablonlar, Gözlem Notları)
+export const powerSuiteStates = pgTable(
+  'power_suite_states',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    scope: text('scope').notNull(),
+    dataJson: jsonb('data_json').$type<unknown>().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow(),
+  },
+  (table) => [uniqueIndex('power_suite_states_user_scope_idx').on(table.userId, table.scope)]
+);
+
+// 19. Veli–Öğretmen 15 dk Randevu Talepleri (Çoklu Cihaz Senkronize)
+export const parentTeacherAppointments = pgTable('parent_teacher_appointments', {
+  id: serial('id').primaryKey(),
+  appointmentId: text('appointment_id').notNull().unique(),
+  studentUserId: integer('student_user_id').references(() => users.id, { onDelete: 'set null' }),
+  studentName: text('student_name').notNull(),
+  parentUserId: integer('parent_user_id').references(() => users.id, { onDelete: 'cascade' }),
+  parentName: text('parent_name').notNull(),
+  teacherUserId: integer('teacher_user_id').references(() => users.id, { onDelete: 'set null' }),
+  date: text('date').notNull(),
+  time: text('time').notNull(),
+  topic: text('topic').notNull(),
+  status: text('status').notNull().default('bekliyor'),
+  teacherNote: text('teacher_note'),
   createdAt: timestamp('created_at').defaultNow(),
   updatedAt: timestamp('updated_at').defaultNow(),
 });

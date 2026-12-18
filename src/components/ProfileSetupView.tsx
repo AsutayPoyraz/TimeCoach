@@ -306,7 +306,7 @@ export function ProfileSetupView({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold tracking-wide text-sky-800 dark:text-sky-400">
-            {authMode === 'demo' ? 'Demo Öğrenci Oturumu' : profile.email}
+            {profile.email}
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
             Profil, AI Bağlantısı ve Günlük Hedefler

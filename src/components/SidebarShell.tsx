@@ -103,7 +103,6 @@ export function SidebarShell({
   onNavigate,
   onLogout,
   onSmartPlanSuggest,
-  authMode = 'demo',
   focusRunning = false,
   dueMistakesCount = 0,
   pendingApprovalsCount = 0,
@@ -607,14 +606,6 @@ export function SidebarShell({
                 <WifiOff className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span className="whitespace-nowrap">Çevrimdışı</span>
               </div>
-            ) : authMode === 'demo' ? (
-              <div
-                role="status"
-                aria-label="Demo Modu (Yerel)"
-                className="inline-flex shrink-0 items-center rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10.5px] font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-sky-950/45 dark:text-sky-200"
-              >
-                <span className="whitespace-nowrap">Demo Modu (Yerel)</span>
-              </div>
             ) : null}
           </div>
         </div>
@@ -777,7 +768,7 @@ export function SidebarShell({
                   onLogout();
                 }}
                 contentClassName="relative z-20 flex w-full items-center gap-2.5"
-                className="flex w-full items-center rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/35 min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500"
+                className="flex w-full items-center rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/35 min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
               >
                 <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="whitespace-nowrap">Çıkış Yap</span>
@@ -860,14 +851,6 @@ export function SidebarShell({
             >
               <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Çevrimdışı</span>
-            </span>
-          ) : authMode === 'demo' ? (
-            <span
-              role="status"
-              aria-label="Demo Modu (Yerel)"
-              className="hidden sm:inline-flex items-center rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900 dark:border-sky-500/35 dark:bg-sky-950/45 dark:text-sky-200 whitespace-nowrap"
-            >
-              Demo Modu (Yerel)
             </span>
           ) : null}
           {headerRightSlot}
