@@ -4,7 +4,7 @@
 // - Öğrenci: Aktif Ev Huzuru Sınırları Görüntüleme Şeridi
 // - Öğretmen: Zümre / Ortak Sınav Çakışma Radarı
 
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle, CalendarCheck2, Check, HeartHandshake, Plus, Trash2 } from 'lucide-react';
 import {
   HOME_PEACE_BOUNDARY_PRESETS,
@@ -32,6 +32,19 @@ export function HomePeaceBoundaryCard({
   const [selectedIds, setSelectedIds] = useState<string[]>(initial.selectedIds);
   const [customRule, setCustomRule] = useState(initial.customRule);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setSelectedIds(initial.selectedIds);
+    setCustomRule(initial.customRule);
+    setSavedNotice(null);
+  }, [initial, studentKey]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
 
   const toggleId = (id: string) => {
     setSelectedIds((prev) =>
@@ -109,7 +122,8 @@ export function HomePeaceBoundaryCard({
           onClick={() => {
             saveHomePeaceBoundaries(studentKey, { selectedIds, customRule });
             setSavedNotice('Ev huzuru sınırları kaydedildi.');
-            window.setTimeout(() => setSavedNotice(null), 3000);
+            if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+            noticeTimerRef.current = window.setTimeout(() => setSavedNotice(null), 3000);
           }}
         >
           Sınırları Kaydet
@@ -134,7 +148,15 @@ export function ParentWeeklyMirrorCard({ parentUid }: { parentUid: string }) {
     current?.nudgeBalance ?? 'balanced'
   );
   const [note, setNote] = useState(current?.note ?? '');
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const mirrorTimerRef = useRef<number | null>(null);
   const feedback = getParentMirrorFeedback({ curiosityScore, nudgeBalance });
+
+  useEffect(() => {
+    return () => {
+      if (mirrorTimerRef.current !== null) window.clearTimeout(mirrorTimerRef.current);
+    };
+  }, []);
 
   return (
     <section
@@ -142,13 +164,20 @@ export function ParentWeeklyMirrorCard({ parentUid }: { parentUid: string }) {
       data-testid="parent-weekly-mirror-card"
       className="tc-glass-panel rounded-2xl p-5 space-y-4"
     >
-      <div>
-        <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
-          Haftalık Veli Ayna Kontrolü (2 Soru)
-        </h2>
-        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-          Bu haftaki iletişim tonunu yargısızca değerlendirmek için yalnızca sana özel kısa bir duraklama alanı.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+            Haftalık Veli Ayna Kontrolü (2 Soru)
+          </h2>
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+            Bu haftaki iletişim tonunu yargısızca değerlendirmek için yalnızca sana özel kısa bir duraklama alanı.
+          </p>
+        </div>
+        {savedNotice && (
+          <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+            {savedNotice}
+          </span>
+        )}
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -211,6 +240,9 @@ export function ParentWeeklyMirrorCard({ parentUid }: { parentUid: string }) {
               note,
             });
             setHistory(next);
+            setSavedNotice('Ayna notu kaydedildi.');
+            if (mirrorTimerRef.current !== null) window.clearTimeout(mirrorTimerRef.current);
+            mirrorTimerRef.current = window.setTimeout(() => setSavedNotice(null), 3000);
           }}
         >
           {current ? 'Bu Haftayı Güncelle' : 'Ayna Notunu Kaydet'}

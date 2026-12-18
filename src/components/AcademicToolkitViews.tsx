@@ -341,6 +341,7 @@ export function TrialExamsSection({
         cozumSirasi: SOLUTION_ORDER_PRESETS.find((p) => p.id === solutionOrderId)?.order,
       });
       setSinavAdi('');
+      setSolutionOrderId('');
       setShowForm(false);
     } finally {
       window.setTimeout(() => {

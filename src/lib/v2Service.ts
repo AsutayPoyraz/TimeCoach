@@ -1496,9 +1496,12 @@ export async function callFeynmanEvaluateAi(params: {
   });
   try {
     const authHeader = await getOptionalSupabaseBearerHeader();
+    const callerHeaders: Record<string, string> = authHeader.Authorization
+      ? authHeader
+      : { 'x-demo-world-id': getDemoWorldClientId() };
     const res = await fetch('/api/v2/feynman-evaluate', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeader },
+      headers: { 'Content-Type': 'application/json', ...callerHeaders },
       body: JSON.stringify({ ...params, topic: safeTopic }),
     });
     if (!res.ok) return fallback;

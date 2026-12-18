@@ -751,6 +751,7 @@ export function ParentDashboardView({
                 sessions={[]}
               />
               <HomePeaceBoundaryCard
+                key={String(activeStudent.ogrenciUserId)}
                 studentKey={String(activeStudent.ogrenciUserId)}
                 studentName={activeStudent.adSoyad}
               />

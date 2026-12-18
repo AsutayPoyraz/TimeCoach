@@ -93,7 +93,13 @@ export function AudioReviewPlayerModal({
       return stopSpeechAndTimers;
     }
 
+    let cancelled = false;
     const spokenText = phase === 'prompt' ? currentItem.prompt : currentItem.answer;
+
+    const cleanup = () => {
+      cancelled = true;
+      stopSpeechAndTimers();
+    };
 
     if (ttsSupported && !muted) {
       try {
@@ -102,13 +108,17 @@ export function AudioReviewPlayerModal({
         utter.lang = 'tr-TR';
         utter.rate = Number(rate) || 1;
         utter.onend = () => {
+          if (cancelled) return;
           timerRef.current = window.setTimeout(advance, 500);
         };
-        utter.onerror = () => {
+        utter.onerror = (event) => {
+          if (cancelled) return;
+          const errCode = (event as SpeechSynthesisErrorEvent)?.error;
+          if (errCode === 'canceled' || errCode === 'interrupted') return;
           timerRef.current = window.setTimeout(advance, 3200);
         };
         window.speechSynthesis.speak(utter);
-        return stopSpeechAndTimers;
+        return cleanup;
       } catch {
         // fallback timer
       }
@@ -116,7 +126,7 @@ export function AudioReviewPlayerModal({
 
     const readingMs = Math.max(2600, Math.min(6000, spokenText.length * 48));
     timerRef.current = window.setTimeout(advance, readingMs);
-    return stopSpeechAndTimers;
+    return cleanup;
   }, [currentItem, isOpen, isPlaying, muted, phase, queue.length, rate, stopSpeechAndTimers, ttsSupported]);
 
   if (!isOpen) return null;
@@ -160,7 +170,11 @@ export function AudioReviewPlayerModal({
               <button
                 key={subj}
                 type="button"
-                onClick={() => setSubjectFilter(subj)}
+                onClick={() => {
+                  setSubjectFilter(subj);
+                  setIndex(0);
+                  setPhase('prompt');
+                }}
                 className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors min-h-[34px] ${
                   subjectFilter === subj
                     ? 'bg-sky-600 text-white'

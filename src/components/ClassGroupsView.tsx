@@ -102,6 +102,7 @@ export type TeacherGroupSection = 'all' | 'classes' | 'assignments' | 'announcem
 
 interface ClassGroupsViewProps {
   role: UserRole;
+  currentUserKey?: string;
   teacherSection?: TeacherGroupSection;
   groups: ClassGroupSummary[];
   onCreateGroup: (grupAdi: string) => Promise<void>;
@@ -187,6 +188,7 @@ interface ClassGroupsViewProps {
 
 export function ClassGroupsView({
   role,
+  currentUserKey = 'self',
   teacherSection = 'all',
   groups,
   onCreateGroup,
@@ -220,6 +222,7 @@ export function ClassGroupsView({
   const [joinFormError, setJoinFormError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [durationFeedbackTick, setDurationFeedbackTick] = useState(0);
   const [failedAttachmentRetry, setFailedAttachmentRetry] = useState<{
     file: File;
     onLoaded: (file: { url: string; name: string }) => void;
@@ -2967,37 +2970,45 @@ export function ClassGroupsView({
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-slate-600 dark:text-slate-400">
                                   <span>Bu ödev kaç dakika sürdü?</span>
-                                  {ASSIGNMENT_DURATION_OPTIONS.map((mins) => {
-                                    const allFb = readAssignmentDurationFeedback();
-                                    const savedMin = allFb[String(odev.odevId)]?.['self'];
-                                    const selected = savedMin === mins;
-                                    return (
-                                      <button
-                                        key={mins}
-                                        type="button"
-                                        onClick={() => {
-                                          recordAssignmentDurationFeedback(odev.odevId, 'self', mins);
-                                          setLocalError(null);
-                                          setAnswerTextByOdev((prev) => ({ ...prev }));
-                                        }}
-                                        className={`rounded-md border px-2 py-0.5 font-mono-tabular transition-colors ${
-                                          selected
-                                            ? 'border-sky-500 bg-sky-600 text-white'
-                                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300'
-                                        }`}
-                                      >
-                                        {mins} dk
-                                      </button>
-                                    );
-                                  })}
                                   {(() => {
-                                    const map = readAssignmentDurationFeedback()[String(odev.odevId)] ?? {};
+                                    void durationFeedbackTick;
+                                    const allFb = readAssignmentDurationFeedback();
+                                    const map = allFb[String(odev.odevId)] ?? {};
+                                    const savedMin = map[currentUserKey];
                                     const reality = computeAssignmentDurationReality(Object.values(map));
-                                    if (reality.verdict === 'empty') return null;
                                     return (
-                                      <span className="ml-auto font-medium text-sky-700 dark:text-sky-300">
-                                        {reality.message}
-                                      </span>
+                                      <>
+                                        {ASSIGNMENT_DURATION_OPTIONS.map((mins) => {
+                                          const selected = savedMin === mins;
+                                          return (
+                                            <button
+                                              key={mins}
+                                              type="button"
+                                              onClick={() => {
+                                                recordAssignmentDurationFeedback(
+                                                  odev.odevId,
+                                                  currentUserKey,
+                                                  mins
+                                                );
+                                                setLocalError(null);
+                                                setDurationFeedbackTick((t) => t + 1);
+                                              }}
+                                              className={`rounded-md border px-2 py-0.5 font-mono-tabular transition-colors ${
+                                                selected
+                                                  ? 'border-sky-500 bg-sky-600 text-white'
+                                                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300'
+                                              }`}
+                                            >
+                                              {mins} dk
+                                            </button>
+                                          );
+                                        })}
+                                        {reality.verdict !== 'empty' && (
+                                          <span className="ml-auto font-medium text-sky-700 dark:text-sky-300">
+                                            {reality.message}
+                                          </span>
+                                        )}
+                                      </>
                                     );
                                   })()}
                                 </div>
@@ -3011,9 +3022,27 @@ export function ClassGroupsView({
                       {role === 'ogretmen' && (
                         <div className="border-t border-slate-200 pt-3 space-y-3 dark:border-[#1f2633]">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                              Öğrenci Teslimleri ({odev.submissions?.length ?? 0})
-                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                Öğrenci Teslimleri ({odev.submissions?.length ?? 0})
+                              </p>
+                              {(() => {
+                                const map = readAssignmentDurationFeedback()[String(odev.odevId)] ?? {};
+                                const reality = computeAssignmentDurationReality(Object.values(map));
+                                if (reality.verdict === 'empty') return null;
+                                return (
+                                  <span
+                                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                      reality.verdict === 'heavier'
+                                        ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/30 dark:text-amber-200'
+                                        : 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-500/30 dark:bg-sky-950/25 dark:text-sky-200'
+                                    }`}
+                                  >
+                                    Gerçek süre: {reality.message}
+                                  </span>
+                                );
+                              })()}
+                            </div>
                             {onAnalyzeAssignment && (odev.submissions?.length ?? 0) > 0 && (
                               <GlassActionButton
                                 type="button"

@@ -151,6 +151,7 @@ import {
   verifySupabaseAccessToken,
 } from './src/lib/supabase-admin.ts';
 import { buildKvkkExportPayload, sanitizePublicErrorMessage } from './src/utils/security.ts';
+import { evaluateFeynmanSummaryHeuristic } from './src/utils/purposeFeatures.ts';
 import { DEFAULT_AVAILABILITY } from './src/utils/demoSeed.ts';
 import type {
   AiProviderName,
@@ -4057,6 +4058,72 @@ async function startServer() {
       warning = resolveV2FallbackWarning(err);
     }
     const fallback = buildFallbackExitTicket({ subject, topicId, topicName });
+    res.json({ ...fallback, ...(warning ? { warning } : {}) });
+  });
+
+  app.post('/api/v2/feynman-evaluate', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
+    const body = (req.body ?? {}) as {
+      subject?: unknown;
+      topic?: unknown;
+      summaryText?: unknown;
+    };
+    const subject =
+      typeof body.subject === 'string' && body.subject.trim()
+        ? body.subject.trim().slice(0, 60)
+        : 'Genel';
+    const topic =
+      typeof body.topic === 'string' && body.topic.trim()
+        ? body.topic.trim().slice(0, 120)
+        : '';
+    const summaryText =
+      typeof body.summaryText === 'string' ? body.summaryText.trim().slice(0, 1500) : '';
+
+    if (summaryText.length < 5) {
+      res.status(400).json({ error: 'Lütfen en az birkaç kelimelik bir özet yaz.' });
+      return;
+    }
+
+    const fallback = evaluateFeynmanSummaryHeuristic({ subject, topic, summaryText });
+    let warning: string | undefined;
+    try {
+      const parsedJson = (await callV2ByokJson(req, caller, {
+        systemInstruction:
+          'Öğrencinin Feynman tekniğiyle kendi cümleleriyle yazdığı konu özetini nazik, kısa ve yapıcı şekilde değerlendiren eğitim koçusun. Yalnızca geçerli JSON döndür.',
+        promptText: `Ders: ${subject}. Konu: ${topic || 'Genel Tekrar'}. Öğrencinin özeti: "${summaryText}". Yalnızca geçerli JSON döndür: {"clarityScore": number (35-98), "strengths": string, "missingHint": string, "encouragement": string}.`,
+      })) as Record<string, unknown> | null;
+
+      if (parsedJson && typeof parsedJson.clarityScore === 'number') {
+        const clarityScore = Math.max(
+          35,
+          Math.min(98, Math.round(parsedJson.clarityScore))
+        );
+        const xpAwarded = clarityScore >= 75 ? 20 : 15;
+        res.json({
+          subject,
+          topic: topic || 'Genel Tekrar',
+          clarityScore,
+          strengths:
+            typeof parsedJson.strengths === 'string' && parsedJson.strengths.trim()
+              ? parsedJson.strengths.trim().slice(0, 280)
+              : fallback.strengths,
+          missingHint:
+            typeof parsedJson.missingHint === 'string' && parsedJson.missingHint.trim()
+              ? parsedJson.missingHint.trim().slice(0, 280)
+              : fallback.missingHint,
+          encouragement:
+            typeof parsedJson.encouragement === 'string' && parsedJson.encouragement.trim()
+              ? parsedJson.encouragement.trim().slice(0, 240)
+              : fallback.encouragement,
+          xpAwarded,
+          source: 'ai',
+        });
+        return;
+      }
+    } catch (err) {
+      warning = resolveV2FallbackWarning(err);
+    }
     res.json({ ...fallback, ...(warning ? { warning } : {}) });
   });
 

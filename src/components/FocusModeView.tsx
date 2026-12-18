@@ -191,6 +191,7 @@ export function FocusModeView({
   const [distractionCount, setDistractionCount] = useState(0);
   const [ritualChecked, setRitualChecked] = useState<string[]>([]);
   const [ritualLogs, setRitualLogs] = useState(() => readFocusRitualLog(profile.uid));
+  const [ritualSavedNotice, setRitualSavedNotice] = useState(false);
   const ritualStats = useMemo(() => computeRitualImpactStats(ritualLogs), [ritualLogs]);
   const ritualAllDone = ritualChecked.length === FOCUS_PREP_RITUAL_ITEMS.length;
   const [warnings, setWarnings] = useState<WarningEvent[]>([]);
@@ -1227,10 +1228,12 @@ export function FocusModeView({
                             distractionCount,
                           });
                           setRitualLogs(next);
+                          setRitualSavedNotice(true);
+                          window.setTimeout(() => setRitualSavedNotice(false), 2500);
                         }}
                         className="text-[11px] font-semibold text-sky-700 hover:underline dark:text-sky-300"
                       >
-                        Ritüeli Kaydet
+                        {ritualSavedNotice ? 'Kaydedildi' : 'Ritüeli Kaydet'}
                       </button>
                     </div>
                     <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">

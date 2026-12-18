@@ -1198,6 +1198,7 @@ function AppContent() {
                       ) : (
                         <ClassGroupsView
                           role="ogrenci"
+                          currentUserKey={String(profile.id || profile.uid)}
                           groups={classGroups}
                           onCreateGroup={createGroup}
                           onJoinGroup={joinGroupByCode}

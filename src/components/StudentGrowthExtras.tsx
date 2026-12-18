@@ -111,10 +111,14 @@ export function TopicCoolingRadarCard({
                     variant="secondary"
                     size="xs"
                     onClick={async () => {
-                      markTopicTouchedToday(userUid, item.topicId);
-                      setTouchVersion((v) => v + 1);
-                      await onAddFreshnessBlock(item.dersAdi, item.konu, item.suggestedDurationMin);
-                      setNotice(`${item.konu} için ${item.suggestedDurationMin} dk tazelik bloğu eklendi.`);
+                      try {
+                        await onAddFreshnessBlock(item.dersAdi, item.konu, item.suggestedDurationMin);
+                        markTopicTouchedToday(userUid, item.topicId);
+                        setTouchVersion((v) => v + 1);
+                        setNotice(`${item.konu} için ${item.suggestedDurationMin} dk tazelik bloğu eklendi.`);
+                      } catch {
+                        setNotice('Tazelik bloğu eklenemedi. Lütfen tekrar dene.');
+                      }
                     }}
                   >
                     <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
