@@ -22,6 +22,8 @@ import type {
   ParentGoalContract,
   ParentStudentSummary,
   ParentTeacherMessage,
+  SilentStudyPairRecord,
+  StudentQuietSignal,
   StudyBlock,
   TeacherMicroIntervention,
   TeacherPilotStats,
@@ -83,6 +85,8 @@ export interface SharedDemoWorld {
   v2XpLedger?: Record<string, number>;
   v2DistractionEvents?: DistractionTelemetryEvent[];
   v2ParentDigest?: WeeklyParentDigest | null;
+  v2QuietSignals?: StudentQuietSignal[];
+  v2SilentPairs?: SilentStudyPairRecord[];
   updatedAt: string;
 }
 
@@ -596,6 +600,8 @@ export function readSharedDemoWorld(
             demoParentInvites: Array.isArray(parsed.demoParentInvites)
               ? parsed.demoParentInvites
               : fallback.demoParentInvites,
+            v2QuietSignals: Array.isArray(parsed.v2QuietSignals) ? parsed.v2QuietSignals : [],
+            v2SilentPairs: Array.isArray(parsed.v2SilentPairs) ? parsed.v2SilentPairs : [],
           };
         }
       }
@@ -776,6 +782,7 @@ export function projectStudentSummaryForParent(
       blocks: visibleBlocks,
       sessions,
     }),
+    quietSignals: Array.isArray(world.v2QuietSignals) ? world.v2QuietSignals : [],
   };
 }
 

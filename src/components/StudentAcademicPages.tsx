@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type {
   AcademicToolkitState,
   CurriculumTopicStatus,
+  FocusSession,
   MiniQuizResult,
   MistakeCard,
   MistakeDifficulty,
@@ -27,6 +28,11 @@ import {
   QuestionPaceTimerCard,
   StudyBooksPanel,
 } from './StudentPowerTools';
+import {
+  ExamMorningBioPlanCard,
+  SolutionOrderStrategyCard,
+  TopicCoolingRadarCard,
+} from './StudentGrowthExtras';
 
 interface StudentExamsPageProps {
   profile: UserProfile;
@@ -41,6 +47,7 @@ interface StudentExamsPageProps {
     branchSubject?: string | null;
     durationMin?: number | null;
     totalQuestions?: number | null;
+    cozumSirasi?: string[];
   }) => void;
   onDeleteTrialExam: (examId: string) => void;
   onBoostSubjectBlock: (
@@ -94,20 +101,24 @@ export function StudentExamsPage({
 
       <GlassPanelTransition key={`exams-${examsTab}`}>
         {examsTab === 'tracking' ? (
-          <TrialExamsSection
-            exams={academicState.trialExams}
-            mistakeCards={academicState.mistakeCards}
-            curriculumStatus={academicState.curriculumStatus}
-            sinifDuzeyi={profile.sinifDuzeyi}
-            hedefSinav={profile.hedefSinav}
-            userUid={profile.uid}
-            hedefNet={academicState.hedefNet}
-            onUpdateTargetNet={onUpdateTargetNet}
-            onAddExam={onAddTrialExam}
-            onDeleteExam={onDeleteTrialExam}
-            onBoostSubjectBlock={onBoostSubjectBlock}
-            onUpdateCurriculumStatus={onUpdateCurriculumStatus}
-          />
+          <div className="space-y-6">
+            <TrialExamsSection
+              exams={academicState.trialExams}
+              mistakeCards={academicState.mistakeCards}
+              curriculumStatus={academicState.curriculumStatus}
+              sinifDuzeyi={profile.sinifDuzeyi}
+              hedefSinav={profile.hedefSinav}
+              userUid={profile.uid}
+              hedefNet={academicState.hedefNet}
+              onUpdateTargetNet={onUpdateTargetNet}
+              onAddExam={onAddTrialExam}
+              onDeleteExam={onDeleteTrialExam}
+              onBoostSubjectBlock={onBoostSubjectBlock}
+              onUpdateCurriculumStatus={onUpdateCurriculumStatus}
+            />
+            <SolutionOrderStrategyCard exams={academicState.trialExams} />
+            <ExamMorningBioPlanCard targetExam={profile.hedefSinav} />
+          </div>
         ) : (
           <div className="space-y-6">
             <OpticalExamPanel
@@ -153,6 +164,7 @@ export function StudentExamsPage({
 interface StudentReviewPageProps {
   profile: UserProfile;
   academicState: AcademicToolkitState;
+  sessions?: FocusSession[];
   hasActiveAiProvider: boolean;
   initialSubTab?: 'mistakes' | 'curriculum' | 'flashcards' | 'books' | 'notes';
   onAddMistakeCard: (input: {
@@ -193,6 +205,7 @@ interface StudentReviewPageProps {
 export function StudentReviewPage({
   profile,
   academicState,
+  sessions = [],
   hasActiveAiProvider,
   initialSubTab = 'mistakes',
   onAddMistakeCard,
@@ -270,13 +283,33 @@ export function StudentReviewPage({
               onBoostSubjectBlock={onBoostSubjectBlock}
             />
           ) : subTab === 'curriculum' ? (
-            <CurriculumProgressSection
-              statusMap={academicState.curriculumStatus}
-              sinifDuzeyi={profile.sinifDuzeyi}
-              hedefSinav={profile.hedefSinav}
-              onUpdateStatus={onUpdateCurriculumStatus}
-              onAddTopicBlock={onAddTopicBlock}
-            />
+            <div className="space-y-6">
+              <TopicCoolingRadarCard
+                userUid={profile.uid}
+                curriculumStatus={academicState.curriculumStatus}
+                sessions={sessions}
+                mistakeCards={academicState.mistakeCards}
+                sinifDuzeyi={profile.sinifDuzeyi}
+                hedefSinav={profile.hedefSinav}
+                onAddFreshnessBlock={async (dersAdi, konu, sureDk) => {
+                  if (onBoostSubjectBlock) {
+                    await onBoostSubjectBlock(dersAdi, {
+                      konuNotu: `${konu} · Tazelik tekrarı`,
+                      sureDk,
+                    });
+                  } else {
+                    await onAddTopicBlock(dersAdi, konu);
+                  }
+                }}
+              />
+              <CurriculumProgressSection
+                statusMap={academicState.curriculumStatus}
+                sinifDuzeyi={profile.sinifDuzeyi}
+                hedefSinav={profile.hedefSinav}
+                onUpdateStatus={onUpdateCurriculumStatus}
+                onAddTopicBlock={onAddTopicBlock}
+              />
+            </div>
           ) : subTab === 'flashcards' ? (
             <FlashcardsPanel
               userUid={profile.uid}

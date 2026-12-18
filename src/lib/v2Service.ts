@@ -1481,3 +1481,45 @@ export async function syncThemeModeToSupabase(_themeMode: 'light' | 'dark' | 'ol
 export async function awardXpToSupabaseProfile(_deltaXp: number, _reason: string): Promise<void> {
   // XP defteri awardUserXp -> /api/v2/family-state üzerinden senkronize edilir.
 }
+
+export async function callFeynmanEvaluateAi(params: {
+  subject: string;
+  topic?: string | null;
+  summaryText: string;
+}): Promise<import('../types/timecoach').FeynmanEvaluationResult & { warning?: string }> {
+  const safeTopic = params.topic ?? '';
+  const { evaluateFeynmanSummaryHeuristic } = await import('../utils/purposeFeatures');
+  const fallback = evaluateFeynmanSummaryHeuristic({
+    subject: params.subject,
+    topic: safeTopic,
+    summaryText: params.summaryText,
+  });
+  try {
+    const authHeader = await getOptionalSupabaseBearerHeader();
+    const res = await fetch('/api/v2/feynman-evaluate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeader },
+      body: JSON.stringify({ ...params, topic: safeTopic }),
+    });
+    if (!res.ok) return fallback;
+    const json = await res.json();
+    if (json && typeof json.clarityScore === 'number') {
+      return {
+        subject: params.subject,
+        topic: safeTopic,
+        clarityScore: json.clarityScore,
+        strengths: String(json.strengths ?? fallback.strengths),
+        missingHint: String(json.missingHint ?? fallback.missingHint),
+        encouragement: String(json.encouragement ?? fallback.encouragement),
+        xpAwarded: typeof json.xpAwarded === 'number' ? json.xpAwarded : fallback.xpAwarded,
+        source: json.source === 'ai' ? 'ai' : 'heuristic',
+        modelUsed: typeof json.modelUsed === 'string' ? json.modelUsed : undefined,
+        warning: typeof json.warning === 'string' ? json.warning : undefined,
+      };
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+

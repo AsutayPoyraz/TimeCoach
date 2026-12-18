@@ -56,6 +56,12 @@ import {
   gradeInteractiveQuizAttempt,
 } from '../utils/coachingSuite2';
 import { formatDateTime24h, formatTime24h } from '../utils/timeFormat';
+import {
+  ASSIGNMENT_DURATION_OPTIONS,
+  computeAssignmentDurationReality,
+  readAssignmentDurationFeedback,
+  recordAssignmentDurationFeedback,
+} from '../utils/focusCoachingSuite3';
 import { isValidYmdDate, toYmdLocal } from '../utils/academicFeatures';
 import {
   buildClassAssignmentMatrix,
@@ -2958,6 +2964,42 @@ export function ClassGroupsView({
                                     )}
                                     {submittingOdevId === odev.odevId ? 'Gönderiliyor...' : 'Yanıtı Gönder'}
                                   </GlassActionButton>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                                  <span>Bu ödev kaç dakika sürdü?</span>
+                                  {ASSIGNMENT_DURATION_OPTIONS.map((mins) => {
+                                    const allFb = readAssignmentDurationFeedback();
+                                    const savedMin = allFb[String(odev.odevId)]?.['self'];
+                                    const selected = savedMin === mins;
+                                    return (
+                                      <button
+                                        key={mins}
+                                        type="button"
+                                        onClick={() => {
+                                          recordAssignmentDurationFeedback(odev.odevId, 'self', mins);
+                                          setLocalError(null);
+                                          setAnswerTextByOdev((prev) => ({ ...prev }));
+                                        }}
+                                        className={`rounded-md border px-2 py-0.5 font-mono-tabular transition-colors ${
+                                          selected
+                                            ? 'border-sky-500 bg-sky-600 text-white'
+                                            : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-300'
+                                        }`}
+                                      >
+                                        {mins} dk
+                                      </button>
+                                    );
+                                  })}
+                                  {(() => {
+                                    const map = readAssignmentDurationFeedback()[String(odev.odevId)] ?? {};
+                                    const reality = computeAssignmentDurationReality(Object.values(map));
+                                    if (reality.verdict === 'empty') return null;
+                                    return (
+                                      <span className="ml-auto font-medium text-sky-700 dark:text-sky-300">
+                                        {reality.message}
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                               </div>
                             </>

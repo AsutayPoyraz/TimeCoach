@@ -4643,6 +4643,7 @@ export function useTimeCoach() {
       branchSubject?: string | null;
       durationMin?: number | null;
       totalQuestions?: number | null;
+      cozumSirasi?: string[];
     }) => {
       const record = buildTrialExamRecord({
         id: `exam-${Date.now()}`,
@@ -4654,6 +4655,7 @@ export function useTimeCoach() {
         branchSubject: input.branchSubject,
         durationMin: input.durationMin,
         totalQuestions: input.totalQuestions,
+        cozumSirasi: input.cozumSirasi,
       });
       persistAcademicState((prev) => ({
         ...prev,

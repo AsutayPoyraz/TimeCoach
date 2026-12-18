@@ -239,6 +239,7 @@ export interface ParentStudentSummary {
   recentReflections?: FocusSelfReflection[];
   celebratedMilestoneIds?: string[];
   distractionEvents?: DistractionTelemetryEvent[];
+  quietSignals?: StudentQuietSignal[];
   haftalikBloklar: Array<{
     blockId: number;
     dersAdi: string;
@@ -596,6 +597,7 @@ export interface TrialExamRecord {
   branchSubject?: string | null;
   durationMin?: number | null;
   totalQuestions?: number | null;
+  cozumSirasi?: string[];
 }
 
 export type MistakeReason =
@@ -1108,3 +1110,190 @@ export interface TimeOfDayDistractionAnalysis {
   totalDistractionEvents: number;
   calmSummaryText: string;
 }
+
+// Amaç odaklı özellik tipleri (biyolojik ritim, Feynman, yumuşak gün, sessiz sinyal, portfolyo, akran ikilisi, kök neden radarı, çevrimdışı kuyruk)
+export interface BiologicalRhythmSlot {
+  startHour: number;
+  label: string;
+  sessionsCount: number;
+  focusedMinutes: number;
+  warningsCount: number;
+  earlyStopCount: number;
+  efficiencyScore: number;
+}
+
+export interface BiologicalRhythmCalibrationMove {
+  blockId: number;
+  dersAdi: string;
+  konuNotu: string;
+  fromIso: string;
+  toIso: string;
+  fromLabel: string;
+  toLabel: string;
+  reason: string;
+}
+
+export interface BiologicalRhythmProfile {
+  unlocked: boolean;
+  totalSessionsAnalyzed: number;
+  peakWindowLabel: string;
+  peakHours: number[];
+  riskWindowLabel: string | null;
+  riskHours: number[];
+  slots: BiologicalRhythmSlot[];
+  recommendedMoves: BiologicalRhythmCalibrationMove[];
+  summaryText: string;
+}
+
+export interface FeynmanEvaluationResult {
+  subject: string;
+  topic: string;
+  clarityScore: number;
+  strengths: string;
+  missingHint: string;
+  encouragement: string;
+  xpAwarded: number;
+  source: 'ai' | 'heuristic';
+  modelUsed?: string;
+}
+
+export interface SoftDayBlockUpdate {
+  blockId: number;
+  dersAdi: string;
+  konuNotu: string;
+  action: 'compressed' | 'shifted';
+  oldStartIso: string;
+  newStartIso: string;
+  oldDurationMin: number;
+  newDurationMin: number;
+  reason: string;
+}
+
+export interface SoftDayPlanResult {
+  dateKey: string;
+  affectedCount: number;
+  originalTotalMin: number;
+  newTodayMin: number;
+  shiftedOutMin: number;
+  updates: SoftDayBlockUpdate[];
+  summaryText: string;
+}
+
+export interface ExamCountdownCapsule {
+  exam: ExamCalendarEvent;
+  hoursRemaining: number;
+  daysRemaining: number;
+  isWithin48Hours: boolean;
+  cards: MistakeCard[];
+  recommendedDurationMin: number;
+  suggestedTitle: string;
+  checklistSummary: string;
+}
+
+export type StudentQuietSignalType =
+  | 'yorgunum_masadayim'
+  | 'sinava_odaklandim'
+  | 'kisa_mola'
+  | 'destek_lutfen';
+
+export interface StudentQuietSignal {
+  id: string;
+  studentUserId: number;
+  studentName: string;
+  type: StudentQuietSignalType;
+  label: string;
+  note?: string | null;
+  createdAt: string;
+  parentAckText?: string | null;
+  parentAckAt?: string | null;
+}
+
+export interface MonthlyPortfolioReport {
+  rangeMonths: 1 | 3;
+  rangeLabel: string;
+  studentName: string;
+  targetExam: string;
+  totalFocusedMinutes: number;
+  completedBlocks: number;
+  plannedBlocks: number;
+  consistencyPct: number;
+  firstNet: number | null;
+  latestNet: number | null;
+  netDelta: number | null;
+  totalMistakeCards: number;
+  masteredMistakeCards: number;
+  mistakeClosurePct: number;
+  topSubject: string | null;
+  narrativeHighlights: string[];
+  generatedAt: string;
+}
+
+export interface SilentStudyPairRecommendation {
+  id: string;
+  grupId: number;
+  grupAdi: string;
+  dersAdi: string;
+  konu: string;
+  studentIds: number[];
+  studentNames: string[];
+  recommendedDurationMin: number;
+  reason: string;
+}
+
+export interface SilentStudyPairRecord {
+  id: string;
+  grupId: number;
+  grupAdi: string;
+  dersAdi: string;
+  konu: string;
+  odaId?: number | null;
+  odaAdi?: string;
+  roomCode?: string | null;
+  davetKodu?: string | null;
+  studentIds: number[];
+  studentNames: string[];
+  recommendedDurationMin?: number;
+  durationMin?: number;
+  createdByName?: string;
+  createdAt: string;
+}
+
+export interface MistakeRootCauseSubjectStat {
+  dersAdi: string;
+  totalCards: number;
+  dueCards: number;
+  counts: Record<MistakeReason, number>;
+  dominantReason: MistakeReason;
+  dominantReasonLabel: string;
+  dominantPct: number;
+  prescription: string;
+  recommendedActionLabel: string;
+  recommendedDurationMin: number;
+}
+
+export interface MistakeRootCauseRadar {
+  totalCards: number;
+  globalDominantReason: MistakeReason | null;
+  globalDominantLabel: string;
+  globalDominantPct: number;
+  subjects: MistakeRootCauseSubjectStat[];
+}
+
+export type OfflineMutationKind =
+  | 'complete_session'
+  | 'add_mistake'
+  | 'review_sm2'
+  | 'focus_session_complete'
+  | 'mistake_card_add'
+  | 'mistake_card_review';
+
+export interface OfflineSyncMutation {
+  id: string;
+  idempotencyKey: string;
+  kind: OfflineMutationKind;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  retryCount: number;
+  lastError: string | null;
+}
+

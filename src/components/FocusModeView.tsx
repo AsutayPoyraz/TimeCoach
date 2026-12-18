@@ -3,7 +3,7 @@
 // C1 (Odak modunda canlı AI Koç: Metin, Kamera, PDF, Sesli STT/TTS) +
 // D2 (Akıllı Mola kilidi) + D3 (Odak sesleri: Yağmur, Kafe, Sınav Ortamı).
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -43,6 +43,12 @@ import type {
   UserProfile,
 } from '../types/timecoach';
 import { buildPreFocusMistakeTip } from '../utils/coachingSuite2';
+import {
+  FOCUS_PREP_RITUAL_ITEMS,
+  appendFocusRitualLog,
+  computeRitualImpactStats,
+  readFocusRitualLog,
+} from '../utils/focusCoachingSuite3';
 import { buildReflectionSummaryStats } from '../utils/roleEnhancements';
 import { FocusMiniNotesDrawer } from './StudentPowerTools';
 import {
@@ -183,6 +189,10 @@ export function FocusModeView({
   const [remainingSeconds, setRemainingSeconds] = useState(targetSeconds);
   const [isRunning, setIsRunning] = useState(false);
   const [distractionCount, setDistractionCount] = useState(0);
+  const [ritualChecked, setRitualChecked] = useState<string[]>([]);
+  const [ritualLogs, setRitualLogs] = useState(() => readFocusRitualLog(profile.uid));
+  const ritualStats = useMemo(() => computeRitualImpactStats(ritualLogs), [ritualLogs]);
+  const ritualAllDone = ritualChecked.length === FOCUS_PREP_RITUAL_ITEMS.length;
   const [warnings, setWarnings] = useState<WarningEvent[]>([]);
   const [simulatedUrl, setSimulatedUrl] = useState('');
   const [urlValidationError, setUrlValidationError] = useState<string | null>(null);
@@ -1196,6 +1206,67 @@ export function FocusModeView({
                     </div>
                   );
                 })()}
+
+                {/* Odak Öncesi 20 Saniyelik Hazırlık Ritüeli */}
+                {!isRunning && (
+                  <div
+                    data-testid="focus-prep-ritual-card"
+                    className="mt-4 rounded-xl border border-sky-200/80 bg-sky-50/55 px-4 py-3.5 text-left dark:border-sky-500/30 dark:bg-sky-950/20"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-sky-950 dark:text-sky-100">
+                        Odak Öncesi 20 sn Hazırlık Ritüeli ({ritualChecked.length}/{FOCUS_PREP_RITUAL_ITEMS.length})
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = appendFocusRitualLog(profile.uid, {
+                            dateIso: new Date().toISOString(),
+                            completedAll: ritualAllDone,
+                            checkedCount: ritualChecked.length,
+                            distractionCount,
+                          });
+                          setRitualLogs(next);
+                        }}
+                        className="text-[11px] font-semibold text-sky-700 hover:underline dark:text-sky-300"
+                      >
+                        Ritüeli Kaydet
+                      </button>
+                    </div>
+                    <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {FOCUS_PREP_RITUAL_ITEMS.map((item) => {
+                        const checked = ritualChecked.includes(item.id);
+                        return (
+                          <label
+                            key={item.id}
+                            className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors ${
+                              checked
+                                ? 'border-emerald-300 bg-emerald-50/80 text-emerald-950 dark:border-emerald-500/40 dark:bg-emerald-950/35 dark:text-emerald-100'
+                                : 'border-slate-200/80 bg-white/70 text-slate-700 dark:border-[#1f2633] dark:bg-[#07090d] dark:text-slate-300'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setRitualChecked((prev) =>
+                                  prev.includes(item.id)
+                                    ? prev.filter((id) => id !== item.id)
+                                    : [...prev, item.id]
+                                )
+                              }
+                              className="h-3.5 w-3.5 accent-emerald-600"
+                            />
+                            <span>{item.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <p className="mt-2 text-[11px] text-slate-600 dark:text-slate-400">
+                      {ritualStats.message}
+                    </p>
+                  </div>
+                )}
 
                 {/* Sayaç ekranı */}
                 <div className="py-8 text-center">

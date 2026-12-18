@@ -10,6 +10,7 @@ import {
   CalendarClock,
   CheckCircle2,
   ChevronDown,
+  Compass,
   Download,
   FileText,
   GripVertical,
@@ -100,6 +101,8 @@ import {
   useReducedMotionPref,
 } from './GlassMotionControls';
 import { TimePicker24h } from './TimePicker24h';
+import { ZenTodayMode } from './ZenTodayMode';
+import { StudentHomePeaceStrip } from './FamilyAndTeacherExtras';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { ExamScheduleScannerModal } from './ExamScheduleScannerModal';
 import { RescueWeekBanner } from './RescueWeekBanner';
@@ -265,6 +268,7 @@ export function WeeklyPlannerView({
   const [isApplyingAutopilot, setIsApplyingAutopilot] = useState(false);
   const [recommendedMolaDk, setRecommendedMolaDk] = useState<number | null>(null);
   const [showExamScannerModal, setShowExamScannerModal] = useState(false);
+  const [showZenToday, setShowZenToday] = useState(false);
   const [microStartBlock, setMicroStartBlock] = useState<StudyBlock | null>(null);
   const [rescueDismissed, setRescueDismissed] = useState(false);
   const [isLoadingRescue, setIsLoadingRescue] = useState(false);
@@ -1241,6 +1245,7 @@ export function WeeklyPlannerView({
             Haftalık Çalışma Programı
           </h1>
         </div>
+        <StudentHomePeaceStrip studentKey={String(profile.id || profile.uid)} />
 
         <div className="flex flex-wrap items-center gap-2.5 print:hidden">
           <div ref={exportMenuRef} className="relative">
@@ -1495,6 +1500,16 @@ export function WeeklyPlannerView({
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             Tek Blok Ekle
+          </GlassActionButton>
+
+          <GlassActionButton
+            variant="secondary"
+            size="md"
+            data-testid="open-zen-today-btn"
+            onClick={() => setShowZenToday(true)}
+          >
+            <Compass className="h-4 w-4" aria-hidden="true" />
+            Sadece Bugün
           </GlassActionButton>
 
           <GlassActionButton
@@ -3807,6 +3822,17 @@ export function WeeklyPlannerView({
           </div>
         </div>
       )}
+      <ZenTodayMode
+        isOpen={showZenToday}
+        onClose={() => setShowZenToday(false)}
+        studentName={profile.adSoyad}
+        blocks={blocks}
+        sessions={sessions}
+        onStartFocusBlock={(blockId) => {
+          const found = blocks.find((b) => b.blockId === blockId);
+          if (found) onStartFocus(found);
+        }}
+      />
     </div>
   );
 }

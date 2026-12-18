@@ -55,6 +55,7 @@ import type {
 } from '../types/timecoach';
 import { toYmdLocal } from '../utils/academicFeatures';
 import { buildParentTimeOfDayDistractionAnalysis } from '../utils/coachingSuite2';
+import { HomePeaceBoundaryCard, ParentWeeklyMirrorCard } from './FamilyAndTeacherExtras';
 import { resolveEffectiveWeeklyGoal } from '../utils/crossRoleSync';
 import {
   buildParentPrintableReportHtml,
@@ -749,6 +750,11 @@ export function ParentDashboardView({
                 }))}
                 sessions={[]}
               />
+              <HomePeaceBoundaryCard
+                studentKey={String(activeStudent.ogrenciUserId)}
+                studentName={activeStudent.adSoyad}
+              />
+              <ParentWeeklyMirrorCard parentUid={profile.uid} />
             </div>
           )}
         </>

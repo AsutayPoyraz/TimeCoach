@@ -30,12 +30,12 @@ interface ClassMasteryHeatmapProps {
 
 function getScoreBadgeClasses(score: number): string {
   if (score < 40) {
-    return 'border-red-300 bg-red-100/85 text-red-950 hover:bg-red-200/80 dark:border-red-500/40 dark:bg-red-950/45 dark:text-red-200 dark:hover:bg-red-950/70';
+    return 'tc-heatmap-low border-red-300 bg-red-100/85 text-red-950 hover:bg-red-200/80 dark:border-red-500/40 dark:bg-red-950/45 dark:text-red-200 dark:hover:bg-red-950/70';
   }
   if (score < 75) {
-    return 'border-amber-300 bg-amber-100/80 text-amber-950 hover:bg-amber-200/80 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/65';
+    return 'tc-heatmap-mid border-amber-300 bg-amber-100/80 text-amber-950 hover:bg-amber-200/80 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/65';
   }
-  return 'border-emerald-300 bg-emerald-100/75 text-emerald-950 hover:bg-emerald-200/75 dark:border-emerald-500/35 dark:bg-emerald-950/35 dark:text-emerald-200 dark:hover:bg-emerald-950/60';
+  return 'tc-heatmap-high border-emerald-300 bg-emerald-100/75 text-emerald-950 hover:bg-emerald-200/75 dark:border-emerald-500/35 dark:bg-emerald-950/35 dark:text-emerald-200 dark:hover:bg-emerald-950/60';
 }
 
 export function ClassMasteryHeatmap({
@@ -100,13 +100,13 @@ export function ClassMasteryHeatmap({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-          <span className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-100 px-2 py-0.5 text-red-900 dark:border-red-500/40 dark:bg-red-950/50 dark:text-red-200">
+          <span className="tc-heatmap-low inline-flex items-center gap-1 rounded border border-red-300 bg-red-100 px-2 py-0.5 text-red-900 dark:border-red-500/40 dark:bg-red-950/50 dark:text-red-200">
             &lt; %40 Kritik
           </span>
-          <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-2 py-0.5 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200">
+          <span className="tc-heatmap-mid inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100 px-2 py-0.5 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200">
             %40–74 Gelişim
           </span>
-          <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/40 dark:text-emerald-200">
+          <span className="tc-heatmap-high inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/40 dark:text-emerald-200">
             ≥ %75 Hakim
           </span>
         </div>

@@ -73,6 +73,58 @@
     border-color: rgba(125, 211, 252, 0.48);
   }
 
+  html.dyslexia-font body,
+  html.dyslexia-font .font-display,
+  html.dyslexia-font p,
+  html.dyslexia-font span,
+  html.dyslexia-font button,
+  html.dyslexia-font input,
+  html.dyslexia-font textarea,
+  html.dyslexia-font select {
+    font-family: "Atkinson Hyperlegible", "Verdana", "Segoe UI", system-ui, sans-serif;
+    letter-spacing: 0.025em;
+    word-spacing: 0.08em;
+  }
+
+  html.wide-reading p,
+  html.wide-reading li,
+  html.wide-reading td,
+  html.wide-reading label {
+    line-height: 1.85;
+    letter-spacing: 0.015em;
+  }
+
+  html.colorblind-safe .tc-heatmap-low {
+    background-color: #fed7aa !important;
+    border-color: #ea580c !important;
+    color: #431407 !important;
+  }
+  html.colorblind-safe.dark .tc-heatmap-low {
+    background-color: rgba(154, 52, 18, 0.48) !important;
+    border-color: rgba(251, 146, 60, 0.72) !important;
+    color: #ffedd5 !important;
+  }
+  html.colorblind-safe .tc-heatmap-mid {
+    background-color: #fef08a !important;
+    border-color: #ca8a04 !important;
+    color: #422006 !important;
+  }
+  html.colorblind-safe.dark .tc-heatmap-mid {
+    background-color: rgba(133, 77, 14, 0.45) !important;
+    border-color: rgba(250, 204, 21, 0.65) !important;
+    color: #fef9c3 !important;
+  }
+  html.colorblind-safe .tc-heatmap-high {
+    background-color: #bae6fd !important;
+    border-color: #0284c7 !important;
+    color: #082f49 !important;
+  }
+  html.colorblind-safe.dark .tc-heatmap-high {
+    background-color: rgba(7, 89, 133, 0.5) !important;
+    border-color: rgba(56, 189, 248, 0.72) !important;
+    color: #e0f2fe !important;
+  }
+
   body {
     font-family: var(--font-body);
     background-color: var(--tc-bg);

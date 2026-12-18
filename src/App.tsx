@@ -1062,6 +1062,7 @@ function AppContent() {
                 <StudentReviewPage
                   profile={profile}
                   academicState={academicState}
+                  sessions={sessions}
                   hasActiveAiProvider={Boolean(activeAiConnection)}
                   initialSubTab={reviewInitialTab}
                   onAddMistakeCard={addMistakeCard}

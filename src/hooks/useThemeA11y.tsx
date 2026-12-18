@@ -29,6 +29,12 @@ interface ThemeA11yContextValue {
   setGridOpacity: (value: number) => void;
   boxGlassOpacity: number;
   setBoxGlassOpacity: (value: number) => void;
+  dyslexiaFont: boolean;
+  setDyslexiaFont: (value: boolean) => void;
+  wideReading: boolean;
+  setWideReading: (value: boolean) => void;
+  colorblindSafe: boolean;
+  setColorblindSafe: (value: boolean) => void;
 }
 
 const ThemeA11yContext = createContext<ThemeA11yContextValue | null>(null);
@@ -67,6 +73,27 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
   const [highContrast, setHighContrast] = useState(false);
   const [largeText, setLargeText] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
+  const [dyslexiaFont, setDyslexiaFont] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('timecoach_a11y_dyslexia') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [wideReading, setWideReading] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('timecoach_a11y_wide_reading') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [colorblindSafe, setColorblindSafe] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('timecoach_a11y_colorblind') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [gridOpacity, setGridOpacity] = useState<number>(() => {
     try {
       const saved = window.localStorage.getItem('timecoach_grid_opacity');
@@ -94,6 +121,9 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
     root.classList.toggle('high-contrast', highContrast);
     root.classList.toggle('font-scale-lg', largeText);
     root.classList.toggle('reduce-motion', reduceMotion);
+    root.classList.toggle('dyslexia-font', dyslexiaFont);
+    root.classList.toggle('wide-reading', wideReading);
+    root.classList.toggle('colorblind-safe', colorblindSafe);
 
     const { pct, darkAlpha, lightAlpha } = computeGridAlpha(gridOpacity);
     root.style.setProperty('--tc-grid-alpha-dark', String(isOled ? Math.min(0.02, darkAlpha) : darkAlpha));
@@ -117,10 +147,25 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
       window.localStorage.setItem('timecoach_theme_dark', String(isDark));
       window.localStorage.setItem('timecoach_grid_opacity', String(pct));
       window.localStorage.setItem('timecoach_box_glass_opacity', String(boxGlass.pct));
+      window.localStorage.setItem('timecoach_a11y_dyslexia', String(dyslexiaFont));
+      window.localStorage.setItem('timecoach_a11y_wide_reading', String(wideReading));
+      window.localStorage.setItem('timecoach_a11y_colorblind', String(colorblindSafe));
     } catch {
       // yoksay
     }
-  }, [themeMode, isDark, isOled, highContrast, largeText, reduceMotion, gridOpacity, boxGlassOpacity]);
+  }, [
+    themeMode,
+    isDark,
+    isOled,
+    highContrast,
+    largeText,
+    reduceMotion,
+    dyslexiaFont,
+    wideReading,
+    colorblindSafe,
+    gridOpacity,
+    boxGlassOpacity,
+  ]);
 
   return (
     <ThemeA11yContext.Provider
@@ -140,6 +185,12 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
         setGridOpacity,
         boxGlassOpacity,
         setBoxGlassOpacity,
+        dyslexiaFont,
+        setDyslexiaFont,
+        wideReading,
+        setWideReading,
+        colorblindSafe,
+        setColorblindSafe,
       }}
     >
       {children}

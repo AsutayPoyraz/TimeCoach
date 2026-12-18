@@ -298,6 +298,7 @@ export function buildTrialExamRecord(params: {
   branchSubject?: string | null;
   durationMin?: number | null;
   totalQuestions?: number | null;
+  cozumSirasi?: string[];
 }): TrialExamRecord {
   const dersSonuclari: TrialExamSubjectScore[] = params.rows
     .filter((r) => r.dersAdi.trim().length > 0)
@@ -332,6 +333,9 @@ export function buildTrialExamRecord(params: {
       : {}),
     ...(typeof params.totalQuestions === 'number' && params.totalQuestions > 0
       ? { totalQuestions: Math.round(params.totalQuestions) }
+      : {}),
+    ...(Array.isArray(params.cozumSirasi) && params.cozumSirasi.length >= 2
+      ? { cozumSirasi: params.cozumSirasi.map((s) => s.trim()).filter(Boolean) }
       : {}),
   };
 }

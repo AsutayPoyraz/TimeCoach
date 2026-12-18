@@ -27,7 +27,12 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { FocusRoomDetail, ParentGoalContract, UserProfile } from '../types/timecoach';
+import type {
+  FocusRoomDetail,
+  ParentGoalContract,
+  SilentStudyPairRecord,
+  UserProfile,
+} from '../types/timecoach';
 import { supabase } from '../lib/supabase';
 import { getWeeklyXpLeague } from '../lib/v2Service';
 import { useThemeA11y } from '../hooks/useThemeA11y';
@@ -47,6 +52,7 @@ interface FocusRoomsViewProps {
   profile: UserProfile;
   xpTotal?: number;
   rooms: FocusRoomDetail[];
+  silentPairs?: SilentStudyPairRecord[];
   goalContract?: ParentGoalContract | null;
   totalFocusedMinutes?: number;
   onCreateRoom: (odaAdi: string) => Promise<FocusRoomDetail | null>;
@@ -77,6 +83,7 @@ export function FocusRoomsView({
   profile,
   xpTotal = 140,
   rooms,
+  silentPairs = [],
   goalContract = null,
   totalFocusedMinutes = 0,
   onCreateRoom,
@@ -338,6 +345,14 @@ export function FocusRoomsView({
     activeRoom?.members.filter((m) => m.onayDurumu === 'onaylandi') ?? [];
   const myMember = activeRoom?.members.find((m) => m.userId === profile.id);
 
+  const mySilentPairs = silentPairs.filter(
+    (p) =>
+      p.studentIds.includes(profile.id) ||
+      p.studentNames.some(
+        (n) => n.toLocaleLowerCase('tr-TR') === profile.adSoyad.toLocaleLowerCase('tr-TR')
+      )
+  );
+
   return (
     <div className="space-y-6">
       <ContractRewardBar
@@ -346,6 +361,55 @@ export function FocusRoomsView({
         gunlukHedefDk={profile.gunlukHedefDk}
         compact
       />
+
+      {mySilentPairs.length > 0 && (
+        <section
+          aria-label="Öğretmen atamalı sessiz çalışma ikilisi"
+          data-testid="student-silent-pair-banner"
+          className="tc-glass-panel rounded-2xl border border-sky-300/80 p-5 space-y-3 dark:border-sky-500/35"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="inline-flex items-center gap-2 font-display text-sm font-bold text-slate-900 dark:text-white">
+              <VolumeX className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+              Öğretmen Atamalı Sessiz Çalışma İkilin
+            </h2>
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              Sohbet kapalı · Ortak Pomodoro odası
+            </span>
+          </div>
+          <div className="space-y-2">
+            {mySilentPairs.map((pair) => (
+              <div
+                key={pair.id}
+                className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/85 px-4 py-3 sm:flex-row sm:items-center sm:justify-between dark:border-[#1f2633] dark:bg-[#07090d]"
+              >
+                <div className="space-y-0.5 text-xs">
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    {pair.dersAdi} · {pair.konu}
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-300">
+                    Eşleşme: {pair.studentNames.join(' & ')} · {pair.durationMin} dk · Oda Kodu:{' '}
+                    <span className="font-mono-tabular font-bold">{pair.roomCode}</span>
+                  </p>
+                </div>
+                <GlassActionButton
+                  type="button"
+                  variant="sky"
+                  size="sm"
+                  disabled={!pair.roomCode}
+                  data-testid={`join-silent-pair-btn-${pair.id}`}
+                  onClick={() => {
+                    if (pair.roomCode) void onJoinRoom(pair.roomCode);
+                  }}
+                >
+                  <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                  Sessiz İkili Odasına Katıl
+                </GlassActionButton>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Oda Kur / Davet Kodu ile Katıl */}
       <div className="grid gap-4 lg:grid-cols-2">

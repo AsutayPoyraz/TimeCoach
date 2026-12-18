@@ -11,6 +11,7 @@ import {
   CalendarPlus,
   CheckCircle2,
   FileUp,
+  Headphones,
   Layers,
   Loader2,
   Plus,
@@ -69,6 +70,8 @@ import { callTwinQuestionAi, uploadMistakeImageToStorage } from '../lib/v2Servic
 import { RecallQualityButtons, SpacedRepetitionQueue } from './SpacedRepetitionQueue';
 import { TwinQuestionQuizModal } from './TwinQuestionQuizModal';
 import { ExamTempoSimulator } from './ExamTempoSimulator';
+import { AudioReviewPlayerModal } from './AudioReviewPlayerModal';
+import { SOLUTION_ORDER_PRESETS } from '../utils/focusCoachingSuite3';
 
 interface TrialExamsSectionProps {
   exams: TrialExamRecord[];
@@ -88,6 +91,7 @@ interface TrialExamsSectionProps {
     branchSubject?: string | null;
     durationMin?: number | null;
     totalQuestions?: number | null;
+    cozumSirasi?: string[];
   }) => void;
   onDeleteExam: (examId: string) => void;
   onBoostSubjectBlock: (
@@ -124,6 +128,7 @@ export function TrialExamsSection({
   const [isBranchExam, setIsBranchExam] = useState(false);
   const [branchSubject, setBranchSubject] = useState('Matematik');
   const [durationMinInput, setDurationMinInput] = useState('45');
+  const [solutionOrderId, setSolutionOrderId] = useState<string>('');
   const [tarih, setTarih] = useState(() => toYmdLocal(new Date()));
   const [rows, setRows] = useState<
     Array<{ dersAdi: string; dogru: number; yanlis: number; bos: number }>
@@ -333,6 +338,7 @@ export function TrialExamsSection({
             ? Math.round(parsedDuration)
             : null,
         totalQuestions: totalQ > 0 ? totalQ : null,
+        cozumSirasi: SOLUTION_ORDER_PRESETS.find((p) => p.id === solutionOrderId)?.order,
       });
       setSinavAdi('');
       setShowForm(false);
@@ -1120,6 +1126,26 @@ export function TrialExamsSection({
                     className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
                   />
                 </div>
+                {!isBranchExam && (
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="exam-solution-order" className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      Çözüm Sırası:
+                    </label>
+                    <select
+                      id="exam-solution-order"
+                      value={solutionOrderId}
+                      onChange={(e) => setSolutionOrderId(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-100"
+                    >
+                      <option value="">Belirtme</option>
+                      {SOLUTION_ORDER_PRESETS.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1537,6 +1563,7 @@ export function MistakeBoxSection({
 }: MistakeBoxSectionProps) {
   const [showForm, setShowForm] = useState(false);
   const [showTempoModal, setShowTempoModal] = useState(false);
+  const [showAudioReview, setShowAudioReview] = useState(false);
   const [dersAdi, setDersAdi] = useState('Matematik');
   const [konu, setKonu] = useState('');
   const [hataNedeni, setHataNedeni] = useState<MistakeReason>('dikkat_hatasi');
@@ -1744,6 +1771,15 @@ export function MistakeBoxSection({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <GlassActionButton
+            variant="secondary"
+            size="md"
+            data-testid="open-audio-review-btn"
+            onClick={() => setShowAudioReview(true)}
+          >
+            <Headphones className="h-4 w-4" aria-hidden="true" />
+            Sesli Tekrar
+          </GlassActionButton>
           <GlassActionButton
             variant="sky"
             size="md"
@@ -2209,6 +2245,12 @@ export function MistakeBoxSection({
           onClose={() => setActiveQuizCard(null)}
         />
       )}
+
+      <AudioReviewPlayerModal
+        isOpen={showAudioReview}
+        onClose={() => setShowAudioReview(false)}
+        mistakeCards={cards}
+      />
 
       {showTempoModal &&
         typeof document !== 'undefined' &&

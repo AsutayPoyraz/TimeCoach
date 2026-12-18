@@ -104,6 +104,12 @@ export function ThemeA11yControls({
     setGridOpacity,
     boxGlassOpacity,
     setBoxGlassOpacity,
+    dyslexiaFont,
+    setDyslexiaFont,
+    wideReading,
+    setWideReading,
+    colorblindSafe,
+    setColorblindSafe,
   } = useThemeA11y();
 
   const reduceMotionPref = useReducedMotionPref();
@@ -376,6 +382,27 @@ export function ThemeA11yControls({
                     isDark={isDark}
                     isOled={isOled}
                   />
+                  <SidebarGlowCheckbox
+                    label="Disleksi Dostu Yazı"
+                    checked={dyslexiaFont}
+                    onChange={setDyslexiaFont}
+                    isDark={isDark}
+                    isOled={isOled}
+                  />
+                  <SidebarGlowCheckbox
+                    label="Geniş Satır Aralığı"
+                    checked={wideReading}
+                    onChange={setWideReading}
+                    isDark={isDark}
+                    isOled={isOled}
+                  />
+                  <SidebarGlowCheckbox
+                    label="Renk Körü Paleti"
+                    checked={colorblindSafe}
+                    onChange={setColorblindSafe}
+                    isDark={isDark}
+                    isOled={isOled}
+                  />
                   <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5 text-[12px]">
                     <span className={`font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                       Metin Boyutu
@@ -644,6 +671,45 @@ export function ThemeA11yControls({
                 type="checkbox"
                 checked={reduceMotion}
                 onChange={(e) => setReduceMotion(e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer text-xs">
+              <div>
+                <p className={`font-semibold ${headingText}`}>Disleksi Dostu Yazı</p>
+                <p className={mutedText}>Harf ve kelime aralığını açar</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={dyslexiaFont}
+                onChange={(e) => setDyslexiaFont(e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer text-xs">
+              <div>
+                <p className={`font-semibold ${headingText}`}>Geniş Satır Aralığı</p>
+                <p className={mutedText}>Uzun metinlerde satır takibini kolaylaştırır</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={wideReading}
+                onChange={(e) => setWideReading(e.target.checked)}
+                className="h-4 w-4 accent-sky-500"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 cursor-pointer text-xs">
+              <div>
+                <p className={`font-semibold ${headingText}`}>Renk Körü Güvenli Palet</p>
+                <p className={mutedText}>Isı haritasında turuncu-mavi kontrast kullanır</p>
+              </div>
+              <input
+                type="checkbox"
+                checked={colorblindSafe}
+                onChange={(e) => setColorblindSafe(e.target.checked)}
                 className="h-4 w-4 accent-sky-500"
               />
             </label>

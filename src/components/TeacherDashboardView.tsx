@@ -46,6 +46,7 @@ import {
 import { formatDateTime24h } from '../utils/timeFormat';
 import { ClassGroupsView } from './ClassGroupsView';
 import { ClassMasteryHeatmap, type RemedialOpenTarget } from './ClassMasteryHeatmap';
+import { CrossSubjectExamClashRadar } from './FamilyAndTeacherExtras';
 import { ExitTicketModal } from './ExitTicketModal';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { RemedialPackageBuilderModal } from './RemedialPackageBuilderModal';
@@ -1227,6 +1228,10 @@ export function TeacherDashboardView({
             }
           }}
         />
+      )}
+
+      {activeSection === 'classes' && (
+        <CrossSubjectExamClashRadar teacherUid={profile.uid} />
       )}
 
       {/* Veli ↔ Öğretmen Mesajlaşma / Bildirim Kutusu */}
