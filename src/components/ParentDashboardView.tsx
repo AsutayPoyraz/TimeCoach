@@ -110,6 +110,7 @@ import {
   ParentSituationGuideCard,
   UnifiedTeacherMeetingsCard,
 } from './ParentTeacherPack11Tools';
+import { ParentEmpathyChallengeCard } from './RoleWowTools';
 import {
   UiDensityPreferenceCard,
   WeeklyDigestNewsletterCard,
@@ -816,6 +817,11 @@ export function ParentDashboardView({
                 viewerRole="veli"
               />
               <TermReflectionCard userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`} />
+              <ParentEmpathyChallengeCard
+                studentName={activeStudent.adSoyad}
+                studentUserId={activeStudent.ogrenciUserId}
+                onSendSupportMessage={onSendParentTeacherMessage}
+              />
               <ParentSituationGuideCard userKey={profile.uid} />
               <WeeklyDigestNewsletterCard
                 userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`}

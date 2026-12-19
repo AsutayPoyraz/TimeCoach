@@ -56,6 +56,7 @@ import {
   CustomTagAndGlobalSearchBar,
   StudentClassPulseCard,
 } from './components/StudentPack11Tools';
+import { StudentClassSprintCard } from './components/RoleWowTools';
 import { WeeklyDigestNewsletterCard } from './components/SharedPack11Tools';
 import { readPowerJson } from './utils/powerSuite';
 import { savePowerSuiteScope } from './utils/powerSuiteSync';
@@ -1290,6 +1291,12 @@ function AppContent() {
                               key: `class_${g.grupId}`,
                               label: g.grupAdi,
                             }))}
+                          />
+                        )}
+                        {classGroups.length > 0 && (
+                          <StudentClassSprintCard
+                            classGroups={classGroups}
+                            studentSeed={profile.id}
                           />
                         )}
                         <ClassGroupsView

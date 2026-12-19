@@ -19,6 +19,11 @@ import {
   normalizePushPrefs,
 } from './src/utils/qualitySuite.ts';
 import { aggregateClassCommonTraps } from './src/utils/featurePack8.ts';
+import {
+  assignAnonymousTeam,
+  CLASS_SPRINT_TOPICS,
+  computeSprintSubmissionPoints,
+} from './src/utils/featurePackWow.ts';
 const webpush =
   (webpushNamespace as unknown as { default?: typeof webpushNamespace }).default ??
   webpushNamespace;
@@ -1088,6 +1093,219 @@ async function startServer() {
     } catch (error) {
       res.status(500).json({
         error: sanitizePublicErrorMessage(error, 'Sınıf sık takılan konu özeti alınamadı.'),
+      });
+    }
+  });
+
+  // Sınıf İçi Anonim Takım Sprinti (5 Dk Bayrak Yarışı — öğrenci kimliği gizli, salt Takım A/B skoru)
+  const hashSprintParticipant = (userId: number, sprintId: string) =>
+    crypto.createHash('sha256').update(`${sprintId}:${userId}`).digest('hex').slice(0, 20);
+
+  app.get('/api/class-sprint/:grupId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const grupId = Number(req.params.grupId);
+      if (!Number.isInteger(grupId) || grupId <= 0) {
+        res.status(400).json({ error: 'Geçersiz sınıf kimliği.' });
+        return;
+      }
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen', 'ogrenci'], res)) return;
+      const groups = await listClassGroupsForUser(user.id, user.rol as UserRole);
+      const match = groups.find((g) => g.grupId === grupId);
+      if (!match) {
+        res.status(404).json({ error: 'Sınıf grubu bulunamadı veya erişim yetkiniz yok.' });
+        return;
+      }
+      const state = await getPowerSuiteStateDb(match.ogretmenUserId, 'class_team_sprints');
+      const mapObj =
+        state.data && typeof state.data === 'object' && !Array.isArray(state.data)
+          ? (state.data as Record<string, unknown>)
+          : {};
+      const rawSprint = mapObj[String(grupId)] as Record<string, unknown> | undefined;
+      if (!rawSprint || typeof rawSprint !== 'object') {
+        res.json({ sprint: null });
+        return;
+      }
+      const sprintId = String(rawSprint.sprintId ?? '');
+      const submittedHashes = Array.isArray(rawSprint.submittedHashes)
+        ? (rawSprint.submittedHashes as string[])
+        : [];
+      const myHash = user.rol === 'ogrenci' ? hashSprintParticipant(user.id, sprintId) : null;
+      const teamARaw = (rawSprint.teamA as Record<string, unknown> | undefined) ?? {};
+      const teamBRaw = (rawSprint.teamB as Record<string, unknown> | undefined) ?? {};
+      res.json({
+        sprint: {
+          sprintId,
+          grupId,
+          topicId: String(rawSprint.topicId ?? ''),
+          dersAdi: String(rawSprint.dersAdi ?? ''),
+          konu: String(rawSprint.konu ?? ''),
+          durationMin: Number(rawSprint.durationMin ?? 5),
+          startedAt: String(rawSprint.startedAt ?? ''),
+          endsAt: String(rawSprint.endsAt ?? ''),
+          teamA: {
+            score: Number(teamARaw.score ?? 0),
+            submissions: Number(teamARaw.submissions ?? 0),
+          },
+          teamB: {
+            score: Number(teamBRaw.score ?? 0),
+            submissions: Number(teamBRaw.submissions ?? 0),
+          },
+          ...(user.rol === 'ogrenci'
+            ? {
+                myTeam: assignAnonymousTeam(user.id),
+                alreadySubmitted: Boolean(myHash && submittedHashes.includes(myHash)),
+              }
+            : {}),
+        },
+      });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Takım sprinti bilgisi alınamadı.'),
+      });
+    }
+  });
+
+  app.post('/api/class-sprint/:grupId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const grupId = Number(req.params.grupId);
+      if (!Number.isInteger(grupId) || grupId <= 0) {
+        res.status(400).json({ error: 'Geçersiz sınıf kimliği.' });
+        return;
+      }
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const groups = await listClassGroupsForUser(user.id, 'ogretmen');
+      const match = groups.find((g) => g.grupId === grupId && g.ogretmenUserId === user.id);
+      if (!match) {
+        res.status(404).json({ error: 'Sınıf grubu bulunamadı veya erişim yetkiniz yok.' });
+        return;
+      }
+      const rawTopicId = typeof req.body?.topicId === 'string' ? req.body.topicId.trim() : '';
+      const matchedTopic =
+        CLASS_SPRINT_TOPICS.find((t) => t.id === rawTopicId) ?? CLASS_SPRINT_TOPICS[0];
+      const rawDuration = Number(req.body?.durationMin);
+      const durationMin = Number.isFinite(rawDuration)
+        ? Math.max(2, Math.min(15, Math.round(rawDuration)))
+        : 5;
+      const now = new Date();
+      const endsAt = new Date(now.getTime() + durationMin * 60_000);
+      const sprintRecord = {
+        sprintId: `sprint-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        grupId,
+        topicId: matchedTopic.id,
+        dersAdi: matchedTopic.dersAdi,
+        konu: matchedTopic.konu,
+        durationMin,
+        startedAt: now.toISOString(),
+        endsAt: endsAt.toISOString(),
+        teamA: { score: 0, submissions: 0 },
+        teamB: { score: 0, submissions: 0 },
+        submittedHashes: [] as string[],
+      };
+
+      const existing = await getPowerSuiteStateDb(match.ogretmenUserId, 'class_team_sprints');
+      const mapObj =
+        existing.data && typeof existing.data === 'object' && !Array.isArray(existing.data)
+          ? { ...(existing.data as Record<string, unknown>) }
+          : {};
+      mapObj[String(grupId)] = sprintRecord;
+      await upsertPowerSuiteStateDb(match.ogretmenUserId, 'class_team_sprints', mapObj);
+
+      const { submittedHashes: _omit, ...publicSprint } = sprintRecord;
+      res.status(201).json({ sprint: publicSprint });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Takım sprinti başlatılamadı.'),
+      });
+    }
+  });
+
+  app.post('/api/class-sprint/:grupId/submit', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const grupId = Number(req.params.grupId);
+      if (!Number.isInteger(grupId) || grupId <= 0) {
+        res.status(400).json({ error: 'Geçersiz sınıf kimliği.' });
+        return;
+      }
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogrenci'], res)) return;
+      const groups = await listClassGroupsForUser(user.id, 'ogrenci');
+      const match = groups.find((g) => g.grupId === grupId);
+      if (!match) {
+        res.status(404).json({ error: 'Bu sınıf grubunun üyesi değilsiniz.' });
+        return;
+      }
+      const existing = await getPowerSuiteStateDb(match.ogretmenUserId, 'class_team_sprints');
+      const mapObj =
+        existing.data && typeof existing.data === 'object' && !Array.isArray(existing.data)
+          ? { ...(existing.data as Record<string, unknown>) }
+          : {};
+      const current = mapObj[String(grupId)] as Record<string, unknown> | undefined;
+      if (!current || typeof current !== 'object') {
+        res.status(404).json({ error: 'Bu sınıf için aktif takım sprinti bulunamadı.' });
+        return;
+      }
+      const sprintId = String(current.sprintId ?? '');
+      if (typeof req.body?.sprintId === 'string' && req.body.sprintId.trim() !== sprintId) {
+        res.status(409).json({ error: 'Yeni bir sprint turu başlatıldı, lütfen sayfayı yenileyin.' });
+        return;
+      }
+      const submittedHashes = Array.isArray(current.submittedHashes)
+        ? [...(current.submittedHashes as string[])]
+        : [];
+      const myHash = hashSprintParticipant(user.id, sprintId);
+      const myTeam = assignAnonymousTeam(user.id);
+      if (submittedHashes.includes(myHash)) {
+        res.status(409).json({ error: 'Bu sprint turuna zaten katkı yaptın.' });
+        return;
+      }
+      const correctCount = Number(req.body?.correctCount ?? 0);
+      const elapsedSec = Number(req.body?.elapsedSec ?? 60);
+      const earnedPoints = computeSprintSubmissionPoints(correctCount, elapsedSec);
+
+      const teamARaw = (current.teamA as Record<string, unknown> | undefined) ?? {};
+      const teamBRaw = (current.teamB as Record<string, unknown> | undefined) ?? {};
+      const nextTeamA = {
+        score: Number(teamARaw.score ?? 0) + (myTeam === 'A' ? earnedPoints : 0),
+        submissions: Number(teamARaw.submissions ?? 0) + (myTeam === 'A' ? 1 : 0),
+      };
+      const nextTeamB = {
+        score: Number(teamBRaw.score ?? 0) + (myTeam === 'B' ? earnedPoints : 0),
+        submissions: Number(teamBRaw.submissions ?? 0) + (myTeam === 'B' ? 1 : 0),
+      };
+      submittedHashes.push(myHash);
+
+      const updatedRecord = {
+        ...current,
+        teamA: nextTeamA,
+        teamB: nextTeamB,
+        submittedHashes: submittedHashes.slice(-200),
+      };
+      mapObj[String(grupId)] = updatedRecord;
+      await upsertPowerSuiteStateDb(match.ogretmenUserId, 'class_team_sprints', mapObj);
+
+      res.status(200).json({
+        team: myTeam,
+        earnedPoints,
+        sprint: {
+          sprintId,
+          grupId,
+          topicId: String(current.topicId ?? ''),
+          dersAdi: String(current.dersAdi ?? ''),
+          konu: String(current.konu ?? ''),
+          durationMin: Number(current.durationMin ?? 5),
+          startedAt: String(current.startedAt ?? ''),
+          endsAt: String(current.endsAt ?? ''),
+          teamA: nextTeamA,
+          teamB: nextTeamB,
+          myTeam,
+          alreadySubmitted: true,
+        },
+      });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Takım sprinti skoru kaydedilemedi.'),
       });
     }
   });

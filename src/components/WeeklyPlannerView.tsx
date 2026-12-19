@@ -116,6 +116,7 @@ import {
   printWeeklyWallPlan,
 } from './StudentExpansionNextTools';
 import { BurnoutEarlyWarningCard } from './QualityEnhancements';
+import { GhostSelfPaceCard } from './StudentWowTools';
 import { callRescueWeekAi } from '../lib/v2Service';
 import type { RescuedBlockSuggestion } from '../types/timecoach';
 import type { NudgeCopyResult } from '../utils/phase4Features';
@@ -2436,6 +2437,13 @@ export function WeeklyPlannerView({
             ))}
           </motion.div>
         )}
+
+      <GhostSelfPaceCard
+        blocks={blocks}
+        sessions={sessions ?? []}
+        exams={academicState?.trialExams ?? []}
+        onStartQuickFocus={onStartFocus}
+      />
 
       <IcsCalendarImportCard
         onImportStudyBlocks={async (drafts) => {

@@ -39,7 +39,8 @@ export type PowerSuiteScope =
   | 'class_pulse_polls'
   | 'homework_templates'
   | 'ui_density'
-  | 'weekly_digest_prefs';
+  | 'weekly_digest_prefs'
+  | 'class_team_sprints';
 
 export async function getPowerSuiteAuthHeaders(): Promise<Record<string, string> | null> {
   if (!supabase) return null;
@@ -193,6 +194,191 @@ export async function submitAnonymousClassPulse<T>(
     return { ok: true };
   } catch {
     return { ok: false, error: 'Sunucuya ulaşılamadığı için yanıt gönderilemedi.' };
+  }
+}
+
+export interface ClassTeamSprintState {
+  sprintId: string;
+  grupId: number;
+  topicId: string;
+  dersAdi: string;
+  konu: string;
+  durationMin: number;
+  startedAt: string;
+  endsAt: string;
+  teamA: { score: number; submissions: number };
+  teamB: { score: number; submissions: number };
+  myTeam?: 'A' | 'B';
+  alreadySubmitted?: boolean;
+}
+
+function classSprintLocalKey(grupId: number): string {
+  return `timecoach_class_sprint_v1_${grupId}`;
+}
+
+export async function fetchClassSprint(
+  grupId: number,
+  fallbackSeed = 1
+): Promise<ClassTeamSprintState | null> {
+  if (!Number.isInteger(grupId) || grupId <= 0) return null;
+  const localKey = classSprintLocalKey(grupId);
+  const localVal = readPowerJson<ClassTeamSprintState | null>(localKey, null);
+  const headers = await getAuthHeaders();
+  if (!headers) {
+    if (!localVal) return null;
+    return {
+      ...localVal,
+      myTeam: localVal.myTeam ?? (Math.abs(Math.round(fallbackSeed)) % 2 === 0 ? 'A' : 'B'),
+    };
+  }
+  try {
+    const res = await fetch(`/api/class-sprint/${encodeURIComponent(String(grupId))}`, {
+      method: 'GET',
+      headers,
+    });
+    if (!res.ok) return localVal;
+    const json = (await res.json()) as { sprint?: ClassTeamSprintState | null };
+    if (json.sprint) {
+      writePowerJson(localKey, json.sprint);
+      return json.sprint;
+    }
+    return null;
+  } catch {
+    return localVal;
+  }
+}
+
+export async function startTeacherClassSprint(
+  grupId: number,
+  payload: { topicId: string; dersAdi: string; konu: string; durationMin?: number }
+): Promise<{ ok: boolean; sprint?: ClassTeamSprintState; error?: string }> {
+  if (!Number.isInteger(grupId) || grupId <= 0) {
+    return { ok: false, error: 'Geçersiz sınıf seçimi.' };
+  }
+  const durationMin = Math.max(2, Math.min(15, Math.round(payload.durationMin ?? 5)));
+  const now = new Date();
+  const endsAt = new Date(now.getTime() + durationMin * 60_000);
+  const localKey = classSprintLocalKey(grupId);
+  const localSprint: ClassTeamSprintState = {
+    sprintId: `sprint-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    grupId,
+    topicId: payload.topicId,
+    dersAdi: payload.dersAdi,
+    konu: payload.konu,
+    durationMin,
+    startedAt: now.toISOString(),
+    endsAt: endsAt.toISOString(),
+    teamA: { score: 0, submissions: 0 },
+    teamB: { score: 0, submissions: 0 },
+  };
+
+  const headers = await getAuthHeaders();
+  if (!headers) {
+    writePowerJson(localKey, localSprint);
+    return { ok: true, sprint: localSprint };
+  }
+
+  try {
+    const res = await fetch(`/api/class-sprint/${encodeURIComponent(String(grupId))}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        topicId: payload.topicId,
+        dersAdi: payload.dersAdi,
+        konu: payload.konu,
+        durationMin,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      sprint?: ClassTeamSprintState;
+      error?: string;
+    };
+    if (!res.ok || !json.sprint) {
+      return { ok: false, error: json.error || 'Takım sprinti başlatılamadı.' };
+    }
+    writePowerJson(localKey, json.sprint);
+    return { ok: true, sprint: json.sprint };
+  } catch {
+    return { ok: false, error: 'Sunucuya ulaşılamadığı için sprint başlatılamadı.' };
+  }
+}
+
+export async function submitStudentClassSprint(
+  grupId: number,
+  payload: {
+    sprintId: string;
+    correctCount: number;
+    elapsedSec: number;
+    fallbackSeed?: number;
+  }
+): Promise<{
+  ok: boolean;
+  sprint?: ClassTeamSprintState;
+  earnedPoints?: number;
+  team?: 'A' | 'B';
+  error?: string;
+}> {
+  if (!Number.isInteger(grupId) || grupId <= 0) {
+    return { ok: false, error: 'Geçersiz sınıf seçimi.' };
+  }
+  const localKey = classSprintLocalKey(grupId);
+  const headers = await getAuthHeaders();
+  if (!headers) {
+    const existing = readPowerJson<ClassTeamSprintState | null>(localKey, null);
+    if (!existing || existing.sprintId !== payload.sprintId) {
+      return { ok: false, error: 'Aktif sprint bulunamadı.' };
+    }
+    const team: 'A' | 'B' =
+      existing.myTeam ?? (Math.abs(Math.round(payload.fallbackSeed ?? 1)) % 2 === 0 ? 'A' : 'B');
+    const safeCorrect = Math.max(0, Math.min(10, Math.round(payload.correctCount)));
+    const safeSec = Math.max(5, Math.min(600, Math.round(payload.elapsedSec)));
+    const speedBonus = safeCorrect > 0 ? Math.max(0, Math.round((120 - Math.min(120, safeSec)) / 6)) : 0;
+    const earnedPoints = safeCorrect * 25 + speedBonus;
+    const updated: ClassTeamSprintState = {
+      ...existing,
+      teamA:
+        team === 'A'
+          ? { score: existing.teamA.score + earnedPoints, submissions: existing.teamA.submissions + 1 }
+          : existing.teamA,
+      teamB:
+        team === 'B'
+          ? { score: existing.teamB.score + earnedPoints, submissions: existing.teamB.submissions + 1 }
+          : existing.teamB,
+      myTeam: team,
+      alreadySubmitted: true,
+    };
+    writePowerJson(localKey, updated);
+    return { ok: true, sprint: updated, earnedPoints, team };
+  }
+
+  try {
+    const res = await fetch(`/api/class-sprint/${encodeURIComponent(String(grupId))}/submit`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        sprintId: payload.sprintId,
+        correctCount: payload.correctCount,
+        elapsedSec: payload.elapsedSec,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      sprint?: ClassTeamSprintState;
+      earnedPoints?: number;
+      team?: 'A' | 'B';
+      error?: string;
+    };
+    if (!res.ok || !json.sprint) {
+      return { ok: false, error: json.error || 'Sprint puanı gönderilemedi.' };
+    }
+    writePowerJson(localKey, json.sprint);
+    return {
+      ok: true,
+      sprint: json.sprint,
+      earnedPoints: json.earnedPoints,
+      team: json.team,
+    };
+  } catch {
+    return { ok: false, error: 'Sunucuya ulaşılamadığı için sprint skoru kaydedilemedi.' };
   }
 }
 

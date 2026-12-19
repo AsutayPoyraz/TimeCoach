@@ -65,6 +65,11 @@ import {
   StudyEfficiencyNetPerHourCard,
   TouringStrategySimulatorCard,
 } from './StudentPack8Tools';
+import {
+  ExamHallStressImmunityCard,
+  FeynmanVoiceRecallCard,
+  RankingLeverageMapCard,
+} from './StudentWowTools';
 
 interface StudentExamsPageProps {
   profile: UserProfile;
@@ -176,6 +181,17 @@ export function StudentExamsPage({
               exams={academicState.trialExams}
               targetExam={profile.hedefSinav}
             />
+            <RankingLeverageMapCard
+              targetExam={profile.hedefSinav}
+              exams={academicState.trialExams}
+              mistakeCards={academicState.mistakeCards}
+              onAddBoostBlock={async (dersAdi, konuNotu) => {
+                await onBoostSubjectBlock(dersAdi, {
+                  konuNotu,
+                  sureDk: 45,
+                });
+              }}
+            />
             <TopicRoiPriorityMapCard
               targetExam={profile.hedefSinav}
               exams={academicState.trialExams}
@@ -268,6 +284,7 @@ export function StudentExamsPage({
             />
             <ExamPacingPlannerCard userUid={profile.uid} examType={profile.hedefSinav} />
             <ExamAnxietyBrakeCard />
+            <ExamHallStressImmunityCard />
           </div>
         )}
       </GlassPanelTransition>
@@ -424,6 +441,20 @@ export function StudentReviewPage({
                     await onBoostSubjectBlock(dersAdi, {
                       konuNotu: `${konu} · Tazelik tekrarı`,
                       sureDk,
+                    });
+                  } else {
+                    await onAddTopicBlock(dersAdi, konu);
+                  }
+                }}
+              />
+              <FeynmanVoiceRecallCard
+                userUid={profile.uid}
+                mistakeCards={academicState.mistakeCards}
+                onAddStudyBlock={async (dersAdi, konu) => {
+                  if (onBoostSubjectBlock) {
+                    await onBoostSubjectBlock(dersAdi, {
+                      konuNotu: konu,
+                      sureDk: 25,
                     });
                   } else {
                     await onAddTopicBlock(dersAdi, konu);

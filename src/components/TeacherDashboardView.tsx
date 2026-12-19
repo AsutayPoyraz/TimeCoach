@@ -87,6 +87,7 @@ import {
   ClassCommonTrapsAgendaCard,
   DailyHomeworkQuotaCard,
 } from './TeacherPack8Tools';
+import { TeacherClassSprintCard } from './RoleWowTools';
 import { DataHygieneAndBackupCard } from './DataHygieneBackupCard';
 
 export type TeacherDashboardSection =
@@ -1367,6 +1368,12 @@ export function TeacherDashboardView({
                   ? selectedGroupId
                   : classGroups[0].grupId
               }`}
+            />
+          )}
+          {classGroups.length > 0 && (
+            <TeacherClassSprintCard
+              classGroups={classGroups}
+              selectedGroupId={selectedGroupId}
             />
           )}
           {classGroups.length > 0 && (() => {
