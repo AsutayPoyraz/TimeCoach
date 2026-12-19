@@ -1072,8 +1072,10 @@ async function startServer() {
         updatedPrefs = true;
       }
 
+      const maxImportBlocks = 60;
+      const truncatedBlocksCount = Math.max(0, validation.studyBlocks.length - maxImportBlocks);
       let restoredBlocksCount = 0;
-      for (const blk of validation.studyBlocks.slice(0, 60)) {
+      for (const blk of validation.studyBlocks.slice(0, maxImportBlocks)) {
         await createSingleBlock(user.id, {
           dersAdi: blk.dersAdi,
           konuNotu: blk.konuNotu ?? '',
@@ -1097,6 +1099,7 @@ async function startServer() {
         ok: true,
         updatedPrefs,
         restoredBlocksCount,
+        truncatedBlocksCount,
         restoredScopesCount,
         droppedFieldsCount: validation.droppedFieldsCount,
       });

@@ -270,6 +270,11 @@ export function ClassAttendancePanel({
   const storageKey = `timecoach_attendance_v1_${activeGroup?.grupId ?? 0}_${dateKey}`;
   const syncMapKey = 'timecoach_attendance_all_v1';
 
+  const activeGroupId = activeGroup?.grupId ?? 0;
+  const activeGroupRef = useRef(activeGroup);
+  activeGroupRef.current = activeGroup;
+  const dirtyBucketsRef = useRef<Set<string>>(new Set());
+
   const [records, setRecords] = useState<Record<number, ClassAttendanceEntry>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [showCsvImport, setShowCsvImport] = useState(false);
@@ -277,12 +282,14 @@ export function ClassAttendancePanel({
   const rosterPreview = useMemo(() => parseStudentRosterCsv(csvText), [csvText]);
 
   useEffect(() => {
-    if (!activeGroup) return;
+    const group = activeGroupRef.current;
+    if (!group || !activeGroupId) return;
     let active = true;
+    const bucketKey = `${activeGroupId}_${dateKey}`;
     const saved = readPowerJson<Record<number, ClassAttendanceEntry>>(storageKey, {});
     const initFrom = (source: Record<number, ClassAttendanceEntry>) => {
       const initialized: Record<number, ClassAttendanceEntry> = {};
-      for (const m of activeGroup.uyeler ?? []) {
+      for (const m of activeGroupRef.current?.uyeler ?? []) {
         initialized[m.userId] = source[m.userId] ?? {
           studentId: m.userId,
           status: 'katildi',
@@ -293,23 +300,26 @@ export function ClassAttendancePanel({
     };
     setRecords(initFrom(saved));
 
-    const bucketKey = `${activeGroup.grupId}_${dateKey}`;
     void fetchPowerSuiteScope<Record<string, Record<number, ClassAttendanceEntry>>>(
       'attendance',
       syncMapKey,
       {}
     ).then((remoteMap) => {
       if (!active || !remoteMap || !remoteMap[bucketKey]) return;
+      if (dirtyBucketsRef.current.has(bucketKey)) return;
       writePowerJson(storageKey, remoteMap[bucketKey]);
       setRecords(initFrom(remoteMap[bucketKey]));
     });
     return () => {
       active = false;
     };
-  }, [activeGroup, dateKey, storageKey]);
+  }, [activeGroupId, dateKey, storageKey]);
 
   const updateEntry = (studentId: number, patch: Partial<ClassAttendanceEntry>) => {
-    if (!activeGroup) return;
+    const group = activeGroupRef.current;
+    if (!group) return;
+    const bucketKey = `${group.grupId}_${dateKey}`;
+    dirtyBucketsRef.current.add(bucketKey);
     setRecords((prev) => {
       const next = {
         ...prev,
@@ -319,7 +329,6 @@ export function ClassAttendancePanel({
         },
       };
       writePowerJson(storageKey, next);
-      const bucketKey = `${activeGroup.grupId}_${dateKey}`;
       const latestMap = readPowerJson<Record<string, Record<number, ClassAttendanceEntry>>>(
         syncMapKey,
         {}

@@ -6,6 +6,7 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { Download, FileCheck2, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import type { UserProfile } from '../types/timecoach';
 import { validateBackupImportPayload, type ValidatedBackupImport } from '../utils/advancedSuite';
+import { getPowerSuiteAuthHeaders } from '../utils/powerSuiteSync';
 import { KVKK_DISCLOSURE_ITEMS } from '../utils/security';
 import { GlassActionButton } from './GlassMotionControls';
 
@@ -87,10 +88,14 @@ export function KvkkRightsPanel({
     setImportNotice(null);
     try {
       if (authMode === 'supabase') {
+        const headers = await getPowerSuiteAuthHeaders();
+        if (!headers) {
+          setImportError('Oturum doğrulaması alınamadı. Lütfen yeniden giriş yapıp tekrar deneyin.');
+          return;
+        }
         const res = await fetch('/api/me/import', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
+          headers,
           body: JSON.stringify({ backup: pendingImport.raw }),
         });
         const data = await res.json().catch(() => ({}));
@@ -98,10 +103,14 @@ export function KvkkRightsPanel({
           setImportError(typeof data?.error === 'string' ? data.error : 'Yedek geri yüklenemedi.');
           return;
         }
+        const truncatedNote =
+          typeof data.truncatedBlocksCount === 'number' && data.truncatedBlocksCount > 0
+            ? ` (${data.truncatedBlocksCount} blok tek seferlik 60 blok sınırı nedeniyle atlandı.)`
+            : '';
         setImportNotice(
           `Yedek geri yüklendi: ${data.restoredBlocksCount ?? 0} çalışma bloğu, ${data.restoredScopesCount ?? 0} araç alanı${
             data.updatedPrefs ? ' ve profil tercihleri' : ''
-          } güncellendi.`
+          } güncellendi.${truncatedNote}`
         );
       } else {
         setImportNotice(

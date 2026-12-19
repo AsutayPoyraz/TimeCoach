@@ -40,11 +40,16 @@ import {
   buildTargetScoreRoadmap,
   computeTeamFocusMarathon,
   filterMistakesForBooklet,
+  mergeTeamGoalMap,
   normalizeSafeHttpUrl,
   summarizeFocusBySoundAndHour,
 } from '../utils/advancedSuite';
 import { readPowerJson, writePowerJson } from '../utils/powerSuite';
-import { fetchPowerSuiteScope, savePowerSuiteScope } from '../utils/powerSuiteSync';
+import {
+  fetchPowerSuiteScope,
+  getPowerSuiteAuthHeaders,
+  savePowerSuiteScope,
+} from '../utils/powerSuiteSync';
 import { GlassActionButton } from './GlassMotionControls';
 
 const VIDEO_SUBJECTS = [
@@ -373,7 +378,7 @@ export function FocusHeatmap90Card({
   blocks: StudyBlock[];
 }) {
   const heatmap = useMemo(() => build90DayFocusHeatmap(sessions, blocks), [blocks, sessions]);
-  const efficiency = useMemo(() => summarizeFocusBySoundAndHour(sessions), [sessions]);
+  const efficiency = useMemo(() => summarizeFocusBySoundAndHour(sessions, blocks), [blocks, sessions]);
 
   const toneClass = (level: 0 | 1 | 2 | 3 | 4) => {
     if (level === 4) return 'bg-sky-700 border-sky-800 dark:bg-sky-400 dark:border-sky-300';
@@ -494,19 +499,24 @@ export function VideoResourcesPanel({ userUid }: { userUid: string }) {
   const [error, setError] = useState<string | null>(null);
   const loadedKeyRef = useRef(storageKey);
   const hydratedRef = useRef<string | null>(null);
+  const skipNextSaveRef = useRef(false);
+  const userMutatedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     hydratedRef.current = null;
+    userMutatedRef.current = false;
     if (loadedKeyRef.current !== storageKey) {
       loadedKeyRef.current = storageKey;
+      skipNextSaveRef.current = true;
       setItems(readPowerJson<VideoResourceItem[]>(storageKey, []));
     }
     void fetchPowerSuiteScope<VideoResourceItem[]>('video_resources', storageKey, []).then(
       (remote) => {
         if (!active) return;
         hydratedRef.current = storageKey;
-        if (Array.isArray(remote) && remote.length > 0) {
+        if (!userMutatedRef.current && Array.isArray(remote) && remote.length > 0) {
+          skipNextSaveRef.current = true;
           setItems(remote.filter((v) => v && normalizeSafeHttpUrl(v.url)));
         }
       }
@@ -518,9 +528,13 @@ export function VideoResourcesPanel({ userUid }: { userUid: string }) {
 
   useEffect(() => {
     if (loadedKeyRef.current !== storageKey) return;
-    if (hydratedRef.current === storageKey) {
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    if (hydratedRef.current === storageKey && userMutatedRef.current) {
       void savePowerSuiteScope('video_resources', storageKey, items);
-    } else {
+    } else if (userMutatedRef.current) {
       writePowerJson(storageKey, items);
     }
   }, [items, storageKey]);
@@ -537,6 +551,7 @@ export function VideoResourcesPanel({ userUid }: { userUid: string }) {
       setError('Yalnızca geçerli https:// veya http:// bağlantıları eklenebilir.');
       return;
     }
+    userMutatedRef.current = true;
     setItems((prev) => [
       {
         id: `vid-${Date.now()}`,
@@ -628,11 +643,12 @@ export function VideoResourcesPanel({ userUid }: { userUid: string }) {
                     type="checkbox"
                     aria-label={`${item.title} izlendi`}
                     checked={item.watched}
-                    onChange={() =>
+                    onChange={() => {
+                      userMutatedRef.current = true;
                       setItems((prev) =>
                         prev.map((x) => (x.id === item.id ? { ...x, watched: !x.watched } : x))
-                      )
-                    }
+                      );
+                    }}
                     className="h-4 w-4 accent-emerald-600"
                   />
                   <div className="min-w-0">
@@ -660,7 +676,10 @@ export function VideoResourcesPanel({ userUid }: { userUid: string }) {
                   </a>
                   <button
                     type="button"
-                    onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}
+                    onClick={() => {
+                      userMutatedRef.current = true;
+                      setItems((prev) => prev.filter((x) => x.id !== item.id));
+                    }}
                     aria-label="Videoyu sil"
                     className="rounded p-1 text-slate-400 hover:text-red-500"
                   >
@@ -695,8 +714,12 @@ export function WebPushSettingsCard({ authMode }: { authMode: 'supabase' | 'demo
   useEffect(() => {
     if (authMode !== 'supabase') return;
     let active = true;
-    fetch('/api/push/status', { credentials: 'include' })
-      .then((res) => (res.ok ? res.json() : null))
+    void getPowerSuiteAuthHeaders()
+      .then((headers) => {
+        if (!active || !headers) return null;
+        return fetch('/api/push/status', { headers });
+      })
+      .then((res) => (res && res.ok ? res.json() : null))
       .then((data) => {
         if (!active || !data) return;
         setServerConfigured(Boolean(data.configured));
@@ -726,6 +749,11 @@ export function WebPushSettingsCard({ authMode }: { authMode: 'supabase' | 'demo
       }
 
       if (serverConfigured && publicKey && 'serviceWorker' in navigator && 'PushManager' in window) {
+        const headers = await getPowerSuiteAuthHeaders();
+        if (!headers) {
+          setStatusText('Oturum doğrulaması alınamadı; tarayıcı içi uyarılar aktif kalacak.');
+          return;
+        }
         const reg = await navigator.serviceWorker.ready;
         const sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
@@ -733,8 +761,7 @@ export function WebPushSettingsCard({ authMode }: { authMode: 'supabase' | 'demo
         });
         const res = await fetch('/api/push/subscribe', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
+          headers,
           body: JSON.stringify(sub.toJSON()),
         });
         if (res.ok) {
@@ -822,27 +849,40 @@ export function TeamFocusMarathonCard({
   completedMinutes: number;
   canEditGoal?: boolean;
 }) {
-  const storageKey = `timecoach_team_marathon_v1_${scopeKey}`;
+  const sharedStorageKey = 'timecoach_team_marathon_goals_v1';
   const [goalsMap, setGoalsMap] = useState<Record<string, number>>(() =>
-    readPowerJson<Record<string, number>>(storageKey, {})
+    mergeTeamGoalMap(
+      readPowerJson<Record<string, number>>(`timecoach_team_marathon_v1_${scopeKey}`, {}),
+      readPowerJson<Record<string, number>>(sharedStorageKey, {})
+    )
   );
   const [goalHoursInput, setGoalHoursInput] = useState<number>(() => goalsMap[scopeKey] ?? 50);
 
   useEffect(() => {
     let active = true;
-    void fetchPowerSuiteScope<Record<string, number>>('team_goals', storageKey, {}).then(
+    const localMerged = mergeTeamGoalMap(
+      readPowerJson<Record<string, number>>(`timecoach_team_marathon_v1_${scopeKey}`, {}),
+      readPowerJson<Record<string, number>>(sharedStorageKey, {})
+    );
+    setGoalsMap(localMerged);
+    setGoalHoursInput(localMerged[scopeKey] ?? 50);
+
+    void fetchPowerSuiteScope<Record<string, number>>('team_goals', sharedStorageKey, {}).then(
       (remote) => {
         if (!active || !remote || typeof remote !== 'object') return;
-        setGoalsMap(remote);
-        if (typeof remote[scopeKey] === 'number' && remote[scopeKey] > 0) {
-          setGoalHoursInput(remote[scopeKey]);
-        }
+        const merged = mergeTeamGoalMap(
+          readPowerJson<Record<string, number>>(sharedStorageKey, localMerged),
+          remote
+        );
+        writePowerJson(sharedStorageKey, merged);
+        setGoalsMap(merged);
+        setGoalHoursInput(merged[scopeKey] ?? 50);
       }
     );
     return () => {
       active = false;
     };
-  }, [scopeKey, storageKey]);
+  }, [scopeKey]);
 
   const currentGoalHours = goalsMap[scopeKey] ?? 50;
   const marathon = useMemo(
@@ -852,11 +892,11 @@ export function TeamFocusMarathonCard({
 
   const handleSaveGoal = () => {
     const safeHours = Math.max(5, Math.min(500, Math.round(Number(goalHoursInput) || 50)));
-    const next = { ...goalsMap, [scopeKey]: safeHours };
+    const latestLocal = readPowerJson<Record<string, number>>(sharedStorageKey, {});
+    const next = mergeTeamGoalMap(goalsMap, latestLocal, { scopeKey, goalHours: safeHours });
     setGoalsMap(next);
     setGoalHoursInput(safeHours);
-    writePowerJson(storageKey, next);
-    void savePowerSuiteScope('team_goals', storageKey, next);
+    void savePowerSuiteScope('team_goals', sharedStorageKey, next);
   };
 
   return (

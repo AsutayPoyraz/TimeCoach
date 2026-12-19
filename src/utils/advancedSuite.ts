@@ -384,7 +384,10 @@ export interface EfficiencyBucket {
   completionRatePct: number;
 }
 
-export function summarizeFocusBySoundAndHour(sessions: FocusSession[]): {
+export function summarizeFocusBySoundAndHour(
+  sessions: FocusSession[],
+  blocks: StudyBlock[] = []
+): {
   bySound: EfficiencyBucket[];
   byPeriod: EfficiencyBucket[];
   bestSoundLabel: string | null;
@@ -396,6 +399,13 @@ export function summarizeFocusBySoundAndHour(sessions: FocusSession[]): {
     beyaz_gurultu: 'Beyaz Gürültü',
     lofi: 'Lo-fi Müzik',
   };
+
+  const blockSubjectById = new Map<number, string>();
+  for (const b of blocks) {
+    if (b.blockId && b.dersAdi?.trim()) {
+      blockSubjectById.set(b.blockId, b.dersAdi.trim());
+    }
+  }
 
   const soundAcc = new Map<string, { count: number; total: number; targetSum: number }>();
   const periodAcc = new Map<string, { count: number; total: number; targetSum: number }>();
@@ -411,7 +421,7 @@ export function summarizeFocusBySoundAndHour(sessions: FocusSession[]): {
     const actual = Math.max(0, Number(s.gerceklesenSure) || 0);
     const target = Math.max(actual || 1, Number(s.hedefSureDk) || actual || 25);
 
-    const bucketKey = s.dersAdi?.trim() || 'Genel';
+    const bucketKey = s.dersAdi?.trim() || blockSubjectById.get(s.blockId) || 'Genel';
     const sa = soundAcc.get(bucketKey) ?? { count: 0, total: 0, targetSum: 0 };
     sa.count += 1;
     sa.total += actual;
@@ -531,6 +541,26 @@ export interface TeamFocusMarathonSummary {
   remainingHours: number;
   progressPct: number;
   milestoneBadges: Array<{ id: string; label: string; achieved: boolean }>;
+}
+
+export function mergeTeamGoalMap(
+  base: Record<string, number> | null | undefined,
+  incoming: Record<string, number> | null | undefined,
+  patch?: { scopeKey: string; goalHours: number }
+): Record<string, number> {
+  const next: Record<string, number> = {};
+  for (const source of [base, incoming]) {
+    if (!source || typeof source !== 'object' || Array.isArray(source)) continue;
+    for (const [k, v] of Object.entries(source)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        next[k] = Math.max(5, Math.min(500, Math.round(v)));
+      }
+    }
+  }
+  if (patch) {
+    next[patch.scopeKey] = Math.max(5, Math.min(500, Math.round(Number(patch.goalHours) || 50)));
+  }
+  return next;
 }
 
 export function computeTeamFocusMarathon(params: {

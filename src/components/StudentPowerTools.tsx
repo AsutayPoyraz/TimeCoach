@@ -137,12 +137,16 @@ export function FlashcardsPanel({
 
   const loadedKeyRef = useRef(storageKey);
   const hydratedKeyRef = useRef<string | null>(null);
+  const skipNextSaveRef = useRef(false);
+  const userMutatedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     hydratedKeyRef.current = null;
+    userMutatedRef.current = false;
     if (loadedKeyRef.current !== storageKey) {
       loadedKeyRef.current = storageKey;
+      skipNextSaveRef.current = true;
       setCards(readPowerJson<FlashcardItem[]>(storageKey, []));
       setCursor(0);
       setFlipped(false);
@@ -150,7 +154,8 @@ export function FlashcardsPanel({
     void fetchPowerSuiteScope<FlashcardItem[]>('flashcards', storageKey, []).then((remote) => {
       if (!active) return;
       hydratedKeyRef.current = storageKey;
-      if (Array.isArray(remote) && remote.length > 0) {
+      if (!userMutatedRef.current && Array.isArray(remote) && remote.length > 0) {
+        skipNextSaveRef.current = true;
         setCards(remote);
       }
     });
@@ -161,9 +166,13 @@ export function FlashcardsPanel({
 
   useEffect(() => {
     if (loadedKeyRef.current !== storageKey) return;
-    if (hydratedKeyRef.current === storageKey) {
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    if (hydratedKeyRef.current === storageKey && userMutatedRef.current) {
       void savePowerSuiteScope('flashcards', storageKey, cards);
-    } else {
+    } else if (userMutatedRef.current) {
       writePowerJson(storageKey, cards);
     }
   }, [cards, storageKey]);
@@ -182,6 +191,7 @@ export function FlashcardsPanel({
       curriculumStatus,
     });
     const added = next.length - cards.length;
+    userMutatedRef.current = true;
     setCards(next);
     setNotice(
       added > 0
@@ -204,6 +214,7 @@ export function FlashcardsPanel({
       repetitions: 0,
       dueAt: new Date().toISOString(),
     };
+    userMutatedRef.current = true;
     setCards((prev) => [item, ...prev]);
     setNewFront('');
     setNewBack('');
@@ -215,6 +226,7 @@ export function FlashcardsPanel({
   const handleRate = (rating: FlashcardRating) => {
     if (!activeCard) return;
     const updated = rateFlashcardSM2(activeCard, rating);
+    userMutatedRef.current = true;
     setCards((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
     setFlipped(false);
     if (!dueOnly) {
@@ -228,6 +240,7 @@ export function FlashcardsPanel({
   };
 
   const handleDelete = (id: string) => {
+    userMutatedRef.current = true;
     setCards((prev) => prev.filter((c) => c.id !== id));
     setFlipped(false);
     setCursor(0);
@@ -1103,18 +1116,23 @@ export function StudyBooksPanel({
 
   const loadedKeyRef = useRef(storageKey);
   const hydratedKeyRef = useRef<string | null>(null);
+  const skipNextSaveRef = useRef(false);
+  const userMutatedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     hydratedKeyRef.current = null;
+    userMutatedRef.current = false;
     if (loadedKeyRef.current !== storageKey) {
       loadedKeyRef.current = storageKey;
+      skipNextSaveRef.current = true;
       setBooks(readPowerJson<StudyBookResource[]>(storageKey, []));
     }
     void fetchPowerSuiteScope<StudyBookResource[]>('books', storageKey, []).then((remote) => {
       if (!active) return;
       hydratedKeyRef.current = storageKey;
-      if (Array.isArray(remote) && remote.length > 0) {
+      if (!userMutatedRef.current && Array.isArray(remote) && remote.length > 0) {
+        skipNextSaveRef.current = true;
         setBooks(remote);
       }
     });
@@ -1125,9 +1143,13 @@ export function StudyBooksPanel({
 
   useEffect(() => {
     if (loadedKeyRef.current !== storageKey) return;
-    if (hydratedKeyRef.current === storageKey) {
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    if (hydratedKeyRef.current === storageKey && userMutatedRef.current) {
       void savePowerSuiteScope('books', storageKey, books);
-    } else {
+    } else if (userMutatedRef.current) {
       writePowerJson(storageKey, books);
     }
   }, [books, storageKey]);
@@ -1135,6 +1157,7 @@ export function StudyBooksPanel({
   const handleAddBook = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
+    userMutatedRef.current = true;
     setBooks((prev) => [
       {
         id: `book-${Date.now()}`,
@@ -1153,6 +1176,7 @@ export function StudyBooksPanel({
   };
 
   const adjustProgress = (id: string, delta: number) => {
+    userMutatedRef.current = true;
     setBooks((prev) =>
       prev.map((b) => {
         if (b.id !== id) return b;
@@ -1499,6 +1523,18 @@ export function FocusMiniNotesDrawer({
       setNotes(readPowerJson<SubjectNoteSheet[]>(storageKey, []));
     }
   }, [isOpen, storageKey]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 

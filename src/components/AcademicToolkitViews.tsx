@@ -1362,6 +1362,8 @@ export function TrialExamsSection({
               ariaLabel="Kayıtlı deneme filtresi"
               roleMode="group"
               size="sm"
+              layout="wrap"
+              className="max-w-full"
               value={examModeFilter}
               onChange={setExamModeFilter}
               options={[

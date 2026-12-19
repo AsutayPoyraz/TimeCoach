@@ -13,11 +13,12 @@ import {
   detectAssignmentDateClash,
   filterMistakesForBooklet,
   isSafeHttpUrl,
+  mergeTeamGoalMap,
   normalizeSafeHttpUrl,
   summarizeFocusBySoundAndHour,
   validateBackupImportPayload,
 } from './advancedSuite.ts';
-import type { FocusSession, MistakeCard, TrialExamRecord } from '../types/timecoach.ts';
+import type { FocusSession, MistakeCard, StudyBlock, TrialExamRecord } from '../types/timecoach.ts';
 
 test('isSafeHttpUrl rejects dangerous schemes and allows https/http', () => {
   assert.equal(isSafeHttpUrl('https://www.youtube.com/playlist?list=PL123'), true);
@@ -222,3 +223,51 @@ test('validateBackupImportPayload strips privileged fields and validates blocks'
   assert.equal('teacher_availability' in res.powerSuiteScopes, false);
   assert.ok(res.droppedFieldsCount >= 4);
 });
+
+test('summarizeFocusBySoundAndHour resolves missing dersAdi from StudyBlock map', () => {
+  const blocks: StudyBlock[] = [
+    {
+      blockId: 501,
+      userId: 1,
+      dersAdi: 'Matematik',
+      konuNotu: 'Türev',
+      baslangicZamani: '2026-12-15T10:00:00',
+      sureDk: 45,
+      molaDk: 10,
+      durum: 'tamamlandi',
+      kaynak: 'manuel',
+    },
+  ];
+  const sessions: FocusSession[] = [
+    {
+      sessionId: 11,
+      userId: 1,
+      blockId: 501,
+      hedefSureDk: 45,
+      gerceklesenSure: 45,
+      gerceklesenSaniye: 2700,
+      engellenenUygulamaSayisi: 0,
+      kesintiNedeni: null,
+      veliOnayDurumu: 'onaylandi',
+      baslangicZamani: '2026-12-15T10:00:00',
+      bitisZamani: '2026-12-15T10:45:00',
+    },
+  ];
+  const res = summarizeFocusBySoundAndHour(sessions, blocks);
+  assert.equal(res.bestSoundLabel, 'Matematik');
+  assert.equal(res.bySound[0].totalMinutes, 45);
+});
+
+test('mergeTeamGoalMap preserves other room and class goals when updating one scope', () => {
+  const merged = mergeTeamGoalMap(
+    { class_1: 40, room_12: 50 },
+    { class_2: 65, room_12: 55 },
+    { scopeKey: 'room_12', goalHours: 80 }
+  );
+  assert.deepEqual(merged, {
+    class_1: 40,
+    class_2: 65,
+    room_12: 80,
+  });
+});
+

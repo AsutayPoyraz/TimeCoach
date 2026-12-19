@@ -22,7 +22,7 @@ export type PowerSuiteScope =
   | 'team_goals'
   | 'push_subscriptions';
 
-async function getAuthHeaders(): Promise<Record<string, string> | null> {
+export async function getPowerSuiteAuthHeaders(): Promise<Record<string, string> | null> {
   if (!supabase) return null;
   try {
     const { data } = await supabase.auth.getSession();
@@ -36,6 +36,8 @@ async function getAuthHeaders(): Promise<Record<string, string> | null> {
     return null;
   }
 }
+
+const getAuthHeaders = getPowerSuiteAuthHeaders;
 
 export async function fetchPowerSuiteScope<T>(
   scope: PowerSuiteScope,
