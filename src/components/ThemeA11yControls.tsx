@@ -256,7 +256,7 @@ export function ThemeA11yControls({
                       </label>
                       <span
                         data-testid="grid-opacity-value"
-                        className={`font-mono-tabular rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                        className={`font-mono-tabular rounded px-1.5 py-0.5 text-[11px] font-semibold ${
                           isDark ? 'bg-sky-950/90 text-sky-200' : 'bg-sky-50 text-sky-900'
                         }`}
                       >
@@ -275,7 +275,7 @@ export function ThemeA11yControls({
                       style={{ '--tc-slider-pct': `${gridOpacity}%` } as CSSProperties}
                       className="tc-apple-slider w-full cursor-pointer !h-3"
                     />
-                    <div className={`flex items-center justify-between text-[10px] font-medium ${mutedText}`}>
+                    <div className={`flex items-center justify-between text-[11px] font-medium ${mutedText}`}>
                       <GlassInteractiveButton
                         onClick={() => setGridOpacity(0)}
                         contentClassName="relative z-10 inline-flex items-center"
@@ -321,7 +321,7 @@ export function ThemeA11yControls({
                       </label>
                       <span
                         data-testid="box-glass-opacity-value"
-                        className={`font-mono-tabular rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                        className={`font-mono-tabular rounded px-1.5 py-0.5 text-[11px] font-semibold ${
                           isDark ? 'bg-sky-950/90 text-sky-200' : 'bg-sky-50 text-sky-900'
                         }`}
                       >
@@ -340,7 +340,7 @@ export function ThemeA11yControls({
                       style={{ '--tc-slider-pct': `${boxGlassOpacity}%` } as CSSProperties}
                       className="tc-apple-slider w-full cursor-pointer !h-3"
                     />
-                    <div className={`flex items-center justify-between text-[10px] font-medium ${mutedText}`}>
+                    <div className={`flex items-center justify-between text-[11px] font-medium ${mutedText}`}>
                       <GlassInteractiveButton
                         onClick={() => setBoxGlassOpacity(0)}
                         contentClassName="relative z-10 inline-flex items-center"

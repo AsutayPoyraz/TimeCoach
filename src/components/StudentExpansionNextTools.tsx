@@ -42,7 +42,7 @@ import {
   toggleHabitDate,
 } from '../utils/expansionSuiteNext12';
 import { readPowerJson, writePowerJson } from '../utils/powerSuite';
-import { fetchPowerSuiteScope, savePowerSuiteScope } from '../utils/powerSuiteSync';
+import { fetchPowerSuiteScopeResult, savePowerSuiteScope } from '../utils/powerSuiteSync';
 import { GlassActionButton } from './GlassMotionControls';
 
 // ===========================================================================
@@ -73,13 +73,11 @@ export function PreferenceSimulatorCard({
     let active = true;
     userMutatedRef.current = false;
     setItems(readPowerJson<PreferenceOptionItem[]>(storageKey, []));
-    void fetchPowerSuiteScope<PreferenceOptionItem[]>('preference_list', storageKey, []).then(
-      (remote) => {
-        if (!active || userMutatedRef.current || !Array.isArray(remote)) return;
-        if (remote.length > 0) {
-          writePowerJson(storageKey, remote);
-          setItems(remote);
-        }
+    void fetchPowerSuiteScopeResult<PreferenceOptionItem[]>('preference_list', storageKey, []).then(
+      (result) => {
+        if (!active || userMutatedRef.current || !result.found || !Array.isArray(result.data)) return;
+        writePowerJson(storageKey, result.data);
+        setItems(result.data);
       }
     );
     return () => {
@@ -314,6 +312,7 @@ export function TopicPrerequisitesCard({
 }) {
   const [selectedId, setSelectedId] = useState(TOPIC_PREREQUISITE_GRAPH[0].id);
   const [addedTopic, setAddedTopic] = useState<string | null>(null);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const activeNode =
     TOPIC_PREREQUISITE_GRAPH.find((n) => n.id === selectedId) ?? TOPIC_PREREQUISITE_GRAPH[0];
   const prereqs = useMemo(
@@ -322,9 +321,19 @@ export function TopicPrerequisitesCard({
   );
 
   const handleSchedule = async (dersAdi: string, konu: string) => {
-    await onAddTopicBlock(dersAdi, `${konu} (Ön Koşul Telafisi)`);
-    setAddedTopic(konu);
-    window.setTimeout(() => setAddedTopic(null), 2000);
+    setScheduleError(null);
+    setAddedTopic(null);
+    try {
+      await onAddTopicBlock(dersAdi, `${konu} (Ön Koşul Telafisi)`);
+      setAddedTopic(konu);
+      window.setTimeout(() => setAddedTopic(null), 2000);
+    } catch (err) {
+      setScheduleError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Telafi bloğu plana eklenirken bir hata oluştu. Lütfen tekrar deneyin.'
+      );
+    }
   };
 
   return (
@@ -357,6 +366,11 @@ export function TopicPrerequisitesCard({
         </select>
       </div>
 
+      {scheduleError && (
+        <p role="alert" className="text-xs font-semibold text-red-700 dark:text-red-400">
+          {scheduleError}
+        </p>
+      )}
       {addedTopic && (
         <p role="status" className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
           “{addedTopic}” için telafi bloğu haftalık plana eklendi.
@@ -480,7 +494,7 @@ export function PreExamTrapChecklistCard({ cards }: { cards: MistakeCard[] }) {
 
 export function DailyHabitChainCard({ userUid }: { userUid: string }) {
   const storageKey = `timecoach_habit_chains_v1_${userUid}`;
-  const todayYmd = toYmdLocal(new Date());
+  const [todayYmd, setTodayYmd] = useState<string>(() => toYmdLocal(new Date()));
   const [habits, setHabits] = useState<DailyHabitItem[]>(() =>
     readPowerJson<DailyHabitItem[]>(storageKey, DEFAULT_DAILY_HABITS)
   );
@@ -489,18 +503,33 @@ export function DailyHabitChainCard({ userUid }: { userUid: string }) {
   const userMutatedRef = useRef(false);
 
   useEffect(() => {
+    const syncDate = () => {
+      const current = toYmdLocal(new Date());
+      setTodayYmd((prev) => (prev === current ? prev : current));
+    };
+    const timer = window.setInterval(syncDate, 60_000);
+    window.addEventListener('focus', syncDate);
+    document.addEventListener('visibilitychange', syncDate);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncDate);
+      document.removeEventListener('visibilitychange', syncDate);
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
     userMutatedRef.current = false;
     setHabits(readPowerJson<DailyHabitItem[]>(storageKey, DEFAULT_DAILY_HABITS));
-    void fetchPowerSuiteScope<DailyHabitItem[]>('habit_chains', storageKey, DEFAULT_DAILY_HABITS).then(
-      (remote) => {
-        if (!active || userMutatedRef.current || !Array.isArray(remote)) return;
-        if (remote.length > 0) {
-          writePowerJson(storageKey, remote);
-          setHabits(remote);
-        }
-      }
-    );
+    void fetchPowerSuiteScopeResult<DailyHabitItem[]>(
+      'habit_chains',
+      storageKey,
+      DEFAULT_DAILY_HABITS
+    ).then((result) => {
+      if (!active || userMutatedRef.current || !result.found || !Array.isArray(result.data)) return;
+      writePowerJson(storageKey, result.data);
+      setHabits(result.data);
+    });
     return () => {
       active = false;
     };
@@ -633,14 +662,22 @@ export function ExamPacingPlannerCard({
     let active = true;
     userMutatedRef.current = false;
     setSections(readPowerJson<ExamSectionPace[]>(storageKey, DEFAULT_TYT_PACING));
-    void fetchPowerSuiteScope<ExamSectionPace[]>(
+    void fetchPowerSuiteScopeResult<ExamSectionPace[]>(
       'exam_pacing_plans',
       storageKey,
       DEFAULT_TYT_PACING
-    ).then((remote) => {
-      if (!active || userMutatedRef.current || !Array.isArray(remote) || remote.length === 0) return;
-      writePowerJson(storageKey, remote);
-      setSections(remote);
+    ).then((result) => {
+      if (
+        !active ||
+        userMutatedRef.current ||
+        !result.found ||
+        !Array.isArray(result.data) ||
+        result.data.length === 0
+      ) {
+        return;
+      }
+      writePowerJson(storageKey, result.data);
+      setSections(result.data);
     });
     return () => {
       active = false;

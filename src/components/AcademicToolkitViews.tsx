@@ -66,6 +66,7 @@ import {
 } from '../utils/coachingSuite2';
 import { buildExamCurriculumBridge } from '../utils/roleEnhancements';
 import { readFileAsDataUrlWithRetry, validatePickedFile } from '../utils/fileReaderRetry';
+import { compressMistakeImageFile } from './QualityEnhancements';
 import { callTwinQuestionAi, uploadMistakeImageToStorage } from '../lib/v2Service';
 import { RecallQualityButtons, SpacedRepetitionQueue } from './SpacedRepetitionQueue';
 import { TwinQuestionQuizModal } from './TwinQuestionQuizModal';
@@ -774,7 +775,7 @@ export function TrialExamsSection({
                         x={padL - 6}
                         y={y + 3}
                         textAnchor="end"
-                        className="fill-slate-500 dark:fill-slate-400 text-[10px]"
+                        className="fill-slate-500 dark:fill-slate-400 text-[11px]"
                       >
                         {val}
                       </text>
@@ -797,7 +798,7 @@ export function TrialExamsSection({
                       x={chartW - padR}
                       y={Math.max(12, targetY - 5)}
                       textAnchor="end"
-                      className="fill-emerald-700 dark:fill-emerald-400 text-[10px] font-semibold"
+                      className="fill-emerald-700 dark:fill-emerald-400 text-[11px] font-semibold"
                     >
                       Hedef: {trend.targetNet}
                     </text>
@@ -832,7 +833,7 @@ export function TrialExamsSection({
                         x={cx}
                         y={Math.max(12, cy - 10)}
                         textAnchor="middle"
-                        className="fill-slate-900 dark:fill-slate-100 text-[10px] font-bold"
+                        className="fill-slate-900 dark:fill-slate-100 text-[11px] font-bold"
                       >
                         {pt.toplamNet}
                       </text>
@@ -840,7 +841,7 @@ export function TrialExamsSection({
                         x={cx}
                         y={chartH - 10}
                         textAnchor="middle"
-                        className="fill-slate-500 dark:fill-slate-400 text-[9px]"
+                        className="fill-slate-500 dark:fill-slate-400 text-[11px]"
                       >
                         {pt.tarih.slice(5)}
                       </text>
@@ -1006,7 +1007,7 @@ export function TrialExamsSection({
                   }
                   className="w-full accent-sky-700 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                 />
-                <div className="flex justify-between font-mono-tabular text-[10px] text-slate-500 dark:text-slate-400">
+                <div className="flex justify-between font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
                   <span>{bounds.minDelta} net</span>
                   <span>Mevcut: {sub.baseNet}</span>
                   <span>+{bounds.maxDelta} (Tavan: {sub.maxQuestions})</span>
@@ -1625,6 +1626,11 @@ export function MistakeBoxSection({
         setPickedMimeType(file.type || 'image/png');
         setPickedBase64(b64 || null);
         setPickedFileName(file.name);
+        void compressMistakeImageFile(file).then((compressed) => {
+          if (compressed) {
+            setGorselUrl(compressed);
+          }
+        });
       },
       onFailure: (failure) => {
         setFailedImageFile(failure.file);
@@ -2097,7 +2103,7 @@ export function MistakeBoxSection({
                       </span>
                       <span className="text-slate-400">·</span>
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${
                           card.zorlukSeviyesi === 'zor'
                             ? 'bg-red-100 text-red-900 dark:bg-red-950/60 dark:text-red-200'
                             : card.zorlukSeviyesi === 'kolay'

@@ -31,7 +31,7 @@ import {
   summarizeConfidencePolls,
 } from '../utils/expansionSuite12';
 import { readPowerJson, writePowerJson } from '../utils/powerSuite';
-import { fetchPowerSuiteScope, savePowerSuiteScope } from '../utils/powerSuiteSync';
+import { fetchPowerSuiteScope, fetchPowerSuiteScopeResult, savePowerSuiteScope } from '../utils/powerSuiteSync';
 import { GlassActionButton } from './GlassMotionControls';
 
 // ===========================================================================
@@ -391,13 +391,11 @@ export function ConfidencePollCard({ teacherUid }: { teacherUid: string }) {
   useEffect(() => {
     let active = true;
     userMutatedRef.current = false;
-    void fetchPowerSuiteScope<ConfidencePollItem[]>('confidence_polls', storageKey, []).then(
-      (remote) => {
-        if (!active || userMutatedRef.current || !Array.isArray(remote)) return;
-        if (remote.length > 0) {
-          writePowerJson(storageKey, remote);
-          setPolls(remote);
-        }
+    void fetchPowerSuiteScopeResult<ConfidencePollItem[]>('confidence_polls', storageKey, []).then(
+      (result) => {
+        if (!active || userMutatedRef.current || !result.found || !Array.isArray(result.data)) return;
+        writePowerJson(storageKey, result.data);
+        setPolls(result.data);
       }
     );
     return () => {

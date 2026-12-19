@@ -173,7 +173,9 @@ export async function replacePendingRuleBlocks(
 
 export async function createSingleBlock(
   userId: number,
-  draft: GeneratedBlockDraft
+  draft: Omit<GeneratedBlockDraft, 'durum'> & {
+    durum: 'bekliyor' | 'tamamlandi' | 'kacirildi' | 'kurtarildi';
+  }
 ) {
   try {
     const inserted = await db

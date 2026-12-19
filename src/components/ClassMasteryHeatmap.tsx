@@ -135,7 +135,7 @@ export function ClassMasteryHeatmap({
                           : 'border-transparent hover:border-slate-300 hover:bg-white dark:hover:border-[#252d3d] dark:hover:bg-[#11161f]'
                       }`}
                     >
-                      <span className="block text-[10px] font-bold uppercase tracking-wide text-sky-700 dark:text-sky-400">
+                      <span className="block text-[11px] font-bold uppercase tracking-wide text-sky-700 dark:text-sky-400">
                         {col.subject}
                       </span>
                       <span className="mt-0.5 block font-semibold text-slate-900 dark:text-slate-100">
@@ -166,7 +166,7 @@ export function ClassMasteryHeatmap({
                         )} ${isColSelected ? 'ring-2 ring-sky-500/70 ring-offset-1 dark:ring-offset-[#0d1017]' : ''}`}
                       >
                         <span className="text-xs font-bold">%{cell.score}</span>
-                        <span className="text-[10px] font-medium opacity-85">
+                        <span className="text-[11px] font-medium opacity-85">
                           {cell.mistakeCount} hata
                         </span>
                       </GlassInteractiveButton>

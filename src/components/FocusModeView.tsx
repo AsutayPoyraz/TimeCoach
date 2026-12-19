@@ -1753,19 +1753,19 @@ export function FocusModeView({
         className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/80 bg-white/60 px-4 py-2 text-[11px] text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017]/60 dark:text-slate-400"
       >
         <span>
-          <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200">
+          <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200">
             Space
           </kbd>{' '}
           Başlat / Duraklat
         </span>
         <span>
-          <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200">
+          <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200">
             N
           </kbd>{' '}
           Mini Not Çekmecesi
         </span>
         <span>
-          <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200">
+          <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200">
             Esc
           </kbd>{' '}
           Açık Pencereyi Kapat

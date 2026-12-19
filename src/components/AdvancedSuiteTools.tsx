@@ -46,10 +46,21 @@ import {
 } from '../utils/advancedSuite';
 import { readPowerJson, writePowerJson } from '../utils/powerSuite';
 import {
-  fetchPowerSuiteScope,
+  fetchPowerSuiteScopeResult,
+  fetchPushPreferences,
+  fetchSharedTeamGoalHours,
   getPowerSuiteAuthHeaders,
   savePowerSuiteScope,
+  savePushPreferences,
+  saveSharedTeamGoalHours,
+  sendTestWebPush,
 } from '../utils/powerSuiteSync';
+import {
+  DEFAULT_PUSH_PREFS,
+  PUSH_PREFS_STORAGE_KEY,
+  type PushNotificationPrefs,
+  normalizePushPrefs,
+} from '../utils/qualitySuite';
 import { GlassActionButton } from './GlassMotionControls';
 
 const VIDEO_SUBJECTS = [
@@ -511,13 +522,13 @@ export function VideoResourcesPanel({ userUid }: { userUid: string }) {
       skipNextSaveRef.current = true;
       setItems(readPowerJson<VideoResourceItem[]>(storageKey, []));
     }
-    void fetchPowerSuiteScope<VideoResourceItem[]>('video_resources', storageKey, []).then(
-      (remote) => {
+    void fetchPowerSuiteScopeResult<VideoResourceItem[]>('video_resources', storageKey, []).then(
+      (result) => {
         if (!active) return;
         hydratedRef.current = storageKey;
-        if (!userMutatedRef.current && Array.isArray(remote) && remote.length > 0) {
+        if (!userMutatedRef.current && result.found && Array.isArray(result.data)) {
           skipNextSaveRef.current = true;
-          setItems(remote.filter((v) => v && normalizeSafeHttpUrl(v.url)));
+          setItems(result.data.filter((v) => v && normalizeSafeHttpUrl(v.url)));
         }
       }
     );
@@ -710,10 +721,19 @@ export function WebPushSettingsCard({ authMode }: { authMode: 'supabase' | 'demo
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [prefs, setPrefs] = useState<PushNotificationPrefs>(() =>
+    normalizePushPrefs(readPowerJson<PushNotificationPrefs>(PUSH_PREFS_STORAGE_KEY, DEFAULT_PUSH_PREFS))
+  );
 
   useEffect(() => {
-    if (authMode !== 'supabase') return;
     let active = true;
+    void fetchPushPreferences<PushNotificationPrefs>(
+      PUSH_PREFS_STORAGE_KEY,
+      DEFAULT_PUSH_PREFS
+    ).then((remote) => {
+      if (active) setPrefs(normalizePushPrefs(remote));
+    });
+    if (authMode !== 'supabase') return () => { active = false; };
     void getPowerSuiteAuthHeaders()
       .then((headers) => {
         if (!active || !headers) return null;
@@ -732,6 +752,38 @@ export function WebPushSettingsCard({ authMode }: { authMode: 'supabase' | 'demo
       active = false;
     };
   }, [authMode]);
+
+  const updatePrefs = (patch: Partial<PushNotificationPrefs>) => {
+    const next = normalizePushPrefs({ ...prefs, ...patch });
+    setPrefs(next);
+    void savePushPreferences(PUSH_PREFS_STORAGE_KEY, next);
+  };
+
+  const handleSendTest = async () => {
+    setBusy(true);
+    setStatusText(null);
+    try {
+      const serverRes = await sendTestWebPush();
+      if (serverRes.ok && serverRes.sentCount > 0) {
+        setStatusText(serverRes.message);
+        return;
+      }
+      if (supported && Notification.permission === 'granted') {
+        new Notification('TimeCoach AI Test Bildirimi', {
+          body: 'Tarayıcı bildirimleri ve sessiz saat ayarların aktif.',
+        });
+        setStatusText(
+          serverRes.configured
+            ? `${serverRes.message} Yerel tarayıcı önizlemesi gösterildi.`
+            : 'Tarayıcı içi test bildirimi gösterildi (sunucu VAPID anahtarları tanımlı değil).'
+        );
+        return;
+      }
+      setStatusText(serverRes.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleEnableNotifications = async () => {
     if (!supported) {
@@ -813,22 +865,114 @@ export function WebPushSettingsCard({ authMode }: { authMode: 'supabase' | 'demo
         </p>
       )}
 
+      <div className="grid gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs sm:grid-cols-3 dark:border-[#1f2633] dark:bg-[#07090d]">
+        <label className="flex items-center gap-2 font-medium text-slate-700 dark:text-slate-300">
+          <input
+            type="checkbox"
+            checked={prefs.quietHoursEnabled}
+            onChange={(e) => updatePrefs({ quietHoursEnabled: e.target.checked })}
+            className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+          />
+          Sessiz Saatler
+        </label>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="time"
+            aria-label="Sessiz saat başlangıcı"
+            value={prefs.quietStart}
+            onChange={(e) => updatePrefs({ quietStart: e.target.value })}
+            disabled={!prefs.quietHoursEnabled}
+            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono-tabular text-xs text-slate-900 disabled:opacity-50 dark:border-[#252d3d] dark:bg-[#0d1118] dark:text-white"
+          />
+          <span className="text-slate-400">–</span>
+          <input
+            type="time"
+            aria-label="Sessiz saat bitişi"
+            value={prefs.quietEnd}
+            onChange={(e) => updatePrefs({ quietEnd: e.target.value })}
+            disabled={!prefs.quietHoursEnabled}
+            className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono-tabular text-xs text-slate-900 disabled:opacity-50 dark:border-[#252d3d] dark:bg-[#0d1118] dark:text-white"
+          />
+        </div>
+        <label className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+          <span>Blok öncesi (dk)</span>
+          <input
+            type="number"
+            min={5}
+            max={60}
+            step={5}
+            aria-label="Blok öncesi bildirim dakikası"
+            value={prefs.blockReminderMinutes}
+            onChange={(e) => updatePrefs({ blockReminderMinutes: Number(e.target.value) || 10 })}
+            className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono-tabular text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#0d1118] dark:text-white"
+          />
+        </label>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="text-slate-500 dark:text-slate-400">
           {serverConfigured
-            ? 'Sunucu VAPID anahtarları tanımlı; cihaz aboneliği kaydedilebilir.'
-            : 'VAPID ortam değişkenleri ayarlanmadığında güvenli tarayıcı içi bildirim modu kullanılır.'}
+            ? 'Sunucu VAPID anahtarları tanımlı; cihaz aboneliği ve gönderim hazır.'
+            : 'VAPID ortam değişkenleri ayarlanmadığında sessiz saatlere uyumlu tarayıcı içi bildirim modu kullanılır.'}
         </span>
-        <GlassActionButton
-          type="button"
-          variant="primary"
-          size="xs"
-          disabled={busy || !supported}
-          onClick={() => void handleEnableNotifications()}
-        >
-          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-          {permission === 'granted' ? 'Push Kaydını Yenile' : 'Bildirimleri Aç'}
-        </GlassActionButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <GlassActionButton
+            type="button"
+            variant="secondary"
+            size="xs"
+            disabled={busy || !supported}
+            onClick={() => void handleSendTest()}
+          >
+            Test Bildirimi Gönder
+          </GlassActionButton>
+          {authMode === 'supabase' && permission === 'granted' && (
+            <GlassActionButton
+              type="button"
+              variant="secondary"
+              size="xs"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  let endpoint = '';
+                  if ('serviceWorker' in navigator && 'PushManager' in window) {
+                    const reg = await navigator.serviceWorker.ready;
+                    const existing = await reg.pushManager.getSubscription();
+                    if (existing) {
+                      endpoint = existing.endpoint;
+                      await existing.unsubscribe();
+                    }
+                  }
+                  const headers = await getPowerSuiteAuthHeaders();
+                  if (headers) {
+                    await fetch('/api/push/subscribe', {
+                      method: 'DELETE',
+                      headers,
+                      body: JSON.stringify({ endpoint }),
+                    });
+                  }
+                  setStatusText('Bu cihazdaki arka plan bildirim aboneliği kaldırıldı.');
+                } catch {
+                  setStatusText('Abonelik kaldırılırken bir hata oluştu.');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Aboneliği Kaldır
+            </GlassActionButton>
+          )}
+          <GlassActionButton
+            type="button"
+            variant="primary"
+            size="xs"
+            disabled={busy || !supported}
+            onClick={() => void handleEnableNotifications()}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {permission === 'granted' ? 'Push Kaydını Yenile' : 'Bildirimleri Aç'}
+          </GlassActionButton>
+        </div>
       </div>
     </section>
   );
@@ -867,18 +1011,16 @@ export function TeamFocusMarathonCard({
     setGoalsMap(localMerged);
     setGoalHoursInput(localMerged[scopeKey] ?? 50);
 
-    void fetchPowerSuiteScope<Record<string, number>>('team_goals', sharedStorageKey, {}).then(
-      (remote) => {
-        if (!active || !remote || typeof remote !== 'object') return;
-        const merged = mergeTeamGoalMap(
-          readPowerJson<Record<string, number>>(sharedStorageKey, localMerged),
-          remote
-        );
-        writePowerJson(sharedStorageKey, merged);
-        setGoalsMap(merged);
-        setGoalHoursInput(merged[scopeKey] ?? 50);
-      }
-    );
+    void fetchSharedTeamGoalHours(scopeKey).then((sharedHours) => {
+      if (!active || sharedHours === null) return;
+      const merged = mergeTeamGoalMap(
+        readPowerJson<Record<string, number>>(sharedStorageKey, localMerged),
+        { [scopeKey]: sharedHours }
+      );
+      writePowerJson(sharedStorageKey, merged);
+      setGoalsMap(merged);
+      setGoalHoursInput(merged[scopeKey] ?? 50);
+    });
     return () => {
       active = false;
     };
@@ -896,7 +1038,8 @@ export function TeamFocusMarathonCard({
     const next = mergeTeamGoalMap(goalsMap, latestLocal, { scopeKey, goalHours: safeHours });
     setGoalsMap(next);
     setGoalHoursInput(safeHours);
-    void savePowerSuiteScope('team_goals', sharedStorageKey, next);
+    writePowerJson(sharedStorageKey, next);
+    void saveSharedTeamGoalHours(scopeKey, safeHours);
   };
 
   return (

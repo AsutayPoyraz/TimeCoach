@@ -45,7 +45,7 @@ import {
   parseExamResultCardText,
 } from '../utils/expansionSuite12';
 import { readPowerJson, writePowerJson } from '../utils/powerSuite';
-import { fetchPowerSuiteScope, savePowerSuiteScope } from '../utils/powerSuiteSync';
+import { fetchPowerSuiteScopeResult, savePowerSuiteScope } from '../utils/powerSuiteSync';
 import { GlassActionButton } from './GlassMotionControls';
 
 const SCHOOL_SUBJECTS = [
@@ -152,19 +152,20 @@ export function ObpPlacementCalculatorCard({
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-white"
           />
         </label>
-        <label className="block space-y-1 text-xs">
-          <span className="font-medium text-slate-700 dark:text-slate-300">Diploma / OBP (50–100)</span>
-          <input
-            type="number"
-            min={50}
-            max={100}
-            step={0.5}
-            disabled={examType === 'LGS'}
-            value={diplomaScore}
-            onChange={(e) => setDiplomaScore(Number(e.target.value))}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs text-slate-900 disabled:opacity-50 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-white"
-          />
-        </label>
+        {examType !== 'LGS' && (
+          <label className="block space-y-1 text-xs">
+            <span className="font-medium text-slate-700 dark:text-slate-300">Diploma / OBP (50–100)</span>
+            <input
+              type="number"
+              min={50}
+              max={100}
+              step={0.5}
+              value={diplomaScore}
+              onChange={(e) => setDiplomaScore(Number(e.target.value))}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-white"
+            />
+          </label>
+        )}
         <label className="block space-y-1 text-xs">
           <span className="font-medium text-slate-700 dark:text-slate-300">Hedef Puan</span>
           <input
@@ -247,12 +248,10 @@ export function SchoolGradesTrackerCard({ userUid }: { userUid: string }) {
     let active = true;
     userMutatedRef.current = false;
     setEntries(readPowerJson<SchoolGradeEntry[]>(storageKey, []));
-    void fetchPowerSuiteScope<SchoolGradeEntry[]>('school_grades', storageKey, []).then((remote) => {
-      if (!active || userMutatedRef.current || !Array.isArray(remote)) return;
-      if (remote.length > 0) {
-        writePowerJson(storageKey, remote);
-        setEntries(remote);
-      }
+    void fetchPowerSuiteScopeResult<SchoolGradeEntry[]>('school_grades', storageKey, []).then((result) => {
+      if (!active || userMutatedRef.current || !result.found || !Array.isArray(result.data)) return;
+      writePowerJson(storageKey, result.data);
+      setEntries(result.data);
     });
     return () => {
       active = false;
@@ -449,15 +448,23 @@ export function ExamResultCardScannerCard({
 
   const handleFileLoad = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    if (file.size > 1_000_000) {
+      setNotice('Dosya boyutu en fazla 1 MB olabilir.');
+      return;
+    }
     if (file.type.startsWith('text/') || file.name.endsWith('.csv') || file.name.endsWith('.txt')) {
-      const content = await file.text();
-      setRawText(content.slice(0, 12_000));
-      setNotice(`"${file.name}" dosyasından metin yüklendi; önizlemeyi kontrol edip aktarabilirsin.`);
+      try {
+        const content = await file.text();
+        setRawText(content.slice(0, 12_000));
+        setNotice(`"${file.name}" dosyasından metin yüklendi; önizlemeyi kontrol edip aktarabilirsin.`);
+      } catch {
+        setNotice('Dosya okunamadı. Lütfen metni doğrudan yapıştırarak dene.');
+      }
     } else {
       setNotice('Metin/CSV dosyaları doğrudan okunur; görsel karnelerdeki net satırlarını aşağıya yapıştırabilirsin.');
     }
-    e.target.value = '';
   };
 
   const handleImport = () => {
@@ -570,13 +577,11 @@ export function ReadingSpeedTrainerCard({ userUid }: { userUid: string }) {
     let active = true;
     userMutatedRef.current = false;
     setHistory(readPowerJson<ReadingHistoryEntry[]>(storageKey, []));
-    void fetchPowerSuiteScope<ReadingHistoryEntry[]>('reading_history', storageKey, []).then(
-      (remote) => {
-        if (!active || userMutatedRef.current || !Array.isArray(remote)) return;
-        if (remote.length > 0) {
-          writePowerJson(storageKey, remote);
-          setHistory(remote);
-        }
+    void fetchPowerSuiteScopeResult<ReadingHistoryEntry[]>('reading_history', storageKey, []).then(
+      (result) => {
+        if (!active || userMutatedRef.current || !result.found || !Array.isArray(result.data)) return;
+        writePowerJson(storageKey, result.data);
+        setHistory(result.data);
       }
     );
     return () => {
@@ -749,9 +754,10 @@ export function ConceptMapCanvasCard({ userUid }: { userUid: string }) {
   useEffect(() => {
     let active = true;
     userMutatedRef.current = false;
-    void fetchPowerSuiteScope<ConceptMapDocument>('concept_maps', storageKey, defaultMap).then(
-      (remote) => {
-        if (!active || userMutatedRef.current || !remote || !Array.isArray(remote.nodes)) return;
+    void fetchPowerSuiteScopeResult<ConceptMapDocument>('concept_maps', storageKey, defaultMap).then(
+      (result) => {
+        const remote = result.data;
+        if (!active || userMutatedRef.current || !result.found || !remote || !Array.isArray(remote.nodes)) return;
         const clean = normalizeConceptMap(remote);
         writePowerJson(storageKey, clean);
         setDoc(clean);
@@ -940,17 +946,26 @@ export function StudyBuddyCard({
   useEffect(() => {
     let active = true;
     userMutatedRef.current = false;
-    void fetchPowerSuiteScope<BuddyCommitmentState>('buddy_commitments', storageKey, defaultState).then(
-      (remote) => {
-        if (!active || userMutatedRef.current || !remote || typeof remote.partnerName !== 'string') return;
-        writePowerJson(storageKey, remote);
-        setState(remote);
+    setState(readPowerJson<BuddyCommitmentState>(storageKey, defaultState));
+    void fetchPowerSuiteScopeResult<BuddyCommitmentState>('buddy_commitments', storageKey, defaultState).then(
+      (result) => {
+        if (!active || userMutatedRef.current || !result.found || !result.data || typeof result.data.partnerName !== 'string') return;
+        writePowerJson(storageKey, result.data);
+        setState(result.data);
       }
     );
     return () => {
       active = false;
     };
   }, [storageKey]);
+
+  useEffect(() => {
+    setState((prev) =>
+      prev.myCompletedBlocks === completedTodayBlocks
+        ? prev
+        : { ...prev, myCompletedBlocks: completedTodayBlocks }
+    );
+  }, [completedTodayBlocks]);
 
   const persist = (next: BuddyCommitmentState) => {
     userMutatedRef.current = true;
@@ -996,13 +1011,20 @@ export function StudyBuddyCard({
             type="button"
             variant={state.myCheckedIn ? 'secondary' : 'primary'}
             size="xs"
-            onClick={() =>
+            onClick={() => {
+              const nextChecked = !state.myCheckedIn;
+              let nextStreak = state.streakDays;
+              if (state.partnerCheckedIn) {
+                nextStreak = nextChecked
+                  ? state.streakDays + 1
+                  : Math.max(0, state.streakDays - 1);
+              }
               persist({
                 ...state,
-                myCheckedIn: !state.myCheckedIn,
-                streakDays: !state.myCheckedIn && state.partnerCheckedIn ? state.streakDays + 1 : state.streakDays,
-              })
-            }
+                myCheckedIn: nextChecked,
+                streakDays: nextStreak,
+              });
+            }}
           >
             {state.myCheckedIn ? 'Gün Sonu Onaylı ✓' : 'Sözümü Tamamladım'}
           </GlassActionButton>

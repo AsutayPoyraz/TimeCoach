@@ -153,7 +153,7 @@ export function SpacedRepetitionQueue({
                         EF {(card.easeFactor ?? 2.5).toFixed(2)} · {card.intervalDays ?? 1}g aralık
                       </span>
                       {daysToExam !== null && (
-                        <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                        <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
                           <Flame className="h-3 w-3" aria-hidden="true" />
                           Sınava {daysToExam} gün · Sıkıştırılmış
                         </span>

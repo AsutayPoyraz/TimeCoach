@@ -12,6 +12,15 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { Pool } from 'pg';
 import { GoogleGenAI } from '@google/genai';
+import * as webpushNamespace from 'web-push';
+import {
+  DEFAULT_PUSH_PREFS,
+  isWithinQuietHours,
+  normalizePushPrefs,
+} from './src/utils/qualitySuite.ts';
+const webpush =
+  (webpushNamespace as unknown as { default?: typeof webpushNamespace }).default ??
+  webpushNamespace;
 import { enforceRole, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { deleteUserByUid, getOrCreateUser, updateUserProfile } from './src/db/users.ts';
 import {
@@ -97,7 +106,7 @@ import {
   upsertPowerSuiteStateDb,
 } from './src/db/powerSuiteRepository.ts';
 import {
-  isSafeHttpUrl,
+  isSafePushEndpointUrl,
   validateBackupImportPayload,
 } from './src/utils/advancedSuite.ts';
 import {
@@ -674,8 +683,8 @@ async function startServer() {
       const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
       const p256dh = typeof req.body?.keys?.p256dh === 'string' ? req.body.keys.p256dh.trim() : '';
       const authKey = typeof req.body?.keys?.auth === 'string' ? req.body.keys.auth.trim() : '';
-      if (!isSafeHttpUrl(endpoint) || p256dh.length < 16 || p256dh.length > 512 || authKey.length < 8 || authKey.length > 256) {
-        res.status(400).json({ error: 'Geçersiz push abonelik bilgisi.' });
+      if (!isSafePushEndpointUrl(endpoint) || p256dh.length < 16 || p256dh.length > 512 || authKey.length < 8 || authKey.length > 256) {
+        res.status(400).json({ error: 'Geçersiz push abonelik bilgisi (HTTPS zorunludur).' });
         return;
       }
       const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
@@ -692,6 +701,245 @@ async function startServer() {
     } catch (error) {
       res.status(500).json({
         error: sanitizePublicErrorMessage(error, 'Bildirim aboneliği kaydedilemedi.'),
+      });
+    }
+  });
+
+  app.delete('/api/push/subscribe', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      const existing = await getPowerSuiteStateDb(user.id, 'push_subscriptions');
+      const current = Array.isArray(existing.data)
+        ? (existing.data as Array<{ endpoint?: string }>)
+        : [];
+      const next = endpoint ? current.filter((item) => item?.endpoint !== endpoint) : [];
+      await upsertPowerSuiteStateDb(user.id, 'push_subscriptions', next);
+      res.json({ ok: true, subscriptionCount: next.length });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Bildirim aboneliği kaldırılamadı.'),
+      });
+    }
+  });
+
+  app.get('/api/push/preferences', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      const existing = await getPowerSuiteStateDb(user.id, 'push_preferences');
+      const prefs = existing.data ? normalizePushPrefs(existing.data) : { ...DEFAULT_PUSH_PREFS };
+      res.json({ prefs });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Bildirim tercihleri alınamadı.'),
+      });
+    }
+  });
+
+  app.put('/api/push/preferences', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      const prefs = normalizePushPrefs(req.body);
+      await upsertPowerSuiteStateDb(user.id, 'push_preferences', prefs);
+      res.json({ ok: true, prefs });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Bildirim tercihleri kaydedilemedi.'),
+      });
+    }
+  });
+
+  app.post('/api/push/test', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const publicKey = process.env.VAPID_PUBLIC_KEY?.trim() || '';
+      const privateKey = process.env.VAPID_PRIVATE_KEY?.trim() || '';
+      const subject = process.env.VAPID_SUBJECT?.trim() || 'mailto:destek@timecoach.app';
+      if (!publicKey || !privateKey) {
+        res.json({
+          ok: false,
+          configured: false,
+          sentCount: 0,
+          message: 'Sunucu VAPID anahtarları tanımlı olmadığı için yalnızca tarayıcı içi test bildirimi kullanılabilir.',
+        });
+        return;
+      }
+
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      const prefsState = await getPowerSuiteStateDb(user.id, 'push_preferences');
+      const prefs = prefsState.data ? normalizePushPrefs(prefsState.data) : { ...DEFAULT_PUSH_PREFS };
+      const respectQuiet = req.body?.respectQuietHours === true;
+      if (respectQuiet && isWithinQuietHours(new Date(), prefs)) {
+        res.json({
+          ok: true,
+          configured: true,
+          sentCount: 0,
+          message: 'Sessiz saatler aktif olduğu için bildirim ertelendi.',
+        });
+        return;
+      }
+
+      const existing = await getPowerSuiteStateDb(user.id, 'push_subscriptions');
+      const subs = Array.isArray(existing.data)
+        ? (existing.data as Array<{
+            endpoint: string;
+            keys: { p256dh: string; auth: string };
+            createdAt?: string;
+          }>)
+        : [];
+      if (subs.length === 0) {
+        res.json({
+          ok: false,
+          configured: true,
+          sentCount: 0,
+          message: 'Kayıtlı cihaz aboneliği bulunamadı. Önce “Bildirimleri Aç / Push Kaydını Yenile” düğmesine tıklayın.',
+        });
+        return;
+      }
+
+      webpush.setVapidDetails(subject, publicKey, privateKey);
+      const payload = JSON.stringify({
+        title: 'TimeCoach AI Test Bildirimi',
+        body: 'Arka plan bildirim aboneliğin sorunsuz çalışıyor.',
+        tag: `tc-test-${Date.now()}`,
+      });
+
+      let sentCount = 0;
+      const retained: typeof subs = [];
+      for (const sub of subs) {
+        if (!sub?.endpoint || !isSafePushEndpointUrl(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) {
+          continue;
+        }
+        try {
+          await webpush.sendNotification(
+            { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } },
+            payload,
+            { TTL: 300 }
+          );
+          sentCount += 1;
+          retained.push(sub);
+        } catch (err: unknown) {
+          const statusCode =
+            typeof err === 'object' && err !== null && 'statusCode' in err
+              ? Number((err as { statusCode?: number }).statusCode)
+              : 0;
+          // 404/410: süresi dolmuş abonelikleri temizle
+          if (statusCode !== 404 && statusCode !== 410) {
+            retained.push(sub);
+          }
+        }
+      }
+
+      if (retained.length !== subs.length) {
+        await upsertPowerSuiteStateDb(user.id, 'push_subscriptions', retained);
+      }
+
+      res.json({
+        ok: sentCount > 0,
+        configured: true,
+        sentCount,
+        message:
+          sentCount > 0
+            ? `${sentCount} cihaza test bildirimi gönderildi.`
+            : 'Test bildirimi gönderilemedi; abonelik yenilenmesi gerekebilir.',
+      });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Test bildirimi gönderilemedi.'),
+      });
+    }
+  });
+
+  // Ortak Takım/Sınıf Odak Maratonu Hedefi (öğretmen/oda kurucusu ile üyeler arasında paylaşılır)
+  app.get('/api/team-goals/:scopeKey', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const scopeKey = String(req.params.scopeKey ?? '').trim();
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      let ownerUserId: number | null = null;
+      if (scopeKey.startsWith('class_')) {
+        const grupId = Number(scopeKey.slice(6));
+        if (!Number.isInteger(grupId) || grupId <= 0) {
+          res.status(400).json({ error: 'Geçersiz sınıf hedef anahtarı.' });
+          return;
+        }
+        const groups = await listClassGroupsForUser(user.id, user.rol as UserRole);
+        const match = groups.find((g) => g.grupId === grupId);
+        if (!match) {
+          res.status(404).json({ error: 'Sınıf grubu bulunamadı veya erişim yetkiniz yok.' });
+          return;
+        }
+        ownerUserId = match.ogretmenUserId;
+      } else if (scopeKey.startsWith('room_')) {
+        const odaId = Number(scopeKey.slice(5));
+        if (!Number.isInteger(odaId) || odaId <= 0) {
+          res.status(400).json({ error: 'Geçersiz oda hedef anahtarı.' });
+          return;
+        }
+        const rooms = await listMyFocusRooms(user.id);
+        const match = rooms.find((r) => r.odaId === odaId);
+        if (!match) {
+          res.status(404).json({ error: 'Odak odası bulunamadı veya erişim yetkiniz yok.' });
+          return;
+        }
+        ownerUserId = match.kurucuUserId;
+      } else {
+        res.status(400).json({ error: 'Geçersiz hedef kapsamı.' });
+        return;
+      }
+      const state = await getPowerSuiteStateDb(ownerUserId, 'team_goals');
+      const map =
+        state.found && state.data && typeof state.data === 'object' && !Array.isArray(state.data)
+          ? (state.data as Record<string, unknown>)
+          : {};
+      const goalHours = typeof map[scopeKey] === 'number' ? Number(map[scopeKey]) : null;
+      res.json({ scopeKey, goalHours, found: goalHours !== null });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Takım hedefi alınamadı.'),
+      });
+    }
+  });
+
+  app.put('/api/team-goals/:scopeKey', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const scopeKey = String(req.params.scopeKey ?? '').trim();
+      const rawHours = Number(req.body?.goalHours);
+      if (!Number.isFinite(rawHours) || rawHours < 5 || rawHours > 500) {
+        res.status(400).json({ error: 'Haftalık hedef 5 ile 500 saat arasında olmalıdır.' });
+        return;
+      }
+      const goalHours = Math.round(rawHours);
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (scopeKey.startsWith('class_')) {
+        const grupId = Number(scopeKey.slice(6));
+        const groups = await listClassGroupsForUser(user.id, user.rol as UserRole);
+        const match = groups.find((g) => g.grupId === grupId);
+        if (!match || match.ogretmenUserId !== user.id) {
+          res.status(403).json({ error: 'Yalnızca sınıf öğretmeni ortak hedefi güncelleyebilir.' });
+          return;
+        }
+      } else if (scopeKey.startsWith('room_')) {
+        const odaId = Number(scopeKey.slice(5));
+        const rooms = await listMyFocusRooms(user.id);
+        const match = rooms.find((r) => r.odaId === odaId);
+        if (!match || match.kurucuUserId !== user.id) {
+          res.status(403).json({ error: 'Yalnızca oda kurucusu ortak hedefi güncelleyebilir.' });
+          return;
+        }
+      } else {
+        res.status(400).json({ error: 'Geçersiz hedef kapsamı.' });
+        return;
+      }
+      const existing = await getPowerSuiteStateDb(user.id, 'team_goals');
+      const currentMap =
+        existing.found && existing.data && typeof existing.data === 'object' && !Array.isArray(existing.data)
+          ? (existing.data as Record<string, number>)
+          : {};
+      const nextMap = { ...currentMap, [scopeKey]: goalHours };
+      await upsertPowerSuiteStateDb(user.id, 'team_goals', nextMap);
+      res.json({ ok: true, scopeKey, goalHours });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Takım hedefi kaydedilemedi.'),
       });
     }
   });
@@ -1072,19 +1320,33 @@ async function startServer() {
         updatedPrefs = true;
       }
 
+      const existingWorkspace = await getUserWorkspaceData(user.id);
+      const existingBlockKeys = new Set(
+        existingWorkspace.blocks.map(
+          (b) => `${b.dersAdi.trim().toLocaleLowerCase('tr-TR')}|${new Date(b.baslangicZamani).toISOString()}`
+        )
+      );
+
       const maxImportBlocks = 60;
       const truncatedBlocksCount = Math.max(0, validation.studyBlocks.length - maxImportBlocks);
       let restoredBlocksCount = 0;
+      let skippedDuplicateBlocksCount = 0;
       for (const blk of validation.studyBlocks.slice(0, maxImportBlocks)) {
+        const key = `${blk.dersAdi.trim().toLocaleLowerCase('tr-TR')}|${new Date(blk.baslangicZamani).toISOString()}`;
+        if (existingBlockKeys.has(key)) {
+          skippedDuplicateBlocksCount += 1;
+          continue;
+        }
         await createSingleBlock(user.id, {
           dersAdi: blk.dersAdi,
           konuNotu: blk.konuNotu ?? '',
           baslangicZamani: blk.baslangicZamani,
           sureDk: blk.sureDk,
           molaDk: blk.molaDk,
-          durum: 'bekliyor',
+          durum: blk.durum,
           kaynak: 'manuel',
         });
+        existingBlockKeys.add(key);
         restoredBlocksCount += 1;
       }
 
@@ -1099,6 +1361,7 @@ async function startServer() {
         ok: true,
         updatedPrefs,
         restoredBlocksCount,
+        skippedDuplicateBlocksCount,
         truncatedBlocksCount,
         restoredScopesCount,
         droppedFieldsCount: validation.droppedFieldsCount,

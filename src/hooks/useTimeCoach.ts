@@ -163,6 +163,12 @@ import {
   type TeacherTemplateItem,
 } from '../utils/teacherTemplates';
 import { sanitizeRecurringFixedSlots } from '../utils/coachingSuite2';
+import {
+  enqueueOfflineMutation,
+  flushOfflineMutationQueue,
+  isLikelyNetworkFailure,
+} from '../utils/offlineSyncQueue';
+import { BACKUP_IMPORTED_EVENT } from '../utils/powerSuiteSync';
 
 export type AuthMode = 'loading' | 'unauthenticated' | 'supabase' | 'demo';
 
@@ -1595,6 +1601,58 @@ export function useTimeCoach() {
     return () => window.clearInterval(timer);
   }, [authFetch, authMode, hasPendingFocusApproval, profile?.rol]);
 
+  // Yedek geri yüklendiğinde ekran verilerini otomatik yenile
+  useEffect(() => {
+    const onBackupImported = async () => {
+      if (authMode === 'supabase') {
+        try {
+          const meData = await authFetch('/api/me');
+          if (meData?.profile) setProfile(meData.profile as UserProfile);
+          if (Array.isArray(meData?.blocks)) setBlocks(meData.blocks);
+          if (Array.isArray(meData?.sessions)) setSessions(meData.sessions);
+          if (Array.isArray(meData?.coachLogs)) setCoachLogs(meData.coachLogs);
+          setStatusNotice('Yedek verileri geri yüklendi ve ekran otomatik güncellendi.');
+        } catch {
+          // yoksay
+        }
+      } else {
+        setStatusNotice('Yedek araç verileri güncellendi.');
+      }
+    };
+    window.addEventListener(BACKUP_IMPORTED_EVENT, onBackupImported);
+    return () => window.removeEventListener(BACKUP_IMPORTED_EVENT, onBackupImported);
+  }, [authFetch, authMode, setStatusNotice]);
+
+  // Bağlantı geri geldiğinde çevrimdışı kuyruğa alınmış odak oturumlarını otomatik eşitle
+  useEffect(() => {
+    if (authMode !== 'supabase') return;
+    const onOnline = () => {
+      void flushOfflineMutationQueue(async (item) => {
+        if (item.kind !== 'complete_session' && item.kind !== 'focus_session_complete') {
+          throw new Error('Desteklenmeyen çevrimdışı işlem türü.');
+        }
+        await authFetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'X-Idempotency-Key': item.idempotencyKey },
+          body: JSON.stringify(item.payload),
+        });
+      }).then(async (summary) => {
+        if (summary.succeeded > 0) {
+          setStatusNotice(`Çevrimdışı bekleyen ${summary.succeeded} odak oturumu eşitlendi.`);
+          try {
+            const meData = await authFetch('/api/me');
+            if (Array.isArray(meData?.blocks)) setBlocks(meData.blocks);
+            if (Array.isArray(meData?.sessions)) setSessions(meData.sessions);
+          } catch {
+            // yoksay
+          }
+        }
+      });
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [authFetch, authMode, setStatusNotice]);
+
   // Veli seçili öğrenciyi linkedStudents ile senkronize tut
   useEffect(() => {
     if (linkedStudents.length === 0) {
@@ -1715,9 +1773,23 @@ export function useTimeCoach() {
     ) => {
       clearAllNotifications();
       const normalizedEmail = email.trim().toLowerCase();
-      if (normalizedEmail === 'test@test.com' && password === '123456') {
-        enterDemoMode(context?.rol ?? 'ogrenci', context?.sinifDuzeyi);
-        return;
+      if (password === '123456') {
+        if (normalizedEmail === 'test@test.com') {
+          enterDemoMode(context?.rol ?? 'ogrenci', context?.sinifDuzeyi);
+          return;
+        }
+        if (normalizedEmail === 'ogrenci@test.com') {
+          enterDemoMode('ogrenci', context?.sinifDuzeyi);
+          return;
+        }
+        if (normalizedEmail === 'veli@test.com') {
+          enterDemoMode('veli', context?.sinifDuzeyi);
+          return;
+        }
+        if (normalizedEmail === 'ogretmen@test.com') {
+          enterDemoMode('ogretmen', context?.sinifDuzeyi);
+          return;
+        }
       }
       if (!supabase || !isSupabaseConfigured) {
         setErrorMessage(
@@ -2436,10 +2508,57 @@ export function useTimeCoach() {
           return { status: 'awaiting_parent', approvalRequest: res.approvalRequest };
         }
 
-        const res = await authFetch('/api/sessions', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
+        let res;
+        try {
+          res = await authFetch('/api/sessions', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+        } catch (err) {
+          if (isLikelyNetworkFailure(err)) {
+            const idempotencyKey = `focus_${payload.blockId}_${payload.gerceklesenSaniye}_${Date.now()}`;
+            enqueueOfflineMutation({
+              kind: 'focus_session_complete',
+              idempotencyKey,
+              payload: payload as unknown as Record<string, unknown>,
+            });
+            const nowOffline = new Date();
+            const startedOffline = new Date(
+              nowOffline.getTime() - payload.gerceklesenSaniye * 1000
+            );
+            const targetBlk = blocks.find((b) => b.blockId === payload.blockId);
+            setSessions((prev) => [
+              {
+                sessionId: Date.now(),
+                blockId: payload.blockId,
+                userId: profile?.id ?? 1,
+                dersAdi: payload.dersAdi ?? targetBlk?.dersAdi ?? null,
+                hedefSureDk: payload.hedefSureDk,
+                gerceklesenSure: payload.gerceklesenSure,
+                gerceklesenSaniye: payload.gerceklesenSaniye,
+                molaVerilenDk: Math.max(0, Math.round(payload.molaVerilenDk ?? 0)),
+                engellenenUygulamaSayisi: payload.engellenenUygulamaSayisi,
+                kesintiNedeni: payload.kesintiNedeni,
+                veliOnayDurumu: 'onay_gerekmiyor',
+                baslangicZamani: startedOffline.toISOString(),
+                bitisZamani: nowOffline.toISOString(),
+              },
+              ...prev,
+            ]);
+            if (payload.completed) {
+              setBlocks((prev) =>
+                prev.map((b) =>
+                  b.blockId === payload.blockId ? { ...b, durum: 'tamamlandi' } : b
+                )
+              );
+            }
+            setStatusNotice(
+              'Bağlantı koptuğu için odak oturumu çevrimdışı kuyruğa alındı; internet geldiğinde otomatik eşitlenecek.'
+            );
+            return { status: 'saved' };
+          }
+          throw err;
+        }
         if (res.requiresParentApproval) {
           setPendingFocusApprovals((prev) => [
             res.approvalRequest,

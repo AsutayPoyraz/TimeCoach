@@ -60,6 +60,10 @@ import {
 import { ExitTicketModal } from './ExitTicketModal';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { RemedialPackageBuilderModal } from './RemedialPackageBuilderModal';
+import {
+  ParentMeetingOnePagerButton,
+  printParentMeetingOnePager,
+} from './QualityEnhancements';
 import { GlassActionButton } from './GlassMotionControls';
 import { loadTeacherTemplates, type TeacherTemplateItem } from '../utils/teacherTemplates';
 import { computeWorkloadCalibration } from '../utils/roleEnhancements';
@@ -710,6 +714,49 @@ export function TeacherDashboardView({
                     Ortak Hedef Öner
                   </GlassActionButton>
                 )}
+                {uniqueStudents.length > 0 && (
+                  <ParentMeetingOnePagerButton
+                    onClick={() => {
+                      const targetStudent = uniqueStudents[0];
+                      const activeClass =
+                        classGroups.find((g) => g.grupId === selectedGroupId) ?? classGroups[0];
+                      const avgMin = reconciledStats?.ortalamaHaftalikOdakDk ?? 0;
+                      const compRate = reconciledStats?.ortalamaTamamlanmaOrani ?? 0;
+                      const completedCount = (reconciledStats?.dersDagilimi ?? []).reduce(
+                        (sum, d) => sum + (d.tamamlananSayisi ?? 0),
+                        0
+                      );
+                      const totalCount = (reconciledStats?.dersDagilimi ?? []).reduce(
+                        (sum, d) => sum + (d.blokSayisi ?? 0),
+                        0
+                      );
+                      const missedCount = Math.max(0, totalCount - completedCount);
+                      printParentMeetingOnePager({
+                        studentName: targetStudent.adSoyad,
+                        className: activeClass?.grupAdi ?? 'Sınıf',
+                        periodLabel: 'Son 4 Haftalık Özet',
+                        weeklyAvgMinutes: avgMin,
+                        completionRatePct: compRate,
+                        completedBlocks: completedCount,
+                        totalBlocks: totalCount,
+                        missedBlocks: missedCount,
+                        examTrendLabel:
+                          compRate >= 70
+                            ? 'Planlı çalışma ritmi istikrarlı biçimde ilerliyor.'
+                            : 'Düzenli kısa tekrar bloklarıyla ivme artırılabilir.',
+                        strengths: [
+                          compRate >= 60 ? 'Sınıf içi çalışma planına uyum' : 'Düzenli yoklama ve katılım',
+                          'Tekrar ve geri bildirimlere açıklık',
+                        ],
+                        growthAreas: [
+                          missedCount > 2
+                            ? 'Haftalık blokların günlere daha dengeli dağıtılması'
+                            : 'Zorlanılan dersler için kısa deneme analizleri',
+                        ],
+                      });
+                    }}
+                  />
+                )}
                 <GlassActionButton
                   type="button"
                   variant="secondary"
@@ -1266,7 +1313,8 @@ export function TeacherDashboardView({
               teamName={classGroups.length > 1 ? `${classGroups.length} Sınıf Ortak` : classGroups[0].grupAdi}
               completedMinutes={classGroups.reduce((sum, g) => {
                 const stat = reconciledStats?.sinifBazliIstatistikler?.[g.grupId];
-                const memberCount = Math.max(1, (g.uyeler ?? []).length);
+                const memberCount = (g.uyeler ?? []).length;
+                if (memberCount === 0) return sum;
                 return sum + Math.round((stat?.ortalamaHaftalikOdakDk ?? 0) * memberCount);
               }, 0)}
               canEditGoal
@@ -1405,7 +1453,7 @@ export function TeacherDashboardView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`inline-flex items-center rounded px-2 py-0.5 text-[10px] font-bold tracking-wide ${
+                        className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-bold tracking-wide ${
                           isFromTeacher
                             ? 'bg-sky-800 text-white'
                             : 'bg-emerald-800 text-white'

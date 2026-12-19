@@ -28,6 +28,8 @@ import { AI_PROVIDER_CATALOG, GRADE_OPTIONS } from '../utils/aiCatalog';
 import { maskEmailAddress } from '../utils/security';
 import { formatTime24h } from '../utils/timeFormat';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
+import { WebPushSettingsCard } from './AdvancedSuiteTools';
+import { AccountSecurityCard } from './QualityEnhancements';
 import { RewardProgressWallet } from './RewardProgressWallet';
 import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
@@ -859,6 +861,12 @@ export function ProfileSetupView({
           </div>
         </section>
       </form>
+
+      {/* Bildirim Tercihleri & Sessiz Saatler */}
+      <WebPushSettingsCard authMode={authMode} />
+
+      {/* Hesap Güvenliği & Oturumlar */}
+      <AccountSecurityCard email={profile.email} authMode={authMode} />
 
       {/* Bölüm 4: KVKK Aydınlatma, Veri Dışa Aktarımı ve Hesap Silme */}
       <KvkkRightsPanel

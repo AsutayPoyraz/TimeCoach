@@ -93,7 +93,7 @@ export function FocusXrayCard({ sessions, blocks, compact = false }: FocusXrayCa
                   title={`${bucket.slotLabel}: ${bucket.focusedMinutes} dk odak, ${bucket.warningCount} uyarı`}
                   className={`rounded-lg border px-2 py-2 text-center transition-colors ${INTENSITY_STYLES[bucket.intensity]}`}
                 >
-                  <p className="font-mono-tabular text-[10px] font-bold leading-none">
+                  <p className="font-mono-tabular text-[11px] font-bold leading-none">
                     {bucket.slotLabel.slice(0, 5)}
                   </p>
                   <p className="mt-1 font-mono-tabular text-[11px] font-semibold leading-none">

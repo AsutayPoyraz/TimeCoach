@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ALLOWED_IMPORT_SCOPES,
   build90DayFocusHeatmap,
   buildClassInviteBatchCsv,
   buildClassInviteMessageText,
@@ -13,6 +14,7 @@ import {
   detectAssignmentDateClash,
   filterMistakesForBooklet,
   isSafeHttpUrl,
+  isSafePushEndpointUrl,
   mergeTeamGoalMap,
   normalizeSafeHttpUrl,
   summarizeFocusBySoundAndHour,
@@ -271,3 +273,36 @@ test('mergeTeamGoalMap preserves other room and class goals when updating one sc
   });
 });
 
+test('isSafePushEndpointUrl requires HTTPS and blocks localhost or private IP targets', () => {
+  assert.equal(isSafePushEndpointUrl('https://fcm.googleapis.com/fcm/send/abc'), true);
+  assert.equal(isSafePushEndpointUrl('https://updates.push.services.mozilla.com/wpush/v2/x'), true);
+  assert.equal(isSafePushEndpointUrl('http://fcm.googleapis.com/fcm/send/abc'), false);
+  assert.equal(isSafePushEndpointUrl('https://localhost:3000/push'), false);
+  assert.equal(isSafePushEndpointUrl('https://127.0.0.1/push'), false);
+  assert.equal(isSafePushEndpointUrl('https://192.168.1.5/push'), false);
+  assert.equal(isSafePushEndpointUrl('https://10.0.0.1/push'), false);
+  assert.equal(isSafePushEndpointUrl('https://172.16.0.1/push'), false);
+  assert.equal(isSafePushEndpointUrl('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isSafePushEndpointUrl('https://[::1]/push'), false);
+  assert.equal(isSafePushEndpointUrl('invalid-url'), false);
+});
+
+test('ALLOWED_IMPORT_SCOPES includes expansion scopes while excluding teacher_availability', () => {
+  for (const scope of [
+    'school_grades',
+    'reading_history',
+    'concept_maps',
+    'buddy_commitments',
+    'weekend_rhythm',
+    'confidence_polls',
+    'preference_list',
+    'habit_chains',
+    'exam_prep_checklist',
+    'term_reflections',
+    'assignment_rubrics',
+    'exam_pacing_plans',
+  ]) {
+    assert.equal(ALLOWED_IMPORT_SCOPES.has(scope), true, `missing ${scope}`);
+  }
+  assert.equal(ALLOWED_IMPORT_SCOPES.has('teacher_availability'), false);
+});

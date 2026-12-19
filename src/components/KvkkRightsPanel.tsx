@@ -107,15 +107,35 @@ export function KvkkRightsPanel({
           typeof data.truncatedBlocksCount === 'number' && data.truncatedBlocksCount > 0
             ? ` (${data.truncatedBlocksCount} blok tek seferlik 60 blok sınırı nedeniyle atlandı.)`
             : '';
+        const dupNote =
+          typeof data.skippedDuplicateBlocksCount === 'number' && data.skippedDuplicateBlocksCount > 0
+            ? ` (${data.skippedDuplicateBlocksCount} yinelenen blok atlandı.)`
+            : '';
         setImportNotice(
           `Yedek geri yüklendi: ${data.restoredBlocksCount ?? 0} çalışma bloğu, ${data.restoredScopesCount ?? 0} araç alanı${
             data.updatedPrefs ? ' ve profil tercihleri' : ''
-          } güncellendi.${truncatedNote}`
+          } güncellendi.${dupNote}${truncatedNote}`
         );
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('timecoach-backup-imported'));
+        }
       } else {
+        let localRestoredCount = 0;
+        const userSuffix = profile.uid || String(profile.id);
+        for (const [scope, data] of Object.entries(pendingImport.summary.powerSuiteScopes)) {
+          try {
+            window.localStorage.setItem(`timecoach_${scope}_v1_${userSuffix}`, JSON.stringify(data));
+            localRestoredCount += 1;
+          } catch {
+            // depolama kotası doluysa yoksay
+          }
+        }
         setImportNotice(
-          `Demo modda doğrulandı: ${pendingImport.summary.summaryText}. Bulut hesabına giriş yaptığınızda verileriniz doğrudan hesabınıza aktarılır.`
+          `Demo modda ${localRestoredCount} araç alanı yerel olarak geri yüklendi (${pendingImport.summary.summaryText}).`
         );
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('timecoach-backup-imported'));
+        }
       }
       setPendingImport(null);
     } catch {

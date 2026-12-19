@@ -35,6 +35,32 @@ export function isSafeHttpUrl(rawUrl: string): boolean {
   }
 }
 
+export function isSafePushEndpointUrl(rawUrl: string): boolean {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed || trimmed.length > 2048) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^169\.254\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeSafeHttpUrl(rawUrl: string): string | null {
   const trimmed = String(rawUrl ?? '').trim();
   if (!isSafeHttpUrl(trimmed)) return null;
@@ -627,7 +653,7 @@ export interface RejectedBackupImport {
 }
 
 const ALLOWED_BLOCK_STATUSES = new Set(['bekliyor', 'tamamlandi', 'kacirildi', 'kurtarildi']);
-const ALLOWED_IMPORT_SCOPES = new Set([
+export const ALLOWED_IMPORT_SCOPES = new Set([
   'flashcards',
   'books',
   'notes',
@@ -636,6 +662,18 @@ const ALLOWED_IMPORT_SCOPES = new Set([
   'lap_history',
   'home_plan',
   'team_goals',
+  'school_grades',
+  'reading_history',
+  'concept_maps',
+  'buddy_commitments',
+  'weekend_rhythm',
+  'confidence_polls',
+  'preference_list',
+  'habit_chains',
+  'exam_prep_checklist',
+  'term_reflections',
+  'assignment_rubrics',
+  'exam_pacing_plans',
 ]);
 
 export function validateBackupImportPayload(

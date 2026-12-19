@@ -21,6 +21,7 @@ export type PowerSuiteScope =
   | 'teacher_availability'
   | 'team_goals'
   | 'push_subscriptions'
+  | 'push_preferences'
   | 'school_grades'
   | 'reading_history'
   | 'concept_maps'
@@ -51,29 +52,72 @@ export async function getPowerSuiteAuthHeaders(): Promise<Record<string, string>
 
 const getAuthHeaders = getPowerSuiteAuthHeaders;
 
-export async function fetchPowerSuiteScope<T>(
+export async function fetchPowerSuiteScopeResult<T>(
   scope: PowerSuiteScope,
   localKey: string,
   fallback: T
-): Promise<T> {
+): Promise<{ found: boolean; data: T }> {
   const localVal = readPowerJson<T>(localKey, fallback);
   const headers = await getAuthHeaders();
-  if (!headers) return localVal;
+  if (!headers) return { found: false, data: localVal };
 
   try {
     const res = await fetch(`/api/power-suite/${encodeURIComponent(scope)}`, {
       method: 'GET',
       headers,
     });
-    if (!res.ok) return localVal;
+    if (!res.ok) return { found: false, data: localVal };
     const json = (await res.json()) as { found?: boolean; data?: T };
     if (json.found && json.data !== undefined && json.data !== null) {
       writePowerJson(localKey, json.data);
-      return json.data;
+      return { found: true, data: json.data };
     }
-    return localVal;
+    return { found: false, data: localVal };
   } catch {
-    return localVal;
+    return { found: false, data: localVal };
+  }
+}
+
+export async function fetchPowerSuiteScope<T>(
+  scope: PowerSuiteScope,
+  localKey: string,
+  fallback: T
+): Promise<T> {
+  const result = await fetchPowerSuiteScopeResult<T>(scope, localKey, fallback);
+  return result.data;
+}
+
+export async function fetchSharedTeamGoalHours(scopeKey: string): Promise<number | null> {
+  const headers = await getAuthHeaders();
+  if (!headers) return null;
+  try {
+    const res = await fetch(`/api/team-goals/${encodeURIComponent(scopeKey)}`, {
+      method: 'GET',
+      headers,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { found?: boolean; goalHours?: number | null };
+    return json.found && typeof json.goalHours === 'number' ? json.goalHours : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveSharedTeamGoalHours(
+  scopeKey: string,
+  goalHours: number
+): Promise<boolean> {
+  const headers = await getAuthHeaders();
+  if (!headers) return false;
+  try {
+    const res = await fetch(`/api/team-goals/${encodeURIComponent(scopeKey)}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ goalHours }),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 
@@ -238,3 +282,91 @@ export async function saveTeacherAvailability(
     // Çevrimdışıysa yerel önbellekte kalır
   }
 }
+
+export const BACKUP_IMPORTED_EVENT = 'timecoach-backup-imported';
+
+export async function fetchPushPreferences<T>(storageKey: string, fallback: T): Promise<T> {
+  const localVal = readPowerJson<T>(storageKey, fallback);
+  const headers = await getAuthHeaders();
+  if (!headers) return localVal;
+  try {
+    const res = await fetch('/api/push/preferences', { method: 'GET', headers });
+    if (!res.ok) return localVal;
+    const json = (await res.json()) as { prefs?: T };
+    if (json.prefs && typeof json.prefs === 'object') {
+      writePowerJson(storageKey, json.prefs);
+      return json.prefs;
+    }
+    return localVal;
+  } catch {
+    return localVal;
+  }
+}
+
+export async function savePushPreferences<T>(storageKey: string, prefs: T): Promise<void> {
+  writePowerJson(storageKey, prefs);
+  const headers = await getAuthHeaders();
+  if (!headers) return;
+  try {
+    await fetch('/api/push/preferences', {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(prefs),
+    });
+  } catch {
+    // Çevrimdışıysa yerel önbellekte kalır
+  }
+}
+
+export async function sendTestWebPush(): Promise<{
+  ok: boolean;
+  sentCount: number;
+  configured: boolean;
+  message: string;
+}> {
+  const headers = await getAuthHeaders();
+  if (!headers) {
+    return {
+      ok: false,
+      sentCount: 0,
+      configured: false,
+      message: 'Demo modunda sunucu push testi yerine tarayıcı bildirimi gösterildi.',
+    };
+  }
+  try {
+    const res = await fetch('/api/push/test', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      sentCount?: number;
+      configured?: boolean;
+      message?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        sentCount: 0,
+        configured: Boolean(json.configured),
+        message: json.error || json.message || 'Test bildirimi gönderilemedi.',
+      };
+    }
+    return {
+      ok: Boolean(json.ok),
+      sentCount: Number(json.sentCount ?? 0),
+      configured: Boolean(json.configured),
+      message: json.message || 'Test bildirimi gönderildi.',
+    };
+  } catch {
+    return {
+      ok: false,
+      sentCount: 0,
+      configured: false,
+      message: 'Sunucuya ulaşılamadığı için test bildirimi gönderilemedi.',
+    };
+  }
+}
+

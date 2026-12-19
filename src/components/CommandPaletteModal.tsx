@@ -92,7 +92,7 @@ export function CommandPaletteModal({
             placeholder="Ekran, öğrenci, rapor veya hızlı işlem ara..."
             className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-white"
           />
-          <span className="hidden sm:inline-flex items-center gap-0.5 rounded border border-slate-200 px-1.5 py-0.5 font-mono-tabular text-[10px] text-slate-500 dark:border-[#252d3d] dark:text-slate-400">
+          <span className="hidden sm:inline-flex items-center gap-0.5 rounded border border-slate-200 px-1.5 py-0.5 font-mono-tabular text-[11px] text-slate-500 dark:border-[#252d3d] dark:text-slate-400">
             <Command className="h-2.5 w-2.5" aria-hidden="true" />K
           </span>
           <button

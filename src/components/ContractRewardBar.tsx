@@ -62,7 +62,7 @@ export function ContractRewardBar({
         <div className="flex items-center gap-2 shrink-0">
           {goalContract && (
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                 goalContract.ogrenciOnayi && goalContract.veliOnayi
                   ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                   : 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'

@@ -104,6 +104,7 @@ import { QuickCheerBar } from './QuickCheerBar';
 import { RewardPoolManager } from './RewardPoolManager';
 import { TimePicker24h } from './TimePicker24h';
 import { GlassActionButton, GlassSegmentedControl } from './GlassMotionControls';
+import { BurnoutEarlyWarningCard } from './QualityEnhancements';
 
 export type ParentDashboardSection =
   | 'overview'
@@ -790,6 +791,21 @@ export function ParentDashboardView({
                 }
               />
               <ParentWeeklyMirrorCard parentUid={profile.uid} />
+              <BurnoutEarlyWarningCard
+                sessions={[]}
+                blocks={activeStudent.haftalikBloklar.map((b) => ({
+                  blockId: b.blockId,
+                  userId: activeStudent.ogrenciUserId,
+                  dersAdi: b.dersAdi,
+                  konuNotu: null,
+                  baslangicZamani: b.baslangicZamani,
+                  sureDk: b.sureDk,
+                  molaDk: 10,
+                  durum: b.durum,
+                  kaynak: 'manuel',
+                }))}
+                viewerRole="veli"
+              />
               <TermReflectionCard userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`} />
               <MonthlyPortfolioCard
                 profile={{
@@ -1395,7 +1411,7 @@ export function ParentDashboardView({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className={`inline-flex items-center rounded px-2 py-0.5 text-[10px] font-bold tracking-wide ${
+                            className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-bold tracking-wide ${
                               isFromTeacher
                                 ? 'bg-sky-800 text-white'
                                 : 'bg-emerald-800 text-white'
@@ -2006,7 +2022,7 @@ function ParentStudentCard({
               Dikkat Uyarısı ve Ritim Trendi
             </span>
             <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                 trend === 'iyilesiyor'
                   ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                   : trend === 'artiyor'

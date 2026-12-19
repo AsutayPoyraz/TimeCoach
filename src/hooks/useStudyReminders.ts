@@ -6,6 +6,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ExamCalendarEvent, MistakeCard, StudyBlock } from '../types/timecoach';
 import { isMistakeReviewDue, toYmdLocal } from '../utils/academicFeatures';
 import { buildEnergyAwareNudgeCopy } from '../utils/phase4Features';
+import {
+  DEFAULT_PUSH_PREFS,
+  PUSH_PREFS_STORAGE_KEY,
+  isWithinQuietHours,
+  normalizePushPrefs,
+} from '../utils/qualitySuite';
 
 const REMINDER_ENABLED_KEY = 'timecoach_study_reminders_enabled_v1';
 const REMINDER_SENT_KEY = 'timecoach_study_reminders_sent_v1';
@@ -162,6 +168,14 @@ export function useStudyReminders(params: {
   const checkAndNotify = useCallback(() => {
     if (!enabledForRole || !enabled || !isSupported) return;
     if (window.Notification.permission !== 'granted') return;
+
+    try {
+      const rawPrefs = window.localStorage.getItem(PUSH_PREFS_STORAGE_KEY);
+      const prefs = rawPrefs ? normalizePushPrefs(JSON.parse(rawPrefs)) : DEFAULT_PUSH_PREFS;
+      if (!prefs.enabled || isWithinQuietHours(new Date(), prefs)) return;
+    } catch {
+      // Varsayılan ayarlarla devam et
+    }
 
     const todayYmd = toYmdLocal(new Date());
     const nowMs = Date.now();

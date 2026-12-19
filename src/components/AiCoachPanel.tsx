@@ -1072,7 +1072,7 @@ export function AiCoachPanel({
                       : 'mr-4 sm:mr-8 border border-slate-200 bg-white text-slate-900 dark:border-[#1f2633] dark:bg-[#11161f] dark:text-slate-100'
                   }`}
                 >
-                  <p className="text-[10px] font-semibold uppercase tracking-wide opacity-80 mb-0.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide opacity-80 mb-0.5">
                     {item.role === 'user' ? 'Sen' : 'Gemini Live'}
                   </p>
                   <p className="leading-relaxed whitespace-pre-wrap">{item.text}</p>
@@ -1523,10 +1523,10 @@ export function AiCoachPanel({
                 aria-label={`${cell.label}: ${cell.minutes} dakika odak`}
                 className={`flex flex-col items-center justify-center rounded-lg border px-1 py-2 text-center ${toneClass}`}
               >
-                <span className="font-mono-tabular text-[10px] font-semibold leading-tight">
+                <span className="font-mono-tabular text-[11px] font-semibold leading-tight">
                   {cell.dateKey.slice(8, 10)}
                 </span>
-                <span className="font-mono-tabular text-[10px] leading-tight opacity-90">
+                <span className="font-mono-tabular text-[11px] leading-tight opacity-90">
                   {cell.minutes > 0 ? `${cell.minutes}d` : '—'}
                 </span>
               </div>

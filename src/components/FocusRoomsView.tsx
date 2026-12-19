@@ -700,7 +700,7 @@ export function FocusRoomsView({
                             </span>
                           )}
                           <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
                               roomTimerForMember.status === 'running' && isOnlinePresence
                                 ? 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
                                 : 'bg-slate-100 text-slate-700 dark:bg-[#11161f] dark:text-slate-300'
@@ -984,7 +984,7 @@ export function FocusRoomsView({
 
                           {socialSync.earnedBadges.length > 0 && (
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mr-1">
+                              <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mr-1">
                                 Sosyal Senkron Rozetleri:
                               </span>
                               {socialSync.earnedBadges.map((badge) => (
@@ -1180,7 +1180,7 @@ export function FocusRoomsView({
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${tierCls}`}>
+                      <span className={`rounded border px-1.5 py-0.5 text-[11px] font-bold ${tierCls}`}>
                         {entry.tier}
                       </span>
                       <span className="font-mono-tabular font-bold text-slate-900 dark:text-white">

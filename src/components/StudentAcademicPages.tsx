@@ -11,6 +11,7 @@ import type {
   MistakeDifficulty,
   MistakeExtractionResult,
   MistakeReason,
+  StudyBlock,
   TrialExamType,
   UserProfile,
 } from '../types/timecoach';
@@ -52,6 +53,7 @@ import {
   PreferenceSimulatorCard,
   TopicPrerequisitesCard,
 } from './StudentExpansionNextTools';
+import { ExamRemedialPlanCard } from './QualityEnhancements';
 
 interface StudentExamsPageProps {
   profile: UserProfile;
@@ -80,6 +82,16 @@ interface StudentExamsPageProps {
     hataNedeni: MistakeReason;
     notMetni: string;
   }) => MistakeCard | void;
+  existingBlocks?: StudyBlock[];
+  onApplyRemedialPlan?: (
+    slots: Array<{
+      dersAdi: string;
+      konuNotu: string;
+      baslangicZamani: string;
+      sureDk: number;
+      molaDk: number;
+    }>
+  ) => Promise<void>;
 }
 
 export function StudentExamsPage({
@@ -91,6 +103,8 @@ export function StudentExamsPage({
   onBoostSubjectBlock,
   onUpdateCurriculumStatus,
   onAddMistakeCard,
+  existingBlocks = [],
+  onApplyRemedialPlan,
 }: StudentExamsPageProps) {
   const [examsTab, setExamsTab] = useState<'tracking' | 'optical'>('tracking');
 
@@ -134,6 +148,11 @@ export function StudentExamsPage({
               onDeleteExam={onDeleteTrialExam}
               onBoostSubjectBlock={onBoostSubjectBlock}
               onUpdateCurriculumStatus={onUpdateCurriculumStatus}
+            />
+            <ExamRemedialPlanCard
+              exams={academicState.trialExams}
+              existingBlocks={existingBlocks}
+              onApplyRemedialPlan={onApplyRemedialPlan}
             />
             <ExamResultCardScannerCard
               defaultExamType={

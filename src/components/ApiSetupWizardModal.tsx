@@ -442,7 +442,7 @@ export function ApiSetupWizardModal({
                             >
                               <span className="font-medium truncate">{model.label}</span>
                               {model.recommended && (
-                                <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                                   Önerilir
                                 </span>
                               )}

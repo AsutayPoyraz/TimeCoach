@@ -555,7 +555,7 @@ export function ExamTempoSimulator({
                     <span className="font-display text-sm font-bold text-slate-900 dark:text-white">
                       {diag.dersAdi}
                     </span>
-                    <span className={`rounded px-2 py-0.5 text-[10px] font-bold ${badge.cls}`}>
+                    <span className={`rounded px-2 py-0.5 text-[11px] font-bold ${badge.cls}`}>
                       {badge.label}
                     </span>
                   </div>
@@ -620,7 +620,7 @@ export function ExamTempoSimulator({
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${b.cls}`}>
+                    <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${b.cls}`}>
                       {b.label}
                     </span>
                     <span className="font-mono-tabular text-emerald-700 dark:text-emerald-400">

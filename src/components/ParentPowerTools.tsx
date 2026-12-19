@@ -195,7 +195,7 @@ export function ExamWeekHomePlanCard({
             >
               <div className="flex items-start justify-between gap-2">
                 <span className="min-w-0 text-xs font-bold leading-snug text-slate-900 dark:text-white">{day.dayLabel}</span>
-                <span className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-semibold ${badgeCls}`}>
+                <span className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] font-semibold ${badgeCls}`}>
                   {day.tempoLabel}
                 </span>
               </div>

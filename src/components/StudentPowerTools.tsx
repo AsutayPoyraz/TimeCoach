@@ -51,7 +51,7 @@ import {
   readPowerJson,
   writePowerJson,
 } from '../utils/powerSuite';
-import { fetchPowerSuiteScope, savePowerSuiteScope } from '../utils/powerSuiteSync';
+import { fetchPowerSuiteScopeResult, savePowerSuiteScope } from '../utils/powerSuiteSync';
 import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
 const SUBJECT_OPTIONS = [
@@ -151,12 +151,12 @@ export function FlashcardsPanel({
       setCursor(0);
       setFlipped(false);
     }
-    void fetchPowerSuiteScope<FlashcardItem[]>('flashcards', storageKey, []).then((remote) => {
+    void fetchPowerSuiteScopeResult<FlashcardItem[]>('flashcards', storageKey, []).then((result) => {
       if (!active) return;
       hydratedKeyRef.current = storageKey;
-      if (!userMutatedRef.current && Array.isArray(remote) && remote.length > 0) {
+      if (!userMutatedRef.current && result.found && Array.isArray(result.data)) {
         skipNextSaveRef.current = true;
-        setCards(remote);
+        setCards(result.data);
       }
     });
     return () => {
@@ -467,12 +467,12 @@ export function OpticalExamPanel({
     let active = true;
     hydratedHistoryRef.current = null;
     setHistory(readPowerJson<OpticalHistoryEntry[]>(historyKey, []));
-    void fetchPowerSuiteScope<OpticalHistoryEntry[]>('optical_history', historyKey, []).then(
-      (remote) => {
+    void fetchPowerSuiteScopeResult<OpticalHistoryEntry[]>('optical_history', historyKey, []).then(
+      (result) => {
         if (!active) return;
         hydratedHistoryRef.current = historyKey;
-        if (Array.isArray(remote) && remote.length > 0) {
-          setHistory(remote);
+        if (result.found && Array.isArray(result.data)) {
+          setHistory(result.data);
         }
       }
     );
@@ -849,7 +849,7 @@ export function OpticalExamPanel({
                       type="button"
                       disabled={locked}
                       onClick={() => toggleAnswer(qNum, ch)}
-                      className={`h-6 w-6 rounded-full border text-[10px] font-bold transition ${
+                      className={`h-6 w-6 rounded-full border text-[11px] font-bold transition ${
                         current === ch
                           ? 'border-sky-500 bg-sky-600 text-white'
                           : locked && correctKey === ch
@@ -938,11 +938,11 @@ export function QuestionPaceTimerCard({ userUid = 'guest' }: { userUid?: string 
     let active = true;
     hydratedRef.current = null;
     setLaps(readPowerJson<PaceLapEntry[]>(storageKey, []));
-    void fetchPowerSuiteScope<PaceLapEntry[]>('lap_history', storageKey, []).then((remote) => {
+    void fetchPowerSuiteScopeResult<PaceLapEntry[]>('lap_history', storageKey, []).then((result) => {
       if (!active) return;
       hydratedRef.current = storageKey;
-      if (Array.isArray(remote) && remote.length > 0) {
-        setLaps(remote);
+      if (result.found && Array.isArray(result.data)) {
+        setLaps(result.data);
       }
     });
     return () => {
@@ -1128,12 +1128,12 @@ export function StudyBooksPanel({
       skipNextSaveRef.current = true;
       setBooks(readPowerJson<StudyBookResource[]>(storageKey, []));
     }
-    void fetchPowerSuiteScope<StudyBookResource[]>('books', storageKey, []).then((remote) => {
+    void fetchPowerSuiteScopeResult<StudyBookResource[]>('books', storageKey, []).then((result) => {
       if (!active) return;
       hydratedKeyRef.current = storageKey;
-      if (!userMutatedRef.current && Array.isArray(remote) && remote.length > 0) {
+      if (!userMutatedRef.current && result.found && Array.isArray(result.data)) {
         skipNextSaveRef.current = true;
-        setBooks(remote);
+        setBooks(result.data);
       }
     });
     return () => {
@@ -1362,11 +1362,11 @@ export function FormulaSheetPanel({
       loadedKeyRef.current = storageKey;
       setNotes(readPowerJson<SubjectNoteSheet[]>(storageKey, []));
     }
-    void fetchPowerSuiteScope<SubjectNoteSheet[]>('notes', storageKey, []).then((remote) => {
+    void fetchPowerSuiteScopeResult<SubjectNoteSheet[]>('notes', storageKey, []).then((result) => {
       if (!active) return;
       hydratedKeyRef.current = storageKey;
-      if (Array.isArray(remote) && remote.length > 0) {
-        setNotes(remote);
+      if (result.found && Array.isArray(result.data)) {
+        setNotes(result.data);
       }
     });
     return () => {

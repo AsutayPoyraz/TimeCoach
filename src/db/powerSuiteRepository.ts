@@ -26,6 +26,7 @@ export const ALLOWED_POWER_SUITE_SCOPES = new Set([
   'teacher_availability',
   'team_goals',
   'push_subscriptions',
+  'push_preferences',
   'school_grades',
   'reading_history',
   'concept_maps',

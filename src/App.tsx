@@ -1055,6 +1055,8 @@ function AppContent() {
                   onBoostSubjectBlock={handleBoostSubjectBlock}
                   onUpdateCurriculumStatus={updateCurriculumTopicStatus}
                   onAddMistakeCard={addMistakeCard}
+                  existingBlocks={blocks}
+                  onApplyRemedialPlan={applyAutopilotPlan}
                 />
               )}
 

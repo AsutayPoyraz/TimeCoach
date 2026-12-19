@@ -700,6 +700,50 @@ export function AuthScreen({
                   Google ile Giriş Yap
                 </GlassActionButton>
 
+                <div className={`mt-4 rounded-xl border p-3 ${isDark ? 'border-[#1f2633] bg-[#07090d]' : 'border-slate-200 bg-slate-50/80'}`}>
+                  <p className={`mb-2 text-[11px] font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                    Hızlı Demo Girişi (şifre gerekmez)
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={effectiveBusy}
+                      onClick={() => void onEmailSignIn('ogrenci@test.com', '123456', { rol: 'ogrenci', sinifDuzeyi })}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                        isDark
+                          ? 'border-[#252d3d] bg-[#0d1118] text-sky-300 hover:border-sky-500/60'
+                          : 'border-slate-300 bg-white text-sky-800 hover:border-sky-500'
+                      }`}
+                    >
+                      Öğrenci Demo
+                    </button>
+                    <button
+                      type="button"
+                      disabled={effectiveBusy}
+                      onClick={() => void onEmailSignIn('veli@test.com', '123456', { rol: 'veli' })}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                        isDark
+                          ? 'border-[#252d3d] bg-[#0d1118] text-emerald-300 hover:border-emerald-500/60'
+                          : 'border-slate-300 bg-white text-emerald-800 hover:border-emerald-500'
+                      }`}
+                    >
+                      Veli Demo
+                    </button>
+                    <button
+                      type="button"
+                      disabled={effectiveBusy}
+                      onClick={() => void onEmailSignIn('ogretmen@test.com', '123456', { rol: 'ogretmen' })}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                        isDark
+                          ? 'border-[#252d3d] bg-[#0d1118] text-amber-300 hover:border-amber-500/60'
+                          : 'border-slate-300 bg-white text-amber-800 hover:border-amber-500'
+                      }`}
+                    >
+                      Öğretmen Demo
+                    </button>
+                  </div>
+                </div>
+
                 <div className={`mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-relaxed ${mutedText}`}>
                   <p>
                     E-posta ve Google ile giriş güvenli oturum doğrulamasıyla işlenir; AI anahtarları sunucuda şifrelenir.

@@ -114,6 +114,7 @@ import {
   DailyHabitChainCard,
   printWeeklyWallPlan,
 } from './StudentExpansionNextTools';
+import { BurnoutEarlyWarningCard } from './QualityEnhancements';
 import { callRescueWeekAi } from '../lib/v2Service';
 import type { RescuedBlockSuggestion } from '../types/timecoach';
 import type { NudgeCopyResult } from '../utils/phase4Features';
@@ -1695,6 +1696,19 @@ export function WeeklyPlannerView({
 
       <DailyHabitChainCard userUid={profile.uid} />
 
+      <BurnoutEarlyWarningCard
+        sessions={sessions}
+        blocks={blocks}
+        viewerRole="ogrenci"
+        onLightenTomorrow={
+          onActivateRestDay && restStatus.remaining > 0 && !restStatus.isTodayFrozen
+            ? () => {
+                void onActivateRestDay('Planlı zihinsel dinlenme ve toparlanma');
+              }
+            : undefined
+        }
+      />
+
       {/* Kompakt Ders Hedef Dengesi Şeridi (Haftalık Saat Hedefi vs Tamamlanan/Planlı) */}
       {subjectWeeklyBalance.items.length > 0 && (
         <section
@@ -2131,7 +2145,7 @@ export function WeeklyPlannerView({
                   <p className="text-[11px] font-semibold capitalize text-slate-900 dark:text-white">
                     {day.shortLabel}
                   </p>
-                  <p className="font-mono-tabular text-[10px] text-slate-500 dark:text-slate-400">
+                  <p className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
                     {day.count} blok
                   </p>
                 </div>

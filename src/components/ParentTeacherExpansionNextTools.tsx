@@ -36,12 +36,12 @@ import {
 } from '../utils/expansionSuiteNext12';
 import {
   OFFLINE_QUEUE_CHANGED_EVENT,
-  flushOfflineMutationQueue,
   readOfflineQueue,
+  removeOfflineMutation,
 } from '../utils/offlineSyncQueue';
 import { readPowerJson, writePowerJson } from '../utils/powerSuite';
 import {
-  fetchPowerSuiteScope,
+  fetchPowerSuiteScopeResult,
   getPowerSuiteAuthHeaders,
   savePowerSuiteScope,
 } from '../utils/powerSuiteSync';
@@ -62,14 +62,22 @@ export function ParentExamPrepChecklistCard({ userKey }: { userKey: string }) {
     let active = true;
     userMutatedRef.current = false;
     setItems(readPowerJson<ExamPrepCheckItem[]>(storageKey, DEFAULT_EXAM_PREP_CHECKLIST));
-    void fetchPowerSuiteScope<ExamPrepCheckItem[]>(
+    void fetchPowerSuiteScopeResult<ExamPrepCheckItem[]>(
       'exam_prep_checklist',
       storageKey,
       DEFAULT_EXAM_PREP_CHECKLIST
-    ).then((remote) => {
-      if (!active || userMutatedRef.current || !Array.isArray(remote) || remote.length === 0) return;
-      writePowerJson(storageKey, remote);
-      setItems(remote);
+    ).then((result) => {
+      if (
+        !active ||
+        userMutatedRef.current ||
+        !result.found ||
+        !Array.isArray(result.data) ||
+        result.data.length === 0
+      ) {
+        return;
+      }
+      writePowerJson(storageKey, result.data);
+      setItems(result.data);
     });
     return () => {
       active = false;
@@ -159,11 +167,11 @@ export function TermReflectionCard({ userKey }: { userKey: string }) {
     let active = true;
     userMutatedRef.current = false;
     setEntries(readPowerJson<TermReflectionEntry[]>(storageKey, []));
-    void fetchPowerSuiteScope<TermReflectionEntry[]>('term_reflections', storageKey, []).then(
-      (remote) => {
-        if (!active || userMutatedRef.current || !Array.isArray(remote) || remote.length === 0) return;
-        writePowerJson(storageKey, remote);
-        setEntries(remote);
+    void fetchPowerSuiteScopeResult<TermReflectionEntry[]>('term_reflections', storageKey, []).then(
+      (result) => {
+        if (!active || userMutatedRef.current || !result.found || !Array.isArray(result.data)) return;
+        writePowerJson(storageKey, result.data);
+        setEntries(result.data);
       }
     );
     return () => {
@@ -313,11 +321,13 @@ export function AssignmentRubricBuilderCard({ teacherUid }: { teacherUid: string
     let active = true;
     userMutatedRef.current = false;
     setScores(readPowerJson<RubricScores>(storageKey, defaultScores));
-    void fetchPowerSuiteScope<RubricScores>('assignment_rubrics', storageKey, defaultScores).then(
-      (remote) => {
+    void fetchPowerSuiteScopeResult<RubricScores>('assignment_rubrics', storageKey, defaultScores).then(
+      (result) => {
+        const remote = result.data;
         if (
           !active ||
           userMutatedRef.current ||
+          !result.found ||
           !remote ||
           typeof remote.dogruluk !== 'number' ||
           typeof remote.cozumYolu !== 'number' ||
@@ -477,9 +487,12 @@ export function CoachingPrescriptionCard({
     setBusy(true);
     setNotice(null);
     setErrorMsg(null);
+    let assignedBlocksCount = 0;
+    let totalAssigned = 0;
+    let totalBlocks = 0;
     try {
       const blocks = buildPrescriptionSchedule(packId, new Date().toISOString());
-      let totalAssigned = 0;
+      totalBlocks = blocks.length;
       for (const blk of blocks) {
         totalAssigned += await onAssignStudyBlocks({
           grupId: activeGroup.grupId,
@@ -490,14 +503,21 @@ export function CoachingPrescriptionCard({
           sureDk: blk.sureDk,
           molaDk: 10,
         });
+        assignedBlocksCount += 1;
       }
-      setNotice(`3 blokluk koçluk reçetesi başarıyla atandı (toplam ${totalAssigned} plan kaydı).`);
+      setNotice(`${totalBlocks} blokluk koçluk reçetesi başarıyla atandı (toplam ${totalAssigned} plan kaydı).`);
     } catch (err) {
-      setErrorMsg(
+      const reason =
         err instanceof Error && err.message.trim()
           ? err.message
-          : 'Koçluk reçetesi atanırken bir sorun oluştu. Lütfen tekrar deneyin.'
-      );
+          : 'Koçluk reçetesi atanırken bir sorun oluştu. Lütfen tekrar deneyin.';
+      if (assignedBlocksCount > 0) {
+        setErrorMsg(
+          `${totalBlocks} bloktan ${assignedBlocksCount} tanesi atandı (${totalAssigned} kayıt); kalan bloklar eklenirken hata oluştu: ${reason}`
+        );
+      } else {
+        setErrorMsg(reason);
+      }
     } finally {
       setBusy(false);
     }
@@ -743,31 +763,45 @@ export function OfflineSyncStatusPill() {
         return;
       }
 
-      window.dispatchEvent(new CustomEvent('timecoach-request-offline-flush'));
-      const summary = await flushOfflineMutationQueue(async (item) => {
-        if (item.kind === 'complete_session' || item.kind === 'focus_session_complete') {
-          const postRes = await fetch('/api/sessions', {
-            method: 'POST',
-            headers: {
-              ...headers,
-              'X-Idempotency-Key': item.idempotencyKey,
-            },
-            body: JSON.stringify(item.payload),
-          });
-          if (!postRes.ok) {
-            throw new Error(`HTTP ${postRes.status}`);
-          }
-          return;
-        }
-        throw new Error('Bu kayıt türü otomatik eşitleme bekliyor.');
-      });
+      const queue = readOfflineQueue();
+      let succeeded = 0;
+      let failed = 0;
+      let unsupported = 0;
 
-      if (summary.succeeded > 0 && summary.remaining === 0) {
-        setFeedback(`${summary.succeeded} bekleyen kayıt eşitlendi.`);
-      } else if (summary.succeeded > 0) {
-        setFeedback(`${summary.succeeded} kayıt eşitlendi, ${summary.remaining} kayıt bekliyor.`);
-      } else if (summary.remaining > 0) {
-        setFeedback(`${summary.remaining} kayıt henüz eşitlenemedi.`);
+      for (const item of queue) {
+        if (item.kind === 'complete_session' || item.kind === 'focus_session_complete') {
+          try {
+            const postRes = await fetch('/api/sessions', {
+              method: 'POST',
+              headers: {
+                ...headers,
+                'X-Idempotency-Key': item.idempotencyKey,
+              },
+              body: JSON.stringify(item.payload),
+            });
+            if (!postRes.ok) {
+              failed += 1;
+              continue;
+            }
+            removeOfflineMutation(item.id);
+            succeeded += 1;
+          } catch {
+            failed += 1;
+          }
+        } else {
+          unsupported += 1;
+        }
+      }
+
+      const remaining = failed + unsupported;
+      if (succeeded > 0 && remaining === 0) {
+        setFeedback(`${succeeded} bekleyen kayıt eşitlendi.`);
+      } else if (succeeded > 0) {
+        setFeedback(`${succeeded} kayıt eşitlendi, ${remaining} kayıt bekliyor.`);
+      } else if (failed > 0) {
+        setFeedback(`${failed} oturum kaydı eşitlenemedi.`);
+      } else if (unsupported > 0) {
+        setFeedback(`${unsupported} kayıt bu sekmede otomatik eşitlenemiyor.`);
       } else {
         setFeedback('Bağlantı doğrulandı.');
       }

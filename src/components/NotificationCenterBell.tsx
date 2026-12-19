@@ -65,7 +65,7 @@ export function NotificationCenterBell({
         {unreadCount > 0 && (
           <span
             data-testid="unified-notification-badge"
-            className="font-mono-tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white"
+            className="font-mono-tabular inline-flex min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[11px] font-bold leading-none text-white"
           >
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>

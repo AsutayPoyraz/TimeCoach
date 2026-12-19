@@ -48,6 +48,7 @@ import {
 } from '../utils/advancedSuite';
 import {
   fetchPowerSuiteScope,
+  fetchPowerSuiteScopeResult,
   fetchSyncedAppointments,
   fetchTeacherAvailability,
   savePowerSuiteScope,
@@ -587,13 +588,13 @@ export function ExamBlueprintPanel({ teacherUid }: { teacherUid: string }) {
       setTemplates(next);
       setSelectedId(next[0]?.id ?? '');
     }
-    void fetchPowerSuiteScope<ExamBlueprintTemplate[]>('blueprints', storageKey, []).then(
-      (remote) => {
+    void fetchPowerSuiteScopeResult<ExamBlueprintTemplate[]>('blueprints', storageKey, []).then(
+      (result) => {
         if (!active) return;
         hydratedKeyRef.current = storageKey;
-        if (Array.isArray(remote) && remote.length > 0) {
-          setTemplates(remote);
-          setSelectedId(remote[0]?.id ?? '');
+        if (result.found && Array.isArray(result.data)) {
+          setTemplates(result.data);
+          setSelectedId(result.data[0]?.id ?? '');
         }
       }
     );
@@ -831,13 +832,13 @@ export function TeacherStudentNotesCard({
     let active = true;
     hydratedRef.current = false;
     Promise.all([
-      fetchPowerSuiteScope<TeacherStudentNote[]>('private_notes', notesKey, []),
-      fetchPowerSuiteScope<RemedialImpactEntry[]>('remedial_impacts', impactKey, []),
+      fetchPowerSuiteScopeResult<TeacherStudentNote[]>('private_notes', notesKey, []),
+      fetchPowerSuiteScopeResult<RemedialImpactEntry[]>('remedial_impacts', impactKey, []),
     ]).then(([remoteNotes, remoteImpacts]) => {
       if (!active) return;
       hydratedRef.current = true;
-      if (Array.isArray(remoteNotes) && remoteNotes.length > 0) setNotes(remoteNotes);
-      if (Array.isArray(remoteImpacts) && remoteImpacts.length > 0) setImpacts(remoteImpacts);
+      if (remoteNotes.found && Array.isArray(remoteNotes.data)) setNotes(remoteNotes.data);
+      if (remoteImpacts.found && Array.isArray(remoteImpacts.data)) setImpacts(remoteImpacts.data);
     });
     return () => {
       active = false;
@@ -951,7 +952,7 @@ export function TeacherStudentNotesCard({
                 <div key={n.id} className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs dark:border-[#1f2633] dark:bg-[#07090d]">
                   <div>
                     <p className="text-slate-800 dark:text-slate-200">{n.text}</p>
-                    <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                       {new Date(n.createdAt).toLocaleDateString('tr-TR')}
                     </p>
                   </div>

@@ -1516,7 +1516,7 @@ export function ClassGroupsView({
                                 {tpl.name}
                               </p>
                               {tpl.shareCode && (
-                                <span className="font-mono-tabular text-[10px] font-semibold text-sky-800 dark:text-sky-300">
+                                <span className="font-mono-tabular text-[11px] font-semibold text-sky-800 dark:text-sky-300">
                                   · {tpl.shareCode}
                                 </span>
                               )}
@@ -2097,7 +2097,7 @@ export function ClassGroupsView({
                               <p className="text-[11px] text-slate-600 dark:text-slate-300">
                                 {tpl.description}
                               </p>
-                              <ul className="space-y-0.5 pt-1 font-mono-tabular text-[10px] text-slate-500 dark:text-slate-400">
+                              <ul className="space-y-0.5 pt-1 font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
                                 {(tpl.recipeBlocks ?? []).map((b, idx) => (
                                   <li key={idx}>
                                     +{b.dayOffset}g · {b.time} · {b.dersAdi} ({b.sureDk} dk)
@@ -2468,7 +2468,7 @@ export function ClassGroupsView({
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
-                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
                                 isExam
                                   ? 'bg-amber-800 text-white'
                                   : 'bg-sky-800 text-white'
@@ -3259,7 +3259,7 @@ export function ClassGroupsView({
                               <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4 space-y-3 text-xs dark:border-sky-500/35 dark:bg-[#0d1824]">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <span className="inline-flex items-center gap-1 rounded bg-sky-800 px-2 py-0.5 font-mono-tabular text-[10px] font-bold tracking-wide text-white">
+                                    <span className="inline-flex items-center gap-1 rounded bg-sky-800 px-2 py-0.5 font-mono-tabular text-[11px] font-bold tracking-wide text-white">
                                       <Sparkles className="h-3 w-3" aria-hidden="true" />
                                       {review.source === 'ai'
                                         ? `AI Analizi${review.modelUsed ? ` · ${formatModelNameAscii(review.modelUsed)}` : ''}`
@@ -3303,7 +3303,7 @@ export function ClassGroupsView({
                                           <strong className="text-slate-900 dark:text-white">
                                             {zk.konu}
                                           </strong>
-                                          <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                                          <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
                                             {zk.frekans} öğrenci
                                           </span>
                                         </div>
@@ -4032,7 +4032,7 @@ export function ClassGroupsView({
                                   {blk.dersAdi}
                                 </strong>
                                 {blk.kaynak === 'ogretmen' && (
-                                  <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-900 dark:bg-sky-900/50 dark:text-sky-200">
+                                  <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-semibold text-sky-900 dark:bg-sky-900/50 dark:text-sky-200">
                                     Öğretmen Ataması
                                   </span>
                                 )}
