@@ -46,6 +46,12 @@ import {
   ReadingSpeedTrainerCard,
   SchoolGradesTrackerCard,
 } from './StudentExpansionTools';
+import {
+  ExamPacingPlannerCard,
+  PreExamTrapChecklistCard,
+  PreferenceSimulatorCard,
+  TopicPrerequisitesCard,
+} from './StudentExpansionNextTools';
 
 interface StudentExamsPageProps {
   profile: UserProfile;
@@ -151,6 +157,8 @@ export function StudentExamsPage({
               exams={academicState.trialExams}
             />
             <MistakeLeakTrendCard cards={academicState.mistakeCards} />
+            <PreExamTrapChecklistCard cards={academicState.mistakeCards} />
+            <PreferenceSimulatorCard userUid={profile.uid} targetExam={profile.hedefSinav} />
             <SolutionOrderStrategyCard exams={academicState.trialExams} />
             <ExamMorningBioPlanCard targetExam={profile.hedefSinav} />
           </div>
@@ -189,6 +197,7 @@ export function StudentExamsPage({
               }
             />
             <QuestionPaceTimerCard userUid={profile.uid} />
+            <ExamPacingPlannerCard userUid={profile.uid} examType={profile.hedefSinav} />
           </div>
         )}
       </GlassPanelTransition>
@@ -324,6 +333,7 @@ export function StudentReviewPage({
                 cards={academicState.mistakeCards}
               />
               <MistakeLeakTrendCard cards={academicState.mistakeCards} />
+              <PreExamTrapChecklistCard cards={academicState.mistakeCards} />
             </div>
           ) : subTab === 'curriculum' ? (
             <div className="space-y-6">
@@ -350,6 +360,10 @@ export function StudentReviewPage({
                 sinifDuzeyi={profile.sinifDuzeyi}
                 hedefSinav={profile.hedefSinav}
                 onUpdateStatus={onUpdateCurriculumStatus}
+                onAddTopicBlock={onAddTopicBlock}
+              />
+              <TopicPrerequisitesCard
+                curriculumStatus={academicState.curriculumStatus}
                 onAddTopicBlock={onAddTopicBlock}
               />
             </div>

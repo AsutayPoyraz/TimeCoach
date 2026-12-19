@@ -110,6 +110,10 @@ import { RescheduleDiffPreviewModal } from './RescheduleDiffPreviewModal';
 import { MicroStartDrawer } from './MicroStartDrawer';
 import { RewardProgressWallet } from './RewardProgressWallet';
 import { WeeklyComparisonCard } from './WeeklyComparisonCard';
+import {
+  DailyHabitChainCard,
+  printWeeklyWallPlan,
+} from './StudentExpansionNextTools';
 import { callRescueWeekAi } from '../lib/v2Service';
 import type { RescuedBlockSuggestion } from '../types/timecoach';
 import type { NudgeCopyResult } from '../utils/phase4Features';
@@ -1303,6 +1307,24 @@ export function WeeklyPlannerView({
                   </GlassInteractiveButton>
                   <GlassInteractiveButton
                     role="menuitem"
+                    data-testid="print-wall-plan-btn"
+                    onClick={() => {
+                      setShowExportMenu(false);
+                      printWeeklyWallPlan({
+                        studentName: profile.adSoyad,
+                        targetExam: profile.hedefSinav,
+                        blocks,
+                        exams: academicState?.examEvents ?? [],
+                      });
+                    }}
+                    contentClassName="relative z-10 flex w-full items-center gap-2"
+                    className="flex min-h-[40px] w-full items-center rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-900 hover:bg-sky-50 dark:text-slate-100 dark:hover:bg-sky-950/50"
+                  >
+                    <Printer className="h-4 w-4 text-sky-700 dark:text-sky-400" aria-hidden="true" />
+                    Duvar Planı (A4 Yatay)
+                  </GlassInteractiveButton>
+                  <GlassInteractiveButton
+                    role="menuitem"
                     onClick={() => {
                       setShowExportMenu(false);
                       handleDownloadPrintableSchedule();
@@ -1670,6 +1692,8 @@ export function WeeklyPlannerView({
           </div>
         )}
       </section>
+
+      <DailyHabitChainCard userUid={profile.uid} />
 
       {/* Kompakt Ders Hedef Dengesi Şeridi (Haftalık Saat Hedefi vs Tamamlanan/Planlı) */}
       {subjectWeeklyBalance.items.length > 0 && (

@@ -26,7 +26,13 @@ export type PowerSuiteScope =
   | 'concept_maps'
   | 'buddy_commitments'
   | 'weekend_rhythm'
-  | 'confidence_polls';
+  | 'confidence_polls'
+  | 'preference_list'
+  | 'habit_chains'
+  | 'exam_prep_checklist'
+  | 'term_reflections'
+  | 'assignment_rubrics'
+  | 'exam_pacing_plans';
 
 export async function getPowerSuiteAuthHeaders(): Promise<Record<string, string> | null> {
   if (!supabase) return null;

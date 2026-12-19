@@ -172,17 +172,35 @@ export function WeekendRhythmCard({ studentKey }: { studentKey: string }) {
 
 export function SchoolVsTrialCorrelationCard({
   studentUid,
+  fallbackStudentUids = [],
   exams,
 }: {
   studentUid?: string;
+  fallbackStudentUids?: string[];
   exams: TrialExamRecord[];
 }) {
   const schoolAvg = useMemo(() => {
-    const key = studentUid ? `timecoach_school_grades_v1_${studentUid}` : null;
-    if (!key) return null;
-    const rows = readPowerJson<Array<{ id: string; dersAdi: string; written1: number | null; written2: number | null; oral: number | null; project: number | null; updatedAt: string }>>(key, []);
-    return computeSchoolGradesSummary(rows).overallAverage;
-  }, [studentUid]);
+    const candidateUids = [studentUid, ...fallbackStudentUids].filter(
+      (v): v is string => typeof v === 'string' && v.trim().length > 0
+    );
+    for (const uid of candidateUids) {
+      const rows = readPowerJson<
+        Array<{
+          id: string;
+          dersAdi: string;
+          written1: number | null;
+          written2: number | null;
+          oral: number | null;
+          project: number | null;
+          updatedAt: string;
+        }>
+      >(`timecoach_school_grades_v1_${uid}`, []);
+      if (rows.length > 0) {
+        return computeSchoolGradesSummary(rows).overallAverage;
+      }
+    }
+    return null;
+  }, [studentUid, fallbackStudentUids]);
 
   const correlation = useMemo(
     () => correlateSchoolVsTrialExams({ schoolAverage: schoolAvg, exams }),
@@ -232,6 +250,14 @@ export function BatchParentMeetingCard({
 }) {
   const [selectedGroupId, setSelectedGroupId] = useState<number>(classGroups[0]?.grupId ?? 0);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (classGroups.length === 0) return;
+    if (!classGroups.some((g) => g.grupId === selectedGroupId)) {
+      setSelectedGroupId(classGroups[0].grupId);
+    }
+  }, [classGroups, selectedGroupId]);
+
   const activeGroup =
     classGroups.find((g) => g.grupId === selectedGroupId) ?? classGroups[0] ?? null;
 

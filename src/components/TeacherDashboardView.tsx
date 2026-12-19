@@ -52,6 +52,11 @@ import {
   BatchParentMeetingCard,
   ConfidencePollCard,
 } from './ParentTeacherExpansionTools';
+import {
+  AssignmentRubricBuilderCard,
+  BalancedStudyGroupsCard,
+  CoachingPrescriptionCard,
+} from './ParentTeacherExpansionNextTools';
 import { ExitTicketModal } from './ExitTicketModal';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { RemedialPackageBuilderModal } from './RemedialPackageBuilderModal';
@@ -1174,6 +1179,14 @@ export function TeacherDashboardView({
           )}
 
           <TeacherStudentNotesCard classGroups={classGroups} />
+          <CoachingPrescriptionCard
+            classGroups={classGroups}
+            onAssignStudyBlocks={onAssignStudyBlocks}
+          />
+          <BalancedStudyGroupsCard
+            classGroups={classGroups}
+            studentDetailsById={studentDetailsById}
+          />
         </div>
       )}
 
@@ -1216,6 +1229,10 @@ export function TeacherDashboardView({
           onShareTeacherTemplate={onShareTeacherTemplate}
           onImportTeacherTemplateByCode={onImportTeacherTemplateByCode}
         />
+      )}
+
+      {activeSection === 'assignments' && (
+        <AssignmentRubricBuilderCard teacherUid={profile.uid} />
       )}
 
       {activeSection === 'classes' && classGroups.length > 0 && (

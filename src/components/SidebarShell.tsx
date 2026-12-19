@@ -37,6 +37,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { OfflineSyncStatusPill } from './ParentTeacherExpansionNextTools';
 import {
   AnimatePresence,
   motion,
@@ -899,6 +900,7 @@ export function SidebarShell({
           </motion.div>
         )}
       </AnimatePresence>
+      <OfflineSyncStatusPill />
     </>
   );
 }

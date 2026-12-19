@@ -62,6 +62,10 @@ import {
   SchoolVsTrialCorrelationCard,
   WeekendRhythmCard,
 } from './ParentTeacherExpansionTools';
+import {
+  ParentExamPrepChecklistCard,
+  TermReflectionCard,
+} from './ParentTeacherExpansionNextTools';
 import { resolveEffectiveWeeklyGoal } from '../utils/crossRoleSync';
 import {
   buildParentPrintableReportHtml,
@@ -764,6 +768,11 @@ export function ParentDashboardView({
               <WeekendRhythmCard studentKey={String(activeStudent.ogrenciUserId)} />
               <SchoolVsTrialCorrelationCard
                 studentUid={String(activeStudent.ogrenciUserId)}
+                fallbackStudentUids={
+                  authMode === 'demo' && activeStudent.ogrenciUserId === 1
+                    ? ['demo-ogrenci-uid']
+                    : undefined
+                }
                 exams={
                   activeStudent.sonDenemeOzeti
                     ? [
@@ -781,6 +790,7 @@ export function ParentDashboardView({
                 }
               />
               <ParentWeeklyMirrorCard parentUid={profile.uid} />
+              <TermReflectionCard userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`} />
               <MonthlyPortfolioCard
                 profile={{
                   adSoyad: activeStudent.adSoyad,
@@ -872,6 +882,9 @@ export function ParentDashboardView({
                   date: e.tarih,
                   subject: e.dersAdi,
                 }))}
+              />
+              <ParentExamPrepChecklistCard
+                userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`}
               />
             </div>
           )}
