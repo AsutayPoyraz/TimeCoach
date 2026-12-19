@@ -57,6 +57,7 @@ import {
   StudentClassPulseCard,
 } from './components/StudentPack11Tools';
 import { StudentClassSprintCard } from './components/RoleWowTools';
+import { CollapsibleToolCard } from './components/CollapsibleToolCard';
 import { WeeklyDigestNewsletterCard } from './components/SharedPack11Tools';
 import { readPowerJson } from './utils/powerSuite';
 import { savePowerSuiteScope } from './utils/powerSuiteSync';
@@ -1114,18 +1115,23 @@ function AppContent() {
                     celebratedMilestoneIds={celebratedMilestoneIds}
                     onActivateRestDay={activateRestDayFreeze}
                   />
-                  <WeeklyDigestNewsletterCard
-                    userKey={profile.uid}
-                    role="ogrenci"
-                    displayName={profile.adSoyad}
-                    completedMinutes={analysis.totalFocusedMinutes}
-                    completedBlocks={
-                      blocks.filter((b) => b.durum === 'tamamlandi' || b.durum === 'kurtarildi')
-                        .length
-                    }
-                    totalBlocks={blocks.length}
-                    latestNet={academicState.trialExams[0]?.toplamNet ?? null}
-                  />
+                  <CollapsibleToolCard
+                    title="Haftalık Özet Bülteni & Yazdırılabilir Özet"
+                    summary={`${analysis.totalFocusedMinutes} dk odak · ${blocks.filter((b) => b.durum === 'tamamlandi' || b.durum === 'kurtarildi').length}/${blocks.length} blok tamamlandı`}
+                  >
+                    <WeeklyDigestNewsletterCard
+                      userKey={profile.uid}
+                      role="ogrenci"
+                      displayName={profile.adSoyad}
+                      completedMinutes={analysis.totalFocusedMinutes}
+                      completedBlocks={
+                        blocks.filter((b) => b.durum === 'tamamlandi' || b.durum === 'kurtarildi')
+                          .length
+                      }
+                      totalBlocks={blocks.length}
+                      latestNet={academicState.trialExams[0]?.toplamNet ?? null}
+                    />
+                  </CollapsibleToolCard>
                   </div>
                 )}
 

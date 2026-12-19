@@ -73,7 +73,9 @@ import {
   UiDensityPreferenceCard,
   WeeklyDigestNewsletterCard,
 } from './SharedPack11Tools';
-import { GlassActionButton } from './GlassMotionControls';
+import { GlassActionButton, GlassSegmentedControl } from './GlassMotionControls';
+import { CollapsibleToolCard } from './CollapsibleToolCard';
+import { type TeacherClassesTab } from '../utils/uiSimplify';
 import { loadTeacherTemplates, type TeacherTemplateItem } from '../utils/teacherTemplates';
 import { computeWorkloadCalibration } from '../utils/roleEnhancements';
 import {
@@ -250,6 +252,7 @@ export function TeacherDashboardView({
   onImportTeacherTemplateByCode,
 }: TeacherDashboardViewProps) {
   const [selectedGroupId, setSelectedGroupId] = useState<number | 'all'>('all');
+  const [classesTab, setClassesTab] = useState<TeacherClassesTab>('roster');
   const [msgTargetStudentId, setMsgTargetStudentId] = useState<string>(
     () => (initialMessageDraft ? String(initialMessageDraft.studentId) : '')
   );
@@ -1278,18 +1281,163 @@ export function TeacherDashboardView({
         </div>
       )}
 
-      {/* D4: Sınıflar, Ödevler veya Duyuru & Blok Ata */}
-      {(activeSection === 'classes' ||
-        activeSection === 'assignments' ||
+      {activeSection === 'classes' && (
+        <div className="space-y-5">
+          <GlassSegmentedControl<TeacherClassesTab>
+            ariaLabel="Sınıf yönetimi kategorileri"
+            roleMode="tablist"
+            layout="wrap"
+            value={classesTab}
+            onChange={setClassesTab}
+            options={[
+              { id: 'roster', label: 'Sınıf & Yoklama' },
+              { id: 'sprint', label: 'Nabız & Takım Sprinti' },
+              { id: 'goals', label: 'Maraton & Çakışma' },
+            ]}
+          />
+
+          {classesTab === 'roster' && (
+            <div className="space-y-4">
+              <ClassGroupsView
+                role="ogretmen"
+                teacherSection="classes"
+                groups={classGroups}
+                onCreateGroup={onCreateGroup}
+                onUpdateGroup={onUpdateGroup}
+                onDeleteGroup={onDeleteGroup}
+                onRemoveStudentFromGroup={onRemoveStudentFromGroup}
+                onJoinGroup={onJoinGroup}
+                onCreateAssignment={onCreateAssignment}
+                onUpdateAssignment={onUpdateAssignment}
+                onDeleteAssignment={onDeleteAssignment}
+                onSubmitAssignment={onSubmitAssignment}
+                onGradeSubmission={onGradeSubmission}
+                onCreateAnnouncement={onCreateAnnouncement}
+                onDeleteAnnouncement={onDeleteAnnouncement}
+                hasActiveAiProvider={hasActiveAiProvider}
+                onAnalyzeAssignment={onAnalyzeAssignment}
+                onFetchStudentDetail={onFetchStudentDetail}
+                onAssignStudyBlocks={onAssignStudyBlocks}
+                pilotStats={reconciledStats}
+                preferEdge={authMode === 'supabase'}
+                onPrepareParentMessage={onPrepareParentMessage}
+                teacherTemplates={teacherTemplates}
+                onSaveTeacherTemplate={onSaveTeacherTemplate}
+                onDeleteTeacherTemplate={onDeleteTeacherTemplate}
+                onShareTeacherTemplate={onShareTeacherTemplate}
+                onImportTeacherTemplateByCode={onImportTeacherTemplateByCode}
+              />
+              {classGroups.length > 0 && (
+                <CollapsibleToolCard
+                  title="Sınıf Yoklama & Ödev Hatırlatma"
+                  summary={`${classGroups.length} sınıf için katılım durumunu işaretle ve eksik ödeve tek tıkla blok ata.`}
+                  defaultOpen
+                >
+                  <ClassAttendancePanel
+                    classGroups={classGroups}
+                    onSendMissingReminderBlocks={async ({ grupId, studentIds, subject }) => {
+                      if (!onAssignStudyBlocks || studentIds.length === 0) return;
+                      const start = new Date();
+                      start.setHours(18, 0, 0, 0);
+                      for (const sid of studentIds) {
+                        await onAssignStudyBlocks({
+                          grupId,
+                          targetStudentUserId: sid,
+                          dersAdi: subject,
+                          konuNotu: 'Ödev tamamlama hatırlatması',
+                          baslangicZamani: start.toISOString(),
+                          sureDk: 30,
+                          molaDk: 5,
+                        });
+                      }
+                    }}
+                  />
+                </CollapsibleToolCard>
+              )}
+            </div>
+          )}
+
+          {classesTab === 'sprint' && (
+            <div className="space-y-4">
+              {classGroups.length > 0 ? (
+                <>
+                  <TeacherClassSprintCard
+                    classGroups={classGroups}
+                    selectedGroupId={selectedGroupId}
+                  />
+                  <TeacherClassPulsePanel
+                    classKey={`class_${
+                      selectedGroupId !== 'all' &&
+                      classGroups.some((g) => g.grupId === selectedGroupId)
+                        ? selectedGroupId
+                        : classGroups[0].grupId
+                    }`}
+                  />
+                </>
+              ) : (
+                <p className="rounded-2xl border border-slate-200 bg-white p-6 text-xs text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017] dark:text-slate-300">
+                  Nabız ve takım sprinti için önce bir sınıf grubu oluşturun.
+                </p>
+              )}
+            </div>
+          )}
+
+          {classesTab === 'goals' && (
+            <div className="space-y-4">
+              {classGroups.length > 0 && (() => {
+                const activeClassGroup =
+                  selectedGroupId !== 'all'
+                    ? classGroups.find((g) => g.grupId === selectedGroupId) ?? classGroups[0]
+                    : null;
+                const marathonScopeGroup = activeClassGroup ?? classGroups[0];
+                const marathonMinutes = activeClassGroup
+                  ? (() => {
+                      const stat = reconciledStats?.sinifBazliIstatistikler?.[activeClassGroup.grupId];
+                      const memberCount = (activeClassGroup.uyeler ?? []).length;
+                      return memberCount === 0
+                        ? 0
+                        : Math.round((stat?.ortalamaHaftalikOdakDk ?? 0) * memberCount);
+                    })()
+                  : classGroups.reduce((sum, g) => {
+                      const stat = reconciledStats?.sinifBazliIstatistikler?.[g.grupId];
+                      const memberCount = (g.uyeler ?? []).length;
+                      if (memberCount === 0) return sum;
+                      return sum + Math.round((stat?.ortalamaHaftalikOdakDk ?? 0) * memberCount);
+                    }, 0);
+                return (
+                  <TeamFocusMarathonCard
+                    scopeKey={`class_${marathonScopeGroup.grupId}`}
+                    teamName={
+                      activeClassGroup
+                        ? activeClassGroup.grupAdi
+                        : classGroups.length > 1
+                          ? `${classGroups.length} Sınıf Ortak`
+                          : classGroups[0].grupAdi
+                    }
+                    completedMinutes={marathonMinutes}
+                    canEditGoal
+                  />
+                );
+              })()}
+              <CollapsibleToolCard
+                title="Zümre / Ortak Sınav Çakışma Radarı"
+                summary="Diğer branşların yazılı ve proje tarihlerini kontrol edip aşırı yüklenmeyi önle."
+                defaultOpen
+              >
+                <CrossSubjectExamClashRadar teacherUid={profile.uid} />
+              </CollapsibleToolCard>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* D4: Ödevler veya Duyuru & Blok Ata */}
+      {(activeSection === 'assignments' ||
         activeSection === 'announcements') && (
         <ClassGroupsView
           role="ogretmen"
           teacherSection={
-            activeSection === 'assignments'
-              ? 'assignments'
-              : activeSection === 'announcements'
-              ? 'announcements'
-              : 'classes'
+            activeSection === 'assignments' ? 'assignments' : 'announcements'
           }
           groups={classGroups}
           onCreateGroup={onCreateGroup}
@@ -1332,85 +1480,6 @@ export function TeacherDashboardView({
             onUpdateAssignment={onUpdateAssignment}
           />
           <AssignmentRubricBuilderCard teacherUid={profile.uid} />
-        </div>
-      )}
-
-      {activeSection === 'classes' && classGroups.length > 0 && (
-        <ClassAttendancePanel
-          classGroups={classGroups}
-          onSendMissingReminderBlocks={async ({ grupId, studentIds, subject }) => {
-            if (!onAssignStudyBlocks || studentIds.length === 0) return;
-            const start = new Date();
-            start.setHours(18, 0, 0, 0);
-            for (const sid of studentIds) {
-              await onAssignStudyBlocks({
-                grupId,
-                targetStudentUserId: sid,
-                dersAdi: subject,
-                konuNotu: 'Ödev tamamlama hatırlatması',
-                baslangicZamani: start.toISOString(),
-                sureDk: 30,
-                molaDk: 5,
-              });
-            }
-          }}
-        />
-      )}
-
-      {activeSection === 'classes' && (
-        <div className="space-y-6">
-          <CrossSubjectExamClashRadar teacherUid={profile.uid} />
-          {classGroups.length > 0 && (
-            <TeacherClassPulsePanel
-              classKey={`class_${
-                selectedGroupId !== 'all' &&
-                classGroups.some((g) => g.grupId === selectedGroupId)
-                  ? selectedGroupId
-                  : classGroups[0].grupId
-              }`}
-            />
-          )}
-          {classGroups.length > 0 && (
-            <TeacherClassSprintCard
-              classGroups={classGroups}
-              selectedGroupId={selectedGroupId}
-            />
-          )}
-          {classGroups.length > 0 && (() => {
-            const activeClassGroup =
-              selectedGroupId !== 'all'
-                ? classGroups.find((g) => g.grupId === selectedGroupId) ?? classGroups[0]
-                : null;
-            const marathonScopeGroup = activeClassGroup ?? classGroups[0];
-            const marathonMinutes = activeClassGroup
-              ? (() => {
-                  const stat = reconciledStats?.sinifBazliIstatistikler?.[activeClassGroup.grupId];
-                  const memberCount = (activeClassGroup.uyeler ?? []).length;
-                  return memberCount === 0
-                    ? 0
-                    : Math.round((stat?.ortalamaHaftalikOdakDk ?? 0) * memberCount);
-                })()
-              : classGroups.reduce((sum, g) => {
-                  const stat = reconciledStats?.sinifBazliIstatistikler?.[g.grupId];
-                  const memberCount = (g.uyeler ?? []).length;
-                  if (memberCount === 0) return sum;
-                  return sum + Math.round((stat?.ortalamaHaftalikOdakDk ?? 0) * memberCount);
-                }, 0);
-            return (
-              <TeamFocusMarathonCard
-                scopeKey={`class_${marathonScopeGroup.grupId}`}
-                teamName={
-                  activeClassGroup
-                    ? activeClassGroup.grupAdi
-                    : classGroups.length > 1
-                      ? `${classGroups.length} Sınıf Ortak`
-                      : classGroups[0].grupAdi
-                }
-                completedMinutes={marathonMinutes}
-                canEditGoal
-              />
-            );
-          })()}
         </div>
       )}
 

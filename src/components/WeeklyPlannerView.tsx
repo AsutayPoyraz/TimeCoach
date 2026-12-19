@@ -12,8 +12,12 @@ import {
   ChevronDown,
   Compass,
   Download,
+  Eye,
+  EyeOff,
   FileText,
+  Flame,
   GripVertical,
+  HeartPulse,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -24,6 +28,7 @@ import {
   Sparkles,
   Target,
   Trash2,
+  Trophy,
   X,
   Zap,
 } from 'lucide-react';
@@ -116,7 +121,14 @@ import {
   printWeeklyWallPlan,
 } from './StudentExpansionNextTools';
 import { BurnoutEarlyWarningCard } from './QualityEnhancements';
+import { CollapsibleToolCard } from './CollapsibleToolCard';
 import { GhostSelfPaceCard } from './StudentWowTools';
+import {
+  pickTodayPrimaryFocusBlock,
+  readSimpleUiMode,
+  saveSimpleUiMode,
+  type PlannerCategoryTab,
+} from '../utils/uiSimplify';
 import { callRescueWeekAi } from '../lib/v2Service';
 import type { RescuedBlockSuggestion } from '../types/timecoach';
 import type { NudgeCopyResult } from '../utils/phase4Features';
@@ -262,6 +274,8 @@ export function WeeklyPlannerView({
   const reminderMenuRef = useRef<HTMLDivElement>(null);
 
   const [filter, setFilter] = useState<FilterMode>('today');
+  const [plannerTab, setPlannerTab] = useState<PlannerCategoryTab>('plan');
+  const [simpleMode, setSimpleMode] = useState<boolean>(() => readSimpleUiMode(profile.uid));
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showReminderMenu, setShowReminderMenu] = useState(false);
   const [activeStatusDetail, setActiveStatusDetail] = useState<StatusMetricKey | null>(null);
@@ -1244,15 +1258,49 @@ export function WeeklyPlannerView({
     <div className="space-y-6">
       {/* Başlık ve cam kapsül aksiyon çubuğu (Referans video ile 1:1 hizalama) */}
       <header className="space-y-4">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
-            {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav} · Programım
-          </p>
-          <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
-            Haftalık Çalışma Programı
-          </h1>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold tracking-wide text-sky-700 dark:text-sky-400">
+              {profile.adSoyad} · {profile.sinifDuzeyi} · {profile.hedefSinav} · Programım
+            </p>
+            <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+              Haftalık Çalışma Programı
+            </h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <GlassSegmentedControl<PlannerCategoryTab>
+              ariaLabel="Programım kategorileri"
+              roleMode="tablist"
+              size="sm"
+              value={plannerTab}
+              onChange={setPlannerTab}
+              options={[
+                { id: 'plan', label: 'Günlük & Haftalık Plan' },
+                { id: 'tools', label: 'Tempo & Alışkanlıklar' },
+              ]}
+            />
+            <button
+              type="button"
+              data-testid="simple-ui-toggle"
+              aria-pressed={simpleMode}
+              onClick={() => {
+                const next = !simpleMode;
+                setSimpleMode(next);
+                saveSimpleUiMode(profile.uid, next);
+              }}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                simpleMode
+                  ? 'border-emerald-400 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200'
+                  : 'border-slate-300 bg-white/80 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-200'
+              }`}
+            >
+              {simpleMode ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+              {simpleMode ? 'Sade Mod Açık' : 'Sade Mod'}
+            </button>
+          </div>
         </div>
-        <StudentHomePeaceStrip studentKey={String(profile.id || profile.uid)} />
+        {!simpleMode && <StudentHomePeaceStrip studentKey={String(profile.id || profile.uid)} />}
 
         <div className="flex flex-wrap items-center gap-2.5 print:hidden">
           <div ref={exportMenuRef} className="relative">
@@ -1558,161 +1606,122 @@ export function WeeklyPlannerView({
         </div>
       </header>
 
-      {/* Cam Özet Durum Kartı (Durum şeridi + aktif bölüm kapsülü) */}
-      <section
-        role="region"
-        aria-label="Özet durum şeridi"
-        className="tc-glass-summary-card rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 print:hidden"
-      >
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-slate-700 dark:text-slate-300">
-          <GlassInteractiveButton
-            onClick={() => setActiveStatusDetail('blocks')}
-            contentClassName="relative z-10 inline-flex items-center"
-            className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+      {/* Bugün Tek Odak Kahraman Kartı */}
+      {plannerTab === 'plan' && (() => {
+        const primary = pickTodayPrimaryFocusBlock(blocks);
+        return (
+          <section
+            data-testid="today-single-focus-hero"
+            aria-label="Bugün Tek Odak"
+            className="rounded-3xl border border-sky-200/90 bg-gradient-to-r from-sky-50/90 via-white to-indigo-50/70 p-4 sm:p-5 shadow-xs dark:border-sky-800/60 dark:from-sky-950/40 dark:via-slate-900/90 dark:to-indigo-950/35 print:hidden"
           >
-            {completedBlocksCount}/{blocks.length} Blok Tamamlandı
-          </GlassInteractiveButton>
-          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
-          <GlassInteractiveButton
-            onClick={() => setActiveStatusDetail('focus')}
-            contentClassName="relative z-10 inline-flex items-center"
-            className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
-          >
-            {analysis.totalFocusedMinutes}/{profile.gunlukHedefDk} dk Odak
-          </GlassInteractiveButton>
-          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
-          <GlassInteractiveButton
-            onClick={() => setActiveStatusDetail('curriculum')}
-            contentClassName="relative z-10 inline-flex items-center"
-            className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
-          >
-            %{curriculumProgress.completionPct} Müfredat
-          </GlassInteractiveButton>
-          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
-          <GlassInteractiveButton
-            onClick={() => setActiveStatusDetail('distraction')}
-            contentClassName="relative z-10 inline-flex items-center"
-            className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
-          >
-            {analysis.totalDistractionWarnings} Dikkat Uyarısı
-          </GlassInteractiveButton>
-          <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
-          <GlassInteractiveButton
-            onClick={() => setActiveStatusDetail('exams')}
-            contentClassName="relative z-10 inline-flex items-center"
-            className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
-          >
-            {examCountdown.items.length} Sınav Takvimi
-          </GlassInteractiveButton>
-        </div>
-      </section>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-sky-800 dark:text-sky-300">
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{primary.isToday ? 'Bugün Tek Odak' : 'Sıradaki Odak Bloğu'}</span>
+                  <span className="rounded-lg bg-sky-600/10 px-2 py-0.5 font-mono-tabular text-[11px] text-sky-900 dark:bg-sky-500/20 dark:text-sky-200">
+                    {primary.pendingCountToday > 0
+                      ? `Bugün ${primary.pendingCountToday} bekleyen`
+                      : `${primary.totalPendingCount} planlı blok`}
+                  </span>
+                </div>
+                {primary.block ? (
+                  <p className="mt-1 text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
+                    {primary.block.dersAdi} · {formatTime24h(primary.block.baslangicZamani)} ({primary.block.sureDk} dk)
+                    {primary.block.konuNotu ? (
+                      <span className="font-normal text-slate-600 dark:text-slate-300">
+                        {' '}
+                        — {primary.block.konuNotu}
+                      </span>
+                    ) : null}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                    Bugünkü tüm çalışma bloklarını tamamladın veya henüz blok eklemedin.
+                  </p>
+                )}
+              </div>
 
-      {/* Empatik Dinlenme Günü (Seri Dondurma) & Aile Özerklik / Çakışma Özeti */}
-      <section
-        aria-label="Seri koruması ve dinlenme günü"
-        data-testid="rest-day-freeze-card"
-        className="tc-glass-panel rounded-2xl px-4 py-3.5 sm:px-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between print:hidden"
-      >
-        <div className="space-y-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-            <span className="font-semibold text-slate-900 dark:text-white">
-              Odak Serisi: <span className="font-mono-tabular text-sky-800 dark:text-sky-300">{streakDays} gün</span>
-            </span>
-            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-            <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
-              Haftalık Dinlenme Hakkı: {restStatus.remaining}/{restStatus.quota}
-            </span>
-            <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-            <span className="text-slate-600 dark:text-slate-300">
-              {AUTONOMY_LEVEL_CONFIG[autonomyLevel].studentBannerText}
-            </span>
-          </div>
-          {restStatus.isTodayFrozen ? (
-            <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
-              Bugün empatik dinlenme günü aktif: serin koruma altında ve bekleyen blokların cezasız olarak uygun günlere kaydırıldı.
-            </p>
-          ) : (
-            <p className="text-xs text-slate-600 dark:text-slate-300">
-              Yorulduğun veya okul yükünün arttığı günlerde serini kırmadan 1 dinlenme günü ilan edebilirsin.
-            </p>
-          )}
-          {busyConflicts.length > 0 && (
-            <div className="pt-1 flex flex-wrap items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
-              <span>
-                Aile takvimi çakışması: {busyConflicts[0].dersAdi} ({busyConflicts[0].windowLabel} · {busyConflicts[0].windowRange})
-              </span>
-              {onUpdateBlock && (
-                <GlassActionButton
-                  variant="secondary"
-                  size="xs"
-                  onClick={() => {
-                    const targetConflict = busyConflicts[0];
-                    const blk = blocks.find((b) => b.blockId === targetConflict.blockId);
-                    if (!blk) return;
-                    const safeSlot = pickSlotAvoidingFamilyWindows({
-                      existingBlocks: blocks.filter((b) => b.blockId !== blk.blockId),
-                      busyWindows: familyBusyWindows,
-                      durationDk: blk.sureDk || 45,
-                      minDayOffset: 0,
-                      preferredHour: 17,
-                    });
-                    void onUpdateBlock(blk.blockId, { baslangicZamani: safeSlot.toISOString() });
-                    setMoveStatusNotice(
-                      `"${blk.dersAdi}" bloğu aile takvimi dışındaki uygun saate kaydırıldı.`
-                    );
-                  }}
-                >
-                  Çakışmayı Uygun Saate Kaydır
-                </GlassActionButton>
-              )}
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {primary.block ? (
+                  <GlassActionButton
+                    variant="primary"
+                    size="md"
+                    onClick={() => onStartFocus(primary.block!)}
+                  >
+                    <Play className="h-4 w-4" aria-hidden="true" />
+                    Hemen Odaklan
+                  </GlassActionButton>
+                ) : (
+                  <GlassActionButton
+                    variant="primary"
+                    size="md"
+                    onClick={() => setShowAddForm(true)}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Tek Blok Ekle
+                  </GlassActionButton>
+                )}
+              </div>
             </div>
-          )}
-        </div>
+          </section>
+        );
+      })()}
 
-        {onActivateRestDay && (
-          <div className="shrink-0">
-            <GlassActionButton
-              variant={restStatus.isTodayFrozen ? 'emerald' : 'secondary'}
-              size="sm"
-              disabled={restStatus.isTodayFrozen || restStatus.remaining <= 0 || isActivatingRestDay}
-              onClick={async () => {
-                if (isActivatingRestDay) return;
-                setIsActivatingRestDay(true);
-                try {
-                  await onActivateRestDay('Planlı zihinsel dinlenme ve toparlanma');
-                } finally {
-                  setIsActivatingRestDay(false);
-                }
-              }}
-            >
-              {isActivatingRestDay && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-              {restStatus.isTodayFrozen
-                ? 'Dinlenme Günü Aktif'
-                : restStatus.remaining <= 0
-                ? 'Haftalık Hak Kullanıldı'
-                : 'Bugünü Dinlenme Günü İlan Et'}
-            </GlassActionButton>
-          </div>
-        )}
-      </section>
+      {plannerTab === 'plan' && (
+        <>
+          {/* Cam Özet Durum Kartı (Durum şeridi + aktif bölüm kapsülü) */}
+          <section
+            role="region"
+            aria-label="Özet durum şeridi"
+            className="tc-glass-summary-card rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 print:hidden"
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+              <GlassInteractiveButton
+                onClick={() => setActiveStatusDetail('blocks')}
+                contentClassName="relative z-10 inline-flex items-center"
+                className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+              >
+                {completedBlocksCount}/{blocks.length} Blok Tamamlandı
+              </GlassInteractiveButton>
+              <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+              <GlassInteractiveButton
+                onClick={() => setActiveStatusDetail('focus')}
+                contentClassName="relative z-10 inline-flex items-center"
+                className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+              >
+                {analysis.totalFocusedMinutes}/{profile.gunlukHedefDk} dk Odak
+              </GlassInteractiveButton>
+              <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+              <GlassInteractiveButton
+                onClick={() => setActiveStatusDetail('curriculum')}
+                contentClassName="relative z-10 inline-flex items-center"
+                className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+              >
+                %{curriculumProgress.completionPct} Müfredat
+              </GlassInteractiveButton>
+              <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+              <GlassInteractiveButton
+                onClick={() => setActiveStatusDetail('distraction')}
+                contentClassName="relative z-10 inline-flex items-center"
+                className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+              >
+                {analysis.totalDistractionWarnings} Dikkat Uyarısı
+              </GlassInteractiveButton>
+              <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+              <GlassInteractiveButton
+                onClick={() => setActiveStatusDetail('exams')}
+                contentClassName="relative z-10 inline-flex items-center"
+                className="rounded-lg px-2 py-1 font-mono-tabular font-semibold text-slate-900 hover:bg-sky-50 hover:text-sky-700 dark:text-white dark:hover:bg-sky-950/40 dark:hover:text-sky-300 min-h-[28px]"
+              >
+                {examCountdown.items.length} Sınav Takvimi
+              </GlassInteractiveButton>
+            </div>
+          </section>
 
-      <DailyHabitChainCard userUid={profile.uid} />
-
-      <BurnoutEarlyWarningCard
-        sessions={sessions}
-        blocks={blocks}
-        viewerRole="ogrenci"
-        onLightenTomorrow={
-          onActivateRestDay && restStatus.remaining > 0 && !restStatus.isTodayFrozen
-            ? () => {
-                void onActivateRestDay('Planlı zihinsel dinlenme ve toparlanma');
-              }
-            : undefined
-        }
-      />
-
-      {/* Kompakt Ders Hedef Dengesi Şeridi (Haftalık Saat Hedefi vs Tamamlanan/Planlı) */}
-      {subjectWeeklyBalance.items.length > 0 && (
+      {/* Kompakt Ders Hedef Dengesi Şeridi (Sade mod kapalıyken veya eksik ders varsa) */}
+      {!simpleMode && subjectWeeklyBalance.items.length > 0 && (
         <section
           aria-label="Haftalık ders hedef dengesi"
           data-testid="subject-weekly-balance-panel"
@@ -1862,15 +1871,6 @@ export function WeeklyPlannerView({
           onDismiss={() => setRescueDismissed(true)}
         />
       )}
-
-      <RewardProgressWallet
-        xpTotal={xpTotal}
-        studentId={profile.id}
-        celebratedMilestoneIds={celebratedMilestoneIds}
-        compact
-      />
-
-      <WeeklyComparisonCard blocks={blocks} sessions={sessions} />
 
       {/* Pasif gün tespit edildiğinde empatik AI Koç bildirimi */}
       {showCoachBanner && latestCoachLog && (
@@ -2438,32 +2438,176 @@ export function WeeklyPlannerView({
           </motion.div>
         )}
 
-      <GhostSelfPaceCard
-        blocks={blocks}
-        sessions={sessions ?? []}
-        exams={academicState?.trialExams ?? []}
-        onStartQuickFocus={onStartFocus}
-      />
+        </>
+      )}
 
-      <IcsCalendarImportCard
-        onImportStudyBlocks={async (drafts) => {
-          if (onBulkAddBlocks) {
-            await onBulkAddBlocks(drafts);
-          } else {
-            for (const blk of drafts) {
-              await onAddBlock(blk);
-            }
-          }
-        }}
-        onImportExamEvent={(input) => {
-          onAddExamEvent({
-            baslik: input.ad,
-            dersAdi: input.dersAdi || 'Genel',
-            tarih: input.tarih,
-            tur: 'okul_yazilisi',
-          });
-        }}
-      />
+      {plannerTab === 'tools' && (
+        <div className="space-y-4">
+          <GhostSelfPaceCard
+            blocks={blocks}
+            sessions={sessions ?? []}
+            exams={academicState?.trialExams ?? []}
+            onStartQuickFocus={onStartFocus}
+          />
+
+          <section
+            aria-label="Seri koruması ve dinlenme günü"
+            data-testid="rest-day-freeze-card"
+            className="tc-glass-panel rounded-2xl px-4 py-3.5 sm:px-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between print:hidden"
+          >
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                <span className="font-semibold text-slate-900 dark:text-white">
+                  Odak Serisi: <span className="font-mono-tabular text-sky-800 dark:text-sky-300">{streakDays} gün</span>
+                </span>
+                <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                <span className="font-mono-tabular text-slate-600 dark:text-slate-300">
+                  Haftalık Dinlenme Hakkı: {restStatus.remaining}/{restStatus.quota}
+                </span>
+                <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                <span className="text-slate-600 dark:text-slate-300">
+                  {AUTONOMY_LEVEL_CONFIG[autonomyLevel].studentBannerText}
+                </span>
+              </div>
+              {restStatus.isTodayFrozen ? (
+                <p className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                  Bugün empatik dinlenme günü aktif: serin koruma altında ve bekleyen blokların cezasız olarak uygun günlere kaydırıldı.
+                </p>
+              ) : (
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Yorulduğun veya okul yükünün arttığı günlerde serini kırmadan 1 dinlenme günü ilan edebilirsin.
+                </p>
+              )}
+              {busyConflicts.length > 0 && (
+                <div className="pt-1 flex flex-wrap items-center gap-2 text-xs text-amber-900 dark:text-amber-200">
+                  <span>
+                    Aile takvimi çakışması: {busyConflicts[0].dersAdi} ({busyConflicts[0].windowLabel} · {busyConflicts[0].windowRange})
+                  </span>
+                  {onUpdateBlock && (
+                    <GlassActionButton
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => {
+                        const targetConflict = busyConflicts[0];
+                        const blk = blocks.find((b) => b.blockId === targetConflict.blockId);
+                        if (!blk) return;
+                        const safeSlot = pickSlotAvoidingFamilyWindows({
+                          existingBlocks: blocks.filter((b) => b.blockId !== blk.blockId),
+                          busyWindows: familyBusyWindows,
+                          durationDk: blk.sureDk || 45,
+                          minDayOffset: 0,
+                          preferredHour: 17,
+                        });
+                        void onUpdateBlock(blk.blockId, { baslangicZamani: safeSlot.toISOString() });
+                        setMoveStatusNotice(
+                          `"${blk.dersAdi}" bloğu aile takvimi dışındaki uygun saate kaydırıldı.`
+                        );
+                      }}
+                    >
+                      Çakışmayı Uygun Saate Kaydır
+                    </GlassActionButton>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {onActivateRestDay && (
+              <div className="shrink-0">
+                <GlassActionButton
+                  variant={restStatus.isTodayFrozen ? 'emerald' : 'secondary'}
+                  size="sm"
+                  disabled={restStatus.isTodayFrozen || restStatus.remaining <= 0 || isActivatingRestDay}
+                  onClick={async () => {
+                    if (isActivatingRestDay) return;
+                    setIsActivatingRestDay(true);
+                    try {
+                      await onActivateRestDay('Planlı zihinsel dinlenme ve toparlanma');
+                    } finally {
+                      setIsActivatingRestDay(false);
+                    }
+                  }}
+                >
+                  {isActivatingRestDay && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  {restStatus.isTodayFrozen
+                    ? 'Dinlenme Günü Aktif'
+                    : restStatus.remaining <= 0
+                    ? 'Haftalık Hak Kullanıldı'
+                    : 'Bugünü Dinlenme Günü İlan Et'}
+                </GlassActionButton>
+              </div>
+            )}
+          </section>
+
+          <CollapsibleToolCard
+            title="Günlük Alışkanlık Zinciri"
+            summary="Su, uyku, tekrar ve odak rutinlerini günlük zincir olarak işaretle."
+            icon={<Flame className="h-4 w-4" />}
+          >
+            <DailyHabitChainCard userUid={profile.uid} />
+          </CollapsibleToolCard>
+
+          <CollapsibleToolCard
+            title="Haftalık Karşılaştırma & XP Ödül Cüzdanı"
+            summary={`${xpTotal} XP · Bu haftayı geçen haftayla kıyasla ve ödül kilometre taşlarını gör.`}
+            icon={<Trophy className="h-4 w-4" />}
+          >
+            <div className="space-y-4">
+              <RewardProgressWallet
+                xpTotal={xpTotal}
+                studentId={profile.id}
+                celebratedMilestoneIds={celebratedMilestoneIds}
+                compact
+              />
+              <WeeklyComparisonCard blocks={blocks} sessions={sessions} />
+            </div>
+          </CollapsibleToolCard>
+
+          <CollapsibleToolCard
+            title="Tükenmişlik & Aşırı Yük Erken Uyarısı"
+            summary="Arka arkaya yoğun bloklarda zihinsel yorgunluk riskini kontrol et."
+            icon={<HeartPulse className="h-4 w-4" />}
+          >
+            <BurnoutEarlyWarningCard
+              sessions={sessions}
+              blocks={blocks}
+              viewerRole="ogrenci"
+              onLightenTomorrow={
+                onActivateRestDay && restStatus.remaining > 0 && !restStatus.isTodayFrozen
+                  ? () => {
+                      void onActivateRestDay('Planlı zihinsel dinlenme ve toparlanma');
+                    }
+                  : undefined
+              }
+            />
+          </CollapsibleToolCard>
+
+          <CollapsibleToolCard
+            title="Okul / Kurs Takvimi İçe Aktar (.ics)"
+            summary="Okulundan veya dershaneden aldığın .ics dosyasını tek tıkla programa aktar."
+            icon={<Calendar className="h-4 w-4" />}
+          >
+            <IcsCalendarImportCard
+              onImportStudyBlocks={async (drafts) => {
+                if (onBulkAddBlocks) {
+                  await onBulkAddBlocks(drafts);
+                } else {
+                  for (const blk of drafts) {
+                    await onAddBlock(blk);
+                  }
+                }
+              }}
+              onImportExamEvent={(input) => {
+                onAddExamEvent({
+                  baslik: input.ad,
+                  dersAdi: input.dersAdi || 'Genel',
+                  tarih: input.tarih,
+                  tur: 'okul_yazilisi',
+                });
+              }}
+            />
+          </CollapsibleToolCard>
+        </div>
+      )}
 
       {/* Sağdan Açılan Haftalık Program Oluştur Çekmecesi (Drawer) */}
       {showPlanConfigDrawer && (

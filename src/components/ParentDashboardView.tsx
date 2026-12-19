@@ -106,6 +106,8 @@ import { RewardPoolManager } from './RewardPoolManager';
 import { TimePicker24h } from './TimePicker24h';
 import { GlassActionButton, GlassSegmentedControl } from './GlassMotionControls';
 import { BurnoutEarlyWarningCard } from './QualityEnhancements';
+import { CollapsibleToolCard } from './CollapsibleToolCard';
+import { type ParentOverviewTab } from '../utils/uiSimplify';
 import {
   ParentSituationGuideCard,
   UnifiedTeacherMeetingsCard,
@@ -244,6 +246,7 @@ export function ParentDashboardView({
   const [applyingProposalMsgId, setApplyingProposalMsgId] = useState<number | null>(null);
   const [proposalBannerNotice, setProposalBannerNotice] = useState<string | null>(null);
   const [proposalBannerError, setProposalBannerError] = useState<string | null>(null);
+  const [overviewTab, setOverviewTab] = useState<ParentOverviewTab>('daily');
   const redeemLockRef = useRef(false);
   const resolveLockRef = useRef(false);
   const unlinkLockRef = useRef(false);
@@ -722,175 +725,247 @@ export function ParentDashboardView({
               </div>
             </div>
           ) : (
-            <div className="space-y-6">
-              {linkedStudents.length > 1 && (
-                <ParentMultiChildOverviewCard
-                  students={linkedStudents}
-                  activeStudentId={activeStudentId}
-                  onSelectStudent={(nextId) => {
-                    setActiveStudentId(nextId);
-                    onSelectStudentId?.(nextId);
-                  }}
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <GlassSegmentedControl<ParentOverviewTab>
+                  ariaLabel="Veli genel bakış kategorileri"
+                  roleMode="tablist"
+                  layout="wrap"
+                  value={overviewTab}
+                  onChange={setOverviewTab}
+                  options={[
+                    { id: 'daily', label: 'Günlük Özet' },
+                    { id: 'empathy', label: 'Ev İklimi & Empati' },
+                    { id: 'reports', label: 'Rapor & Portfolyo' },
+                  ]}
                 />
+                {linkedStudents.length > 1 && renderStudentSelector(false)}
+              </div>
+
+              {overviewTab === 'daily' && (
+                <div className="space-y-4">
+                  {linkedStudents.length > 1 && (
+                    <ParentMultiChildOverviewCard
+                      students={linkedStudents}
+                      activeStudentId={activeStudentId}
+                      onSelectStudent={(nextId) => {
+                        setActiveStudentId(nextId);
+                        onSelectStudentId?.(nextId);
+                      }}
+                    />
+                  )}
+                  <ParentStudentCard
+                    key={`overview-${activeStudent.baglantiId}`}
+                    student={activeStudent}
+                    parentId={profile.id}
+                    parentName={profile.adSoyad}
+                    section="overview"
+                    familyBusyWindows={familyBusyWindows}
+                    celebratedMilestoneIds={celebratedMilestoneIds}
+                    onCelebrateMilestone={onCelebrateMilestone}
+                    onSaveGoalContract={onSaveGoalContract}
+                    onApproveRecoveryPlan={onApproveRecoveryPlan}
+                    onDeliverContractReward={onDeliverContractReward}
+                    onOpenAcademic={onOpenAcademic}
+                  />
+                  <ParentTrustDigestCard
+                    student={activeStudent}
+                    goalContract={activeStudent.goalContract}
+                    preferEdge={authMode === 'supabase'}
+                  />
+                  <CollapsibleToolCard
+                    title="Tükenmişlik & Aşırı Yük Erken Uyarısı"
+                    summary={`${activeStudent.adSoyad} için haftalık tempo ve dinlenme dengesi özeti.`}
+                    icon={<Activity className="h-4 w-4" />}
+                  >
+                    <BurnoutEarlyWarningCard
+                      sessions={[]}
+                      blocks={activeStudent.haftalikBloklar.map((b) => ({
+                        blockId: b.blockId,
+                        userId: activeStudent.ogrenciUserId,
+                        dersAdi: b.dersAdi,
+                        konuNotu: null,
+                        baslangicZamani: b.baslangicZamani,
+                        sureDk: b.sureDk,
+                        molaDk: 10,
+                        durum: b.durum,
+                        kaynak: 'manuel',
+                      }))}
+                      viewerRole="veli"
+                    />
+                  </CollapsibleToolCard>
+                </div>
               )}
-              {linkedStudents.length > 1 && renderStudentSelector(false)}
-              <ParentWeeklyDigestToggle
-                userUid={profile.uid}
-                studentSummaryLine={`${activeStudent.adSoyad}: ${activeStudent.toplamOdakDakika} dk odak, ${activeStudent.tamamlananOturumSayisi} oturum tamamlandı.`}
-              />
-              <ParentStudentCard
-                key={`overview-${activeStudent.baglantiId}`}
-                student={activeStudent}
-                parentId={profile.id}
-                parentName={profile.adSoyad}
-                section="overview"
-                familyBusyWindows={familyBusyWindows}
-                celebratedMilestoneIds={celebratedMilestoneIds}
-                onCelebrateMilestone={onCelebrateMilestone}
-                onSaveGoalContract={onSaveGoalContract}
-                onApproveRecoveryPlan={onApproveRecoveryPlan}
-                onDeliverContractReward={onDeliverContractReward}
-                onOpenAcademic={onOpenAcademic}
-              />
-              <ParentTrustDigestCard
-                student={activeStudent}
-                goalContract={activeStudent.goalContract}
-                preferEdge={authMode === 'supabase'}
-              />
-              <PositiveMilestoneCalendarCard
-                blocks={activeStudent.haftalikBloklar.map((b) => ({
-                  blockId: b.blockId,
-                  userId: activeStudent.ogrenciUserId,
-                  dersAdi: b.dersAdi,
-                  konuNotu: null,
-                  baslangicZamani: b.baslangicZamani,
-                  sureDk: b.sureDk,
-                  molaDk: 10,
-                  durum: b.durum,
-                  kaynak: 'kural_motoru' as const,
-                }))}
-                sessions={[]}
-              />
-              <HomePeaceBoundaryCard
-                key={String(activeStudent.ogrenciUserId)}
-                studentKey={String(activeStudent.ogrenciUserId)}
-                studentName={activeStudent.adSoyad}
-              />
-              <WeekendRhythmCard studentKey={String(activeStudent.ogrenciUserId)} />
-              <SchoolVsTrialCorrelationCard
-                studentUid={String(activeStudent.ogrenciUserId)}
-                fallbackStudentUids={
-                  authMode === 'demo' && activeStudent.ogrenciUserId === 1
-                    ? ['demo-ogrenci-uid']
-                    : undefined
-                }
-                exams={
-                  activeStudent.sonDenemeOzeti
-                    ? [
-                        {
-                          id: 'parent-latest-exam',
-                          sinavAdi: activeStudent.sonDenemeOzeti.sinavAdi,
-                          sinavTipi: activeStudent.sonDenemeOzeti.sinavTipi,
-                          tarih: activeStudent.sonDenemeOzeti.tarih,
-                          dersSonuclari: [],
-                          toplamNet: activeStudent.sonDenemeOzeti.toplamNet,
-                          createdAt: activeStudent.sonDenemeOzeti.tarih,
-                        },
-                      ]
-                    : []
-                }
-              />
-              <ParentWeeklyMirrorCard parentUid={profile.uid} />
-              <BurnoutEarlyWarningCard
-                sessions={[]}
-                blocks={activeStudent.haftalikBloklar.map((b) => ({
-                  blockId: b.blockId,
-                  userId: activeStudent.ogrenciUserId,
-                  dersAdi: b.dersAdi,
-                  konuNotu: null,
-                  baslangicZamani: b.baslangicZamani,
-                  sureDk: b.sureDk,
-                  molaDk: 10,
-                  durum: b.durum,
-                  kaynak: 'manuel',
-                }))}
-                viewerRole="veli"
-              />
-              <TermReflectionCard userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`} />
-              <ParentEmpathyChallengeCard
-                studentName={activeStudent.adSoyad}
-                studentUserId={activeStudent.ogrenciUserId}
-                onSendSupportMessage={onSendParentTeacherMessage}
-              />
-              <ParentSituationGuideCard userKey={profile.uid} />
-              <WeeklyDigestNewsletterCard
-                userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`}
-                role="veli"
-                displayName={activeStudent.adSoyad}
-                completedMinutes={activeStudent.toplamOdakDakika}
-                completedBlocks={
-                  activeStudent.haftalikBloklar.filter(
-                    (b) => b.durum === 'tamamlandi' || b.durum === 'kurtarildi'
-                  ).length
-                }
-                totalBlocks={activeStudent.haftalikBloklar.length}
-                latestNet={activeStudent.sonDenemeOzeti?.toplamNet ?? null}
-              />
-              <MonthlyPortfolioCard
-                profile={{
-                  adSoyad: activeStudent.adSoyad,
-                  hedefSinav: activeStudent.hedefSinav,
-                }}
-                blocks={activeStudent.haftalikBloklar.map((b) => ({
-                  blockId: b.blockId,
-                  userId: activeStudent.ogrenciUserId,
-                  dersAdi: b.dersAdi,
-                  konuNotu: null,
-                  baslangicZamani: b.baslangicZamani,
-                  sureDk: b.sureDk,
-                  molaDk: 10,
-                  durum: b.durum,
-                  kaynak: 'kural_motoru' as const,
-                }))}
-                sessions={
-                  activeStudent.toplamOdakDakika > 0
-                    ? [
-                        {
-                          sessionId: 0,
-                          blockId: 0,
+
+              {overviewTab === 'empathy' && (
+                <div className="space-y-4">
+                  <ParentEmpathyChallengeCard
+                    studentName={activeStudent.adSoyad}
+                    studentUserId={activeStudent.ogrenciUserId}
+                    onSendSupportMessage={onSendParentTeacherMessage}
+                  />
+                  <CollapsibleToolCard
+                    title="Duruma Özel İletişim Rehberi"
+                    summary="Deneme düştüğünde veya motivasyon azaldığında baskısız destek cümleleri."
+                    badge="Rehber"
+                    icon={<HeartHandshake className="h-4 w-4" />}
+                  >
+                    <ParentSituationGuideCard userKey={profile.uid} />
+                  </CollapsibleToolCard>
+                  <CollapsibleToolCard
+                    title="Ev Huzuru Sınırları & Hafta Sonu Ritmi"
+                    summary="Evdeki çalışma saatlerini ve hafta sonu dinlenme dengesini koru."
+                    icon={<ShieldCheck className="h-4 w-4" />}
+                  >
+                    <div className="space-y-4">
+                      <HomePeaceBoundaryCard
+                        key={String(activeStudent.ogrenciUserId)}
+                        studentKey={String(activeStudent.ogrenciUserId)}
+                        studentName={activeStudent.adSoyad}
+                      />
+                      <WeekendRhythmCard studentKey={String(activeStudent.ogrenciUserId)} />
+                    </div>
+                  </CollapsibleToolCard>
+                  <CollapsibleToolCard
+                    title="Pozitif Kilometre Taşları Takvimi"
+                    summary="Tamamlanan oturum ve istikrar başarılarını birlikte kutlayın."
+                    icon={<Trophy className="h-4 w-4" />}
+                  >
+                    <PositiveMilestoneCalendarCard
+                      blocks={activeStudent.haftalikBloklar.map((b) => ({
+                        blockId: b.blockId,
+                        userId: activeStudent.ogrenciUserId,
+                        dersAdi: b.dersAdi,
+                        konuNotu: null,
+                        baslangicZamani: b.baslangicZamani,
+                        sureDk: b.sureDk,
+                        molaDk: 10,
+                        durum: b.durum,
+                        kaynak: 'kural_motoru' as const,
+                      }))}
+                      sessions={[]}
+                    />
+                  </CollapsibleToolCard>
+                </div>
+              )}
+
+              {overviewTab === 'reports' && (
+                <div className="space-y-4">
+                  <WeeklyDigestNewsletterCard
+                    userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`}
+                    role="veli"
+                    displayName={activeStudent.adSoyad}
+                    completedMinutes={activeStudent.toplamOdakDakika}
+                    completedBlocks={
+                      activeStudent.haftalikBloklar.filter(
+                        (b) => b.durum === 'tamamlandi' || b.durum === 'kurtarildi'
+                      ).length
+                    }
+                    totalBlocks={activeStudent.haftalikBloklar.length}
+                    latestNet={activeStudent.sonDenemeOzeti?.toplamNet ?? null}
+                  />
+                  <CollapsibleToolCard
+                    title="Okul Yazılıları & Deneme İlişkisi + Veli Aynası"
+                    summary="Okul notları ile deneme netleri arasındaki dengeyi ve haftalık ebeveyn notunu gör."
+                    icon={<BarChart3 className="h-4 w-4" />}
+                  >
+                    <div className="space-y-4">
+                      <SchoolVsTrialCorrelationCard
+                        studentUid={String(activeStudent.ogrenciUserId)}
+                        fallbackStudentUids={
+                          authMode === 'demo' && activeStudent.ogrenciUserId === 1
+                            ? ['demo-ogrenci-uid']
+                            : undefined
+                        }
+                        exams={
+                          activeStudent.sonDenemeOzeti
+                            ? [
+                                {
+                                  id: 'parent-latest-exam',
+                                  sinavAdi: activeStudent.sonDenemeOzeti.sinavAdi,
+                                  sinavTipi: activeStudent.sonDenemeOzeti.sinavTipi,
+                                  tarih: activeStudent.sonDenemeOzeti.tarih,
+                                  dersSonuclari: [],
+                                  toplamNet: activeStudent.sonDenemeOzeti.toplamNet,
+                                  createdAt: activeStudent.sonDenemeOzeti.tarih,
+                                },
+                              ]
+                            : []
+                        }
+                      />
+                      <ParentWeeklyMirrorCard parentUid={profile.uid} />
+                    </div>
+                  </CollapsibleToolCard>
+                  <CollapsibleToolCard
+                    title="Aylık Gelişim Portfolyosu & Dönem Değerlendirmesi"
+                    summary="Yazdırılabilir aylık özet portfolyosu ve dönem sonu ortak değerlendirme."
+                    icon={<FileText className="h-4 w-4" />}
+                  >
+                    <div className="space-y-4">
+                      <TermReflectionCard userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`} />
+                      <MonthlyPortfolioCard
+                        profile={{
+                          adSoyad: activeStudent.adSoyad,
+                          hedefSinav: activeStudent.hedefSinav,
+                        }}
+                        blocks={activeStudent.haftalikBloklar.map((b) => ({
+                          blockId: b.blockId,
                           userId: activeStudent.ogrenciUserId,
-                          hedefSureDk: activeStudent.toplamOdakDakika,
-                          gerceklesenSure: activeStudent.toplamOdakDakika,
-                          gerceklesenSaniye: activeStudent.toplamOdakDakika * 60,
-                          engellenenUygulamaSayisi: activeStudent.toplamDikkatUyarisi ?? 0,
-                          kesintiNedeni: null,
-                          veliOnayDurumu: 'onaylandi' as const,
-                          baslangicZamani: new Date().toISOString(),
-                          bitisZamani: new Date().toISOString(),
-                        },
-                      ]
-                    : []
-                }
-                academicState={{
-                  trialExams: activeStudent.sonDenemeOzeti
-                    ? [
-                        {
-                          id: 'latest',
-                          sinavAdi: activeStudent.sonDenemeOzeti.sinavAdi,
-                          sinavTipi: activeStudent.sonDenemeOzeti.sinavTipi,
-                          tarih: activeStudent.sonDenemeOzeti.tarih,
-                          dersSonuclari: [],
-                          toplamNet: activeStudent.sonDenemeOzeti.toplamNet,
-                          createdAt: new Date(activeStudent.sonDenemeOzeti.tarih).toISOString(),
-                        },
-                      ]
-                    : [],
-                  mistakeCards: [],
-                  examEvents: [],
-                  curriculumStatus: {},
-                  hedefNet: activeStudent.sonDenemeOzeti?.hedefNet ?? null,
-                }}
-              />
+                          dersAdi: b.dersAdi,
+                          konuNotu: null,
+                          baslangicZamani: b.baslangicZamani,
+                          sureDk: b.sureDk,
+                          molaDk: 10,
+                          durum: b.durum,
+                          kaynak: 'kural_motoru' as const,
+                        }))}
+                        sessions={
+                          activeStudent.toplamOdakDakika > 0
+                            ? [
+                                {
+                                  sessionId: 0,
+                                  blockId: 0,
+                                  userId: activeStudent.ogrenciUserId,
+                                  hedefSureDk: activeStudent.toplamOdakDakika,
+                                  gerceklesenSure: activeStudent.toplamOdakDakika,
+                                  gerceklesenSaniye: activeStudent.toplamOdakDakika * 60,
+                                  engellenenUygulamaSayisi: activeStudent.toplamDikkatUyarisi ?? 0,
+                                  kesintiNedeni: null,
+                                  veliOnayDurumu: 'onaylandi' as const,
+                                  baslangicZamani: new Date().toISOString(),
+                                  bitisZamani: new Date().toISOString(),
+                                },
+                              ]
+                            : []
+                        }
+                        academicState={{
+                          trialExams: activeStudent.sonDenemeOzeti
+                            ? [
+                                {
+                                  id: 'latest',
+                                  sinavAdi: activeStudent.sonDenemeOzeti.sinavAdi,
+                                  sinavTipi: activeStudent.sonDenemeOzeti.sinavTipi,
+                                  tarih: activeStudent.sonDenemeOzeti.tarih,
+                                  dersSonuclari: [],
+                                  toplamNet: activeStudent.sonDenemeOzeti.toplamNet,
+                                  createdAt: new Date(activeStudent.sonDenemeOzeti.tarih).toISOString(),
+                                },
+                              ]
+                            : [],
+                          mistakeCards: [],
+                          examEvents: [],
+                          curriculumStatus: {},
+                          hedefNet: activeStudent.sonDenemeOzeti?.hedefNet ?? null,
+                        }}
+                      />
+                      <ParentWeeklyDigestToggle
+                        userUid={profile.uid}
+                        studentSummaryLine={`${activeStudent.adSoyad}: ${activeStudent.toplamOdakDakika} dk odak, ${activeStudent.tamamlananOturumSayisi} oturum tamamlandı.`}
+                      />
+                    </div>
+                  </CollapsibleToolCard>
+                </div>
+              )}
             </div>
           )}
         </>
