@@ -1592,6 +1592,7 @@ export function MistakeBoxSection({
   const cardLockRef = useRef(false);
   const scheduleLockRef = useRef(false);
   const extractLockRef = useRef(false);
+  const latestImagePickIdRef = useRef(0);
 
   const dueCount = useMemo(
     () => cards.filter((c) => isMistakeReviewDue(c)).length,
@@ -1616,8 +1617,10 @@ export function MistakeBoxSection({
       setFormError(check.error ?? 'Görsel dosyası seçilemedi.');
       return;
     }
+    const pickId = (latestImagePickIdRef.current += 1);
     readFileAsDataUrlWithRetry(file, {
       onSuccess: (dataUrl) => {
+        if (latestImagePickIdRef.current !== pickId) return;
         const commaIdx = dataUrl.indexOf(',');
         const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
         setFailedImageFile(null);
@@ -1627,7 +1630,7 @@ export function MistakeBoxSection({
         setPickedBase64(b64 || null);
         setPickedFileName(file.name);
         void compressMistakeImageFile(file).then((compressed) => {
-          if (compressed) {
+          if (compressed && latestImagePickIdRef.current === pickId) {
             setGorselUrl(compressed);
           }
         });
@@ -1979,6 +1982,7 @@ export function MistakeBoxSection({
                   <span className="truncate">{pickedFileName || 'Soru görseli hazır'}</span>
                   <GlassInteractiveButton
                     onClick={() => {
+                      latestImagePickIdRef.current += 1;
                       setGorselUrl(null);
                       setPickedImageFile(null);
                       setPickedMimeType(null);

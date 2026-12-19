@@ -174,7 +174,7 @@ export async function replacePendingRuleBlocks(
 export async function createSingleBlock(
   userId: number,
   draft: Omit<GeneratedBlockDraft, 'durum'> & {
-    durum: 'bekliyor' | 'tamamlandi' | 'kacirildi' | 'kurtarildi';
+    durum: 'bekliyor' | 'tamamlandi' | 'atlandi' | 'kurtarildi';
   }
 ) {
   try {

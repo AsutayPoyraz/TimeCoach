@@ -52,6 +52,11 @@ import {
   CommandPaletteModal,
   type CommandPaletteAction,
 } from './components/CommandPaletteModal';
+import {
+  CustomTagAndGlobalSearchBar,
+  StudentClassPulseCard,
+} from './components/StudentPack11Tools';
+import { WeeklyDigestNewsletterCard } from './components/SharedPack11Tools';
 import { useTimeCoach } from './hooks/useTimeCoach';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useStudyReminders } from './hooks/useStudyReminders';
@@ -410,6 +415,24 @@ function AppContent() {
           },
         }
       );
+      for (const b of blocks.slice(0, 12)) {
+        list.push({
+          id: `srch-blk-${b.blockId}`,
+          label: `Blok: ${b.dersAdi}${b.konuNotu ? ` — ${b.konuNotu}` : ''}`,
+          category: 'Programda Ara',
+          keywords: `${b.dersAdi} ${b.konuNotu ?? ''} ${b.durum}`,
+          onRun: () => navigateToScreen('planner'),
+        });
+      }
+      for (const m of academicState.mistakeCards.slice(0, 12)) {
+        list.push({
+          id: `srch-ms-${m.id}`,
+          label: `Yanlış Kartı: ${m.dersAdi} — ${m.konu}`,
+          category: 'Yanlış Kutusunda Ara',
+          keywords: `${m.dersAdi} ${m.konu} ${m.hataNedeni} ${m.notMetni}`,
+          onRun: () => navigateToScreen('review', { reviewTab: 'mistakes' }),
+        });
+      }
     } else if (profile.rol === 'veli') {
       list.push(
         { id: 'p-overview', label: 'Genel Bakış & Olumlu Takvim', category: 'Veli Paneli', onRun: () => navigateToScreen('parent_overview') },
@@ -456,7 +479,15 @@ function AppContent() {
       }
     }
     return list;
-  }, [addStudyBlock, classGroups, linkedStudents, navigateToScreen, profile]);
+  }, [
+    academicState.mistakeCards,
+    addStudyBlock,
+    blocks,
+    classGroups,
+    linkedStudents,
+    navigateToScreen,
+    profile,
+  ]);
 
   const handleMarkAllNotificationsRead = useCallback(() => {
     if (!notifStorageKey) return;
@@ -994,6 +1025,18 @@ function AppContent() {
               <GlassPanelTransition key={`student-${currentScreen}`}>
               {currentScreen === 'planner' &&
                 canAccessCapability(profile.rol, 'planner:read') && (
+                  <div className="space-y-6">
+                  <CustomTagAndGlobalSearchBar
+                    userKey={profile.uid}
+                    blocks={blocks}
+                    mistakeCards={academicState.mistakeCards}
+                    onNavigate={(target) =>
+                      navigateToScreen(
+                        target,
+                        target === 'review' ? { reviewTab: 'mistakes' } : undefined
+                      )
+                    }
+                  />
                   <WeeklyPlannerView
                     profile={profile}
                     xpTotal={xpTotal}
@@ -1043,6 +1086,19 @@ function AppContent() {
                     celebratedMilestoneIds={celebratedMilestoneIds}
                     onActivateRestDay={activateRestDayFreeze}
                   />
+                  <WeeklyDigestNewsletterCard
+                    userKey={profile.uid}
+                    role="ogrenci"
+                    displayName={profile.adSoyad}
+                    completedMinutes={analysis.totalFocusedMinutes}
+                    completedBlocks={
+                      blocks.filter((b) => b.durum === 'tamamlandi' || b.durum === 'kurtarildi')
+                        .length
+                    }
+                    totalBlocks={blocks.length}
+                    latestNet={academicState.trialExams[0]?.toplamNet ?? null}
+                  />
+                  </div>
                 )}
 
               {currentScreen === 'exams' && (
@@ -1198,6 +1254,10 @@ function AppContent() {
                           onControlRoomTimer={controlRoomTimer}
                         />
                       ) : (
+                        <div className="space-y-6">
+                        {classGroups.length > 0 && (
+                          <StudentClassPulseCard classKey={`class_${classGroups[0].grupId}`} />
+                        )}
                         <ClassGroupsView
                           role="ogrenci"
                           currentUserKey={String(profile.id || profile.uid)}
@@ -1212,6 +1272,7 @@ function AppContent() {
                           hasActiveAiProvider={Boolean(activeAiConnection)}
                           onAnalyzeAssignment={analyzeAssignmentWithAi}
                         />
+                        </div>
                       )}
                     </GlassPanelTransition>
                 </div>

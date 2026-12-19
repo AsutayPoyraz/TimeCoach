@@ -6,7 +6,11 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { Download, FileCheck2, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import type { UserProfile } from '../types/timecoach';
 import { validateBackupImportPayload, type ValidatedBackupImport } from '../utils/advancedSuite';
-import { getPowerSuiteAuthHeaders } from '../utils/powerSuiteSync';
+import {
+  BACKUP_IMPORTED_EVENT,
+  getPowerSuiteAuthHeaders,
+  resolvePowerSuiteLocalKey,
+} from '../utils/powerSuiteSync';
 import { KVKK_DISCLOSURE_ITEMS } from '../utils/security';
 import { GlassActionButton } from './GlassMotionControls';
 
@@ -117,14 +121,17 @@ export function KvkkRightsPanel({
           } güncellendi.${dupNote}${truncatedNote}`
         );
         if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('timecoach-backup-imported'));
+          window.dispatchEvent(new CustomEvent(BACKUP_IMPORTED_EVENT));
         }
       } else {
         let localRestoredCount = 0;
         const userSuffix = profile.uid || String(profile.id);
         for (const [scope, data] of Object.entries(pendingImport.summary.powerSuiteScopes)) {
           try {
-            window.localStorage.setItem(`timecoach_${scope}_v1_${userSuffix}`, JSON.stringify(data));
+            window.localStorage.setItem(
+              resolvePowerSuiteLocalKey(scope, userSuffix),
+              JSON.stringify(data)
+            );
             localRestoredCount += 1;
           } catch {
             // depolama kotası doluysa yoksay
@@ -134,7 +141,7 @@ export function KvkkRightsPanel({
           `Demo modda ${localRestoredCount} araç alanı yerel olarak geri yüklendi (${pendingImport.summary.summaryText}).`
         );
         if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('timecoach-backup-imported'));
+          window.dispatchEvent(new CustomEvent(BACKUP_IMPORTED_EVENT));
         }
       }
       setPendingImport(null);

@@ -306,3 +306,29 @@ test('ALLOWED_IMPORT_SCOPES includes expansion scopes while excluding teacher_av
   }
   assert.equal(ALLOWED_IMPORT_SCOPES.has('teacher_availability'), false);
 });
+
+test('validateBackupImportPayload preserves atlandi and normalizes legacy kacirildi to atlandi', () => {
+  const res = validateBackupImportPayload({
+    calismaBloklari: [
+      {
+        dersAdi: 'Matematik',
+        baslangicZamani: '2026-12-20T16:00:00.000Z',
+        sureDk: 40,
+        molaDk: 10,
+        durum: 'atlandi',
+      },
+      {
+        dersAdi: 'Fizik',
+        baslangicZamani: '2026-12-20T17:00:00.000Z',
+        sureDk: 40,
+        molaDk: 10,
+        durum: 'kacirildi',
+      },
+    ],
+  });
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.equal(res.studyBlocks[0].durum, 'atlandi');
+  assert.equal(res.studyBlocks[1].durum, 'atlandi');
+});
+

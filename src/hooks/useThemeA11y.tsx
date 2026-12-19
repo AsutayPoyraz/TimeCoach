@@ -35,6 +35,8 @@ interface ThemeA11yContextValue {
   setWideReading: (value: boolean) => void;
   colorblindSafe: boolean;
   setColorblindSafe: (value: boolean) => void;
+  uiDensity: 'sade' | 'detayli';
+  setUiDensity: (mode: 'sade' | 'detayli') => void;
 }
 
 const ThemeA11yContext = createContext<ThemeA11yContextValue | null>(null);
@@ -94,6 +96,15 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
       return false;
     }
   });
+  const [uiDensity, setUiDensity] = useState<'sade' | 'detayli'>(() => {
+    try {
+      const saved = window.localStorage.getItem('timecoach_ui_density_v1');
+      if (saved === 'sade' || saved === 'detayli') return saved;
+    } catch {
+      // yoksay
+    }
+    return 'detayli';
+  });
   const [gridOpacity, setGridOpacity] = useState<number>(() => {
     try {
       const saved = window.localStorage.getItem('timecoach_grid_opacity');
@@ -124,6 +135,7 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
     root.classList.toggle('dyslexia-font', dyslexiaFont);
     root.classList.toggle('wide-reading', wideReading);
     root.classList.toggle('colorblind-safe', colorblindSafe);
+    root.classList.toggle('ui-density-simple', uiDensity === 'sade');
 
     const { pct, darkAlpha, lightAlpha } = computeGridAlpha(gridOpacity);
     root.style.setProperty('--tc-grid-alpha-dark', String(isOled ? Math.min(0.02, darkAlpha) : darkAlpha));
@@ -150,6 +162,7 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
       window.localStorage.setItem('timecoach_a11y_dyslexia', String(dyslexiaFont));
       window.localStorage.setItem('timecoach_a11y_wide_reading', String(wideReading));
       window.localStorage.setItem('timecoach_a11y_colorblind', String(colorblindSafe));
+      window.localStorage.setItem('timecoach_ui_density_v1', uiDensity);
     } catch {
       // yoksay
     }
@@ -163,6 +176,7 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
     dyslexiaFont,
     wideReading,
     colorblindSafe,
+    uiDensity,
     gridOpacity,
     boxGlassOpacity,
   ]);
@@ -191,6 +205,8 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
         setWideReading,
         colorblindSafe,
         setColorblindSafe,
+        uiDensity,
+        setUiDensity,
       }}
     >
       {children}

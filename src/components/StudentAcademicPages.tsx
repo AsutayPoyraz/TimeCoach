@@ -54,6 +54,11 @@ import {
   TopicPrerequisitesCard,
 } from './StudentExpansionNextTools';
 import { ExamRemedialPlanCard } from './QualityEnhancements';
+import {
+  OfflineStudyPackCard,
+  RealTimeFullExamSimulatorCard,
+  TopicRoiPriorityMapCard,
+} from './StudentPack11Tools';
 
 interface StudentExamsPageProps {
   profile: UserProfile;
@@ -154,6 +159,25 @@ export function StudentExamsPage({
               existingBlocks={existingBlocks}
               onApplyRemedialPlan={onApplyRemedialPlan}
             />
+            <TopicRoiPriorityMapCard
+              targetExam={profile.hedefSinav}
+              exams={academicState.trialExams}
+              mistakeCards={academicState.mistakeCards}
+              onAddTopicBlock={async (dersAdi, topic) => {
+                await onBoostSubjectBlock(dersAdi, {
+                  konuNotu: `${topic} · Öncelikli çalışma`,
+                  sureDk: 45,
+                });
+              }}
+            />
+            <OfflineStudyPackCard
+              userUid={profile.uid}
+              studentName={profile.adSoyad}
+              targetExam={profile.hedefSinav}
+              blocks={existingBlocks}
+              exams={academicState.trialExams}
+              mistakeCards={academicState.mistakeCards}
+            />
             <ExamResultCardScannerCard
               defaultExamType={
                 profile.hedefSinav.toUpperCase().includes('LGS')
@@ -216,6 +240,7 @@ export function StudentExamsPage({
               }
             />
             <QuestionPaceTimerCard userUid={profile.uid} />
+            <RealTimeFullExamSimulatorCard defaultExam={profile.hedefSinav} />
             <ExamPacingPlannerCard userUid={profile.uid} examType={profile.hedefSinav} />
           </div>
         )}

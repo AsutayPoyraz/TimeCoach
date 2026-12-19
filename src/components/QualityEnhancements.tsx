@@ -6,7 +6,7 @@
 // - printParentMeetingOnePager: Öğretmen için tek sayfalık yazdırılabilir veli toplantısı özeti
 // - compressMistakeImageFile: Yanlış kutusu soru görsellerini istemci içinde sıkıştırma
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CalendarPlus,
   HeartHandshake,
@@ -233,6 +233,11 @@ export function ExamRemedialPlanCard({
   const [busy, setBusy] = useState(false);
   const [applied, setApplied] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setApplied(false);
+    setErrorMsg(null);
+  }, [latestExam?.id]);
 
   if (!latestExam || slots.length === 0 || !onApplyRemedialPlan) return null;
 

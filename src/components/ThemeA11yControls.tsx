@@ -110,6 +110,8 @@ export function ThemeA11yControls({
     setWideReading,
     colorblindSafe,
     setColorblindSafe,
+    uiDensity,
+    setUiDensity,
   } = useThemeA11y();
 
   const reduceMotionPref = useReducedMotionPref();
@@ -419,6 +421,22 @@ export function ThemeA11yControls({
                       ]}
                     />
                   </div>
+                  <div className="flex items-center justify-between gap-2 px-1.5 pt-0.5 text-[12px]">
+                    <span className={`font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                      Görünüm Profili
+                    </span>
+                    <GlassSegmentedControl<'sade' | 'detayli'>
+                      ariaLabel="Görünüm profili"
+                      roleMode="group"
+                      size="xs"
+                      value={uiDensity}
+                      onChange={setUiDensity}
+                      options={[
+                        { id: 'sade', label: 'Sade' },
+                        { id: 'detayli', label: 'Detaylı' },
+                      ]}
+                    />
+                  </div>
                 </div>
               </div>
             </motion.div>
@@ -713,6 +731,24 @@ export function ThemeA11yControls({
                 className="h-4 w-4 accent-sky-500"
               />
             </label>
+
+            <div className="flex items-center justify-between gap-3 text-xs">
+              <div>
+                <p className={`font-semibold ${headingText}`}>Görünüm Profili</p>
+                <p className={mutedText}>Sade mod ikincil araç kartlarını gizler</p>
+              </div>
+              <GlassSegmentedControl<'sade' | 'detayli'>
+                ariaLabel="Görünüm profili"
+                roleMode="group"
+                size="xs"
+                value={uiDensity}
+                onChange={setUiDensity}
+                options={[
+                  { id: 'sade', label: 'Sade' },
+                  { id: 'detayli', label: 'Detaylı' },
+                ]}
+              />
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

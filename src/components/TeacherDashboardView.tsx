@@ -64,6 +64,15 @@ import {
   ParentMeetingOnePagerButton,
   printParentMeetingOnePager,
 } from './QualityEnhancements';
+import {
+  IndividualStudentMeetingCardSection,
+  RecurringHomeworkTemplateCard,
+  TeacherClassPulsePanel,
+} from './ParentTeacherPack11Tools';
+import {
+  UiDensityPreferenceCard,
+  WeeklyDigestNewsletterCard,
+} from './SharedPack11Tools';
 import { GlassActionButton } from './GlassMotionControls';
 import { loadTeacherTemplates, type TeacherTemplateItem } from '../utils/teacherTemplates';
 import { computeWorkloadCalibration } from '../utils/roleEnhancements';
@@ -732,9 +741,9 @@ export function TeacherDashboardView({
                       );
                       const missedCount = Math.max(0, totalCount - completedCount);
                       printParentMeetingOnePager({
-                        studentName: targetStudent.adSoyad,
+                        studentName: activeClass?.grupAdi ? `${activeClass.grupAdi} Sınıf Özeti` : targetStudent.adSoyad,
                         className: activeClass?.grupAdi ?? 'Sınıf',
-                        periodLabel: 'Son 4 Haftalık Özet',
+                        periodLabel: 'Son 4 Haftalık Sınıf Ortalaması',
                         weeklyAvgMinutes: avgMin,
                         completionRatePct: compRate,
                         completedBlocks: completedCount,
@@ -742,8 +751,8 @@ export function TeacherDashboardView({
                         missedBlocks: missedCount,
                         examTrendLabel:
                           compRate >= 70
-                            ? 'Planlı çalışma ritmi istikrarlı biçimde ilerliyor.'
-                            : 'Düzenli kısa tekrar bloklarıyla ivme artırılabilir.',
+                            ? 'Sınıfın genel çalışma ritmi istikrarlı biçimde ilerliyor.'
+                            : 'Düzenli kısa tekrar bloklarıyla sınıf ivmesi artırılabilir.',
                         strengths: [
                           compRate >= 60 ? 'Sınıf içi çalışma planına uyum' : 'Düzenli yoklama ve katılım',
                           'Tekrar ve geri bildirimlere açıklık',
@@ -965,6 +974,25 @@ export function TeacherDashboardView({
           <BatchParentMeetingCard
             classGroups={classGroups}
             studentDetailsById={studentDetailsById}
+          />
+          <IndividualStudentMeetingCardSection
+            students={uniqueStudents}
+            classGroups={classGroups}
+            studentDetailsById={studentDetailsById}
+          />
+          <WeeklyDigestNewsletterCard
+            userKey={profile.uid}
+            role="ogretmen"
+            displayName={profile.adSoyad}
+            completedMinutes={reconciledStats?.ortalamaHaftalikOdakDk ?? 0}
+            completedBlocks={(reconciledStats?.dersDagilimi ?? []).reduce(
+              (sum, d) => sum + (d.tamamlananSayisi ?? 0),
+              0
+            )}
+            totalBlocks={(reconciledStats?.dersDagilimi ?? []).reduce(
+              (sum, d) => sum + (d.blokSayisi ?? 0),
+              0
+            )}
           />
           <ConfidencePollCard teacherUid={profile.uid} />
           <ExamBlueprintPanel teacherUid={profile.uid} />
@@ -1279,7 +1307,15 @@ export function TeacherDashboardView({
       )}
 
       {activeSection === 'assignments' && (
-        <AssignmentRubricBuilderCard teacherUid={profile.uid} />
+        <div className="space-y-6">
+          <RecurringHomeworkTemplateCard
+            teacherUid={profile.uid}
+            classGroups={classGroups}
+            onCreateAssignment={onCreateAssignment}
+            onUpdateAssignment={onUpdateAssignment}
+          />
+          <AssignmentRubricBuilderCard teacherUid={profile.uid} />
+        </div>
       )}
 
       {activeSection === 'classes' && classGroups.length > 0 && (
@@ -1307,6 +1343,9 @@ export function TeacherDashboardView({
       {activeSection === 'classes' && (
         <div className="space-y-6">
           <CrossSubjectExamClashRadar teacherUid={profile.uid} />
+          {classGroups.length > 0 && (
+            <TeacherClassPulsePanel classKey={`class_${classGroups[0].grupId}`} />
+          )}
           {classGroups.length > 0 && (
             <TeamFocusMarathonCard
               scopeKey={`class_${classGroups[0].grupId}`}
@@ -1513,6 +1552,8 @@ export function TeacherDashboardView({
               </div>
             </dl>
           </section>
+
+          <UiDensityPreferenceCard userKey={profile.uid} />
 
           <KvkkRightsPanel
             profile={profile}

@@ -39,6 +39,12 @@ export const ALLOWED_POWER_SUITE_SCOPES = new Set([
   'term_reflections',
   'assignment_rubrics',
   'exam_pacing_plans',
+  'custom_tags',
+  'teacher_meetings',
+  'class_pulse_polls',
+  'homework_templates',
+  'ui_density',
+  'weekly_digest_prefs',
 ]);
 
 export async function getPowerSuiteStateDb(

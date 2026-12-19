@@ -626,7 +626,7 @@ export interface SanitizedStudyBlockImport {
   baslangicZamani: string;
   sureDk: number;
   molaDk: number;
-  durum: 'bekliyor' | 'tamamlandi' | 'kacirildi' | 'kurtarildi';
+  durum: 'bekliyor' | 'tamamlandi' | 'atlandi' | 'kurtarildi';
 }
 
 export interface SanitizedProfilePreferencesImport {
@@ -652,7 +652,7 @@ export interface RejectedBackupImport {
   error: string;
 }
 
-const ALLOWED_BLOCK_STATUSES = new Set(['bekliyor', 'tamamlandi', 'kacirildi', 'kurtarildi']);
+const ALLOWED_BLOCK_STATUSES = new Set(['bekliyor', 'tamamlandi', 'atlandi', 'kurtarildi']);
 export const ALLOWED_IMPORT_SCOPES = new Set([
   'flashcards',
   'books',
@@ -674,6 +674,12 @@ export const ALLOWED_IMPORT_SCOPES = new Set([
   'term_reflections',
   'assignment_rubrics',
   'exam_pacing_plans',
+  'custom_tags',
+  'teacher_meetings',
+  'class_pulse_polls',
+  'homework_templates',
+  'ui_density',
+  'weekly_digest_prefs',
 ]);
 
 export function validateBackupImportPayload(
@@ -747,7 +753,12 @@ export function validateBackupImportPayload(
     if (!dersAdi || Number.isNaN(startDate.getTime())) continue;
     const sureDk = Math.min(180, Math.max(10, Math.round(Number(b.sureDk) || 40)));
     const molaDk = Math.min(45, Math.max(5, Math.round(Number(b.molaDk) || 10)));
-    const durumRaw = typeof b.durum === 'string' ? b.durum : 'bekliyor';
+    const durumRaw =
+      typeof b.durum === 'string' && b.durum === 'kacirildi'
+        ? 'atlandi'
+        : typeof b.durum === 'string'
+          ? b.durum
+          : 'bekliyor';
     const durum = ALLOWED_BLOCK_STATUSES.has(durumRaw)
       ? (durumRaw as SanitizedStudyBlockImport['durum'])
       : 'bekliyor';

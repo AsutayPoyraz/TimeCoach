@@ -33,7 +33,13 @@ export type PowerSuiteScope =
   | 'exam_prep_checklist'
   | 'term_reflections'
   | 'assignment_rubrics'
-  | 'exam_pacing_plans';
+  | 'exam_pacing_plans'
+  | 'custom_tags'
+  | 'teacher_meetings'
+  | 'class_pulse_polls'
+  | 'homework_templates'
+  | 'ui_density'
+  | 'weekly_digest_prefs';
 
 export async function getPowerSuiteAuthHeaders(): Promise<Record<string, string> | null> {
   if (!supabase) return null;
@@ -284,6 +290,24 @@ export async function saveTeacherAvailability(
 }
 
 export const BACKUP_IMPORTED_EVENT = 'timecoach-backup-imported';
+export const PUSH_PREFS_UPDATED_EVENT = 'timecoach-push-prefs-updated';
+
+const POWER_SUITE_LOCAL_KEY_PREFIX: Record<string, string> = {
+  lap_history: 'pace_laps',
+  video_resources: 'videos',
+  home_plan: 'home_plan_checks',
+  reading_history: 'reading_speed',
+  buddy_commitments: 'buddy',
+  exam_pacing_plans: 'exam_pacing',
+  blueprints: 'exam_blueprints',
+  ui_density: 'ui_density',
+  weekly_digest_prefs: 'weekly_digest_prefs',
+};
+
+export function resolvePowerSuiteLocalKey(scope: string, userSuffix: string): string {
+  const mapped = POWER_SUITE_LOCAL_KEY_PREFIX[scope] ?? scope;
+  return `timecoach_${mapped}_v1_${userSuffix}`;
+}
 
 export async function fetchPushPreferences<T>(storageKey: string, fallback: T): Promise<T> {
   const localVal = readPowerJson<T>(storageKey, fallback);
@@ -305,6 +329,9 @@ export async function fetchPushPreferences<T>(storageKey: string, fallback: T): 
 
 export async function savePushPreferences<T>(storageKey: string, prefs: T): Promise<void> {
   writePowerJson(storageKey, prefs);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(PUSH_PREFS_UPDATED_EVENT));
+  }
   const headers = await getAuthHeaders();
   if (!headers) return;
   try {

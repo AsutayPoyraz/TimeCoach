@@ -105,6 +105,14 @@ import { RewardPoolManager } from './RewardPoolManager';
 import { TimePicker24h } from './TimePicker24h';
 import { GlassActionButton, GlassSegmentedControl } from './GlassMotionControls';
 import { BurnoutEarlyWarningCard } from './QualityEnhancements';
+import {
+  ParentSituationGuideCard,
+  UnifiedTeacherMeetingsCard,
+} from './ParentTeacherPack11Tools';
+import {
+  UiDensityPreferenceCard,
+  WeeklyDigestNewsletterCard,
+} from './SharedPack11Tools';
 
 export type ParentDashboardSection =
   | 'overview'
@@ -807,6 +815,20 @@ export function ParentDashboardView({
                 viewerRole="veli"
               />
               <TermReflectionCard userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`} />
+              <ParentSituationGuideCard userKey={profile.uid} />
+              <WeeklyDigestNewsletterCard
+                userKey={`${profile.uid}_${activeStudent.ogrenciUserId}`}
+                role="veli"
+                displayName={activeStudent.adSoyad}
+                completedMinutes={activeStudent.toplamOdakDakika}
+                completedBlocks={
+                  activeStudent.haftalikBloklar.filter(
+                    (b) => b.durum === 'tamamlandi' || b.durum === 'kurtarildi'
+                  ).length
+                }
+                totalBlocks={activeStudent.haftalikBloklar.length}
+                latestNet={activeStudent.sonDenemeOzeti?.toplamNet ?? null}
+              />
               <MonthlyPortfolioCard
                 profile={{
                   adSoyad: activeStudent.adSoyad,
@@ -1505,6 +1527,9 @@ export function ParentDashboardView({
             studentId={activeStudent?.ogrenciUserId}
             studentName={activeStudent?.adSoyad ?? 'Bağlı Öğrenci'}
           />
+          <UnifiedTeacherMeetingsCard
+            userKey={`${profile.uid}_${activeStudent?.ogrenciUserId ?? 'genel'}`}
+          />
         </div>
       )}
 
@@ -1534,6 +1559,8 @@ export function ParentDashboardView({
 
           {renderStudentLinkerCard()}
           {renderStudentSelector(true)}
+
+          <UiDensityPreferenceCard userKey={profile.uid} />
 
           <WebPushSettingsCard authMode={authMode} />
 

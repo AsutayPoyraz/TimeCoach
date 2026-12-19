@@ -125,6 +125,11 @@
     color: #e0f2fe !important;
   }
 
+  /* #11: Sade Görünüm Profili — ikincil gelişmiş araçları gizleyerek odak alanını sadeleştirir */
+  html.ui-density-simple .tc-advanced-optional {
+    display: none !important;
+  }
+
   body {
     font-family: var(--font-body);
     background-color: var(--tc-bg);

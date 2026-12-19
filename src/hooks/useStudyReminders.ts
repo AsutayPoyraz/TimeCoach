@@ -9,9 +9,11 @@ import { buildEnergyAwareNudgeCopy } from '../utils/phase4Features';
 import {
   DEFAULT_PUSH_PREFS,
   PUSH_PREFS_STORAGE_KEY,
+  type PushNotificationPrefs,
   isWithinQuietHours,
   normalizePushPrefs,
 } from '../utils/qualitySuite';
+import { PUSH_PREFS_UPDATED_EVENT } from '../utils/powerSuiteSync';
 
 const REMINDER_ENABLED_KEY = 'timecoach_study_reminders_enabled_v1';
 const REMINDER_SENT_KEY = 'timecoach_study_reminders_sent_v1';
@@ -89,18 +91,49 @@ export function useStudyReminders(params: {
   );
   const [enabled, setEnabled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem(REMINDER_ENABLED_KEY) === 'true';
+    try {
+      return window.localStorage.getItem(REMINDER_ENABLED_KEY) === 'true';
+    } catch {
+      return false;
+    }
   });
+  const [pushPrefs, setPushPrefs] = useState<PushNotificationPrefs>(() => {
+    if (typeof window === 'undefined') return DEFAULT_PUSH_PREFS;
+    try {
+      const raw = window.localStorage.getItem(PUSH_PREFS_STORAGE_KEY);
+      return raw ? normalizePushPrefs(JSON.parse(raw)) : DEFAULT_PUSH_PREFS;
+    } catch {
+      return DEFAULT_PUSH_PREFS;
+    }
+  });
+
+  useEffect(() => {
+    const syncPrefs = () => {
+      try {
+        const raw = window.localStorage.getItem(PUSH_PREFS_STORAGE_KEY);
+        setPushPrefs(raw ? normalizePushPrefs(JSON.parse(raw)) : DEFAULT_PUSH_PREFS);
+      } catch {
+        // yoksay
+      }
+    };
+    window.addEventListener(PUSH_PREFS_UPDATED_EVENT, syncPrefs);
+    window.addEventListener('storage', syncPrefs);
+    return () => {
+      window.removeEventListener(PUSH_PREFS_UPDATED_EVENT, syncPrefs);
+      window.removeEventListener('storage', syncPrefs);
+    };
+  }, []);
 
   const dueSummary = useMemo(() => {
     const now = new Date();
     const nowMs = now.getTime();
     const todayYmd = toYmdLocal(now);
+    const windowMin = pushPrefs.blockReminderMinutes || 15;
 
     const upcomingSoonBlocks = blocks.filter((b) => {
       if (b.durum !== 'bekliyor') return false;
       const diffMin = (new Date(b.baslangicZamani).getTime() - nowMs) / 60000;
-      return diffMin > 0 && diffMin <= 15;
+      return diffMin > 0 && diffMin <= windowMin;
     });
 
     const nextPendingBlockToday =
@@ -151,7 +184,7 @@ export function useStudyReminders(params: {
       totalAlertsCount:
         upcomingSoonBlocks.length + dueMistakes.length + urgentExams.length,
     };
-  }, [blocks, mistakeCards, examEvents]);
+  }, [blocks, mistakeCards, examEvents, pushPrefs.blockReminderMinutes]);
 
   const sendNotificationOnce = useCallback(
     (dedupKey: string, title: string, body: string) => {
@@ -169,13 +202,7 @@ export function useStudyReminders(params: {
     if (!enabledForRole || !enabled || !isSupported) return;
     if (window.Notification.permission !== 'granted') return;
 
-    try {
-      const rawPrefs = window.localStorage.getItem(PUSH_PREFS_STORAGE_KEY);
-      const prefs = rawPrefs ? normalizePushPrefs(JSON.parse(rawPrefs)) : DEFAULT_PUSH_PREFS;
-      if (!prefs.enabled || isWithinQuietHours(new Date(), prefs)) return;
-    } catch {
-      // Varsayılan ayarlarla devam et
-    }
+    if (!pushPrefs.enabled || isWithinQuietHours(new Date(), pushPrefs)) return;
 
     const todayYmd = toYmdLocal(new Date());
     const nowMs = Date.now();
@@ -211,7 +238,7 @@ export function useStudyReminders(params: {
         `${ex.dersAdi} için sakin bir tekrar zamanı (${ex.tarih}).`
       );
     }
-  }, [dueSummary, enabled, enabledForRole, isSupported, sendNotificationOnce]);
+  }, [dueSummary, enabled, enabledForRole, isSupported, pushPrefs, sendNotificationOnce]);
 
   useEffect(() => {
     if (!enabledForRole || !enabled) return;
@@ -220,11 +247,19 @@ export function useStudyReminders(params: {
     return () => window.clearInterval(timer);
   }, [checkAndNotify, enabled, enabledForRole]);
 
+  const setReminderEnabledSafe = (value: boolean) => {
+    try {
+      window.localStorage.setItem(REMINDER_ENABLED_KEY, String(value));
+    } catch {
+      // yoksay
+    }
+  };
+
   const toggleReminders = useCallback(async () => {
     if (!isSupported) return { ok: false, reason: 'Tarayıcı masaüstü bildirimlerini desteklemiyor; uygulama içi akıllı hatırlatma bandı aktif kalır.' };
     if (enabled) {
       setEnabled(false);
-      window.localStorage.setItem(REMINDER_ENABLED_KEY, 'false');
+      setReminderEnabledSafe(false);
       return { ok: true, enabled: false };
     }
 
@@ -235,7 +270,7 @@ export function useStudyReminders(params: {
     }
     if (perm !== 'granted') {
       setEnabled(false);
-      window.localStorage.setItem(REMINDER_ENABLED_KEY, 'false');
+      setReminderEnabledSafe(false);
       return {
         ok: false,
         reason:
@@ -244,7 +279,7 @@ export function useStudyReminders(params: {
     }
 
     setEnabled(true);
-    window.localStorage.setItem(REMINDER_ENABLED_KEY, 'true');
+    setReminderEnabledSafe(true);
     return { ok: true, enabled: true };
   }, [enabled, isSupported]);
 

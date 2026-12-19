@@ -165,8 +165,9 @@ import {
 import { sanitizeRecurringFixedSlots } from '../utils/coachingSuite2';
 import {
   enqueueOfflineMutation,
-  flushOfflineMutationQueue,
   isLikelyNetworkFailure,
+  readOfflineQueue,
+  removeOfflineMutation,
 } from '../utils/offlineSyncQueue';
 import { BACKUP_IMPORTED_EVENT } from '../utils/powerSuiteSync';
 
@@ -1627,18 +1628,27 @@ export function useTimeCoach() {
   useEffect(() => {
     if (authMode !== 'supabase') return;
     const onOnline = () => {
-      void flushOfflineMutationQueue(async (item) => {
-        if (item.kind !== 'complete_session' && item.kind !== 'focus_session_complete') {
-          throw new Error('Desteklenmeyen çevrimdışı işlem türü.');
+      void (async () => {
+        const queue = readOfflineQueue();
+        let succeeded = 0;
+        for (const item of queue) {
+          if (item.kind !== 'complete_session' && item.kind !== 'focus_session_complete') {
+            continue;
+          }
+          try {
+            await authFetch('/api/sessions', {
+              method: 'POST',
+              headers: { 'X-Idempotency-Key': item.idempotencyKey },
+              body: JSON.stringify(item.payload),
+            });
+            removeOfflineMutation(item.id);
+            succeeded += 1;
+          } catch {
+            // Geçici bağlantı hatasıysa kuyrukta tut, sayaç artırma/silme
+          }
         }
-        await authFetch('/api/sessions', {
-          method: 'POST',
-          headers: { 'X-Idempotency-Key': item.idempotencyKey },
-          body: JSON.stringify(item.payload),
-        });
-      }).then(async (summary) => {
-        if (summary.succeeded > 0) {
-          setStatusNotice(`Çevrimdışı bekleyen ${summary.succeeded} odak oturumu eşitlendi.`);
+        if (succeeded > 0) {
+          setStatusNotice(`Çevrimdışı bekleyen ${succeeded} odak oturumu eşitlendi.`);
           try {
             const meData = await authFetch('/api/me');
             if (Array.isArray(meData?.blocks)) setBlocks(meData.blocks);
@@ -1647,7 +1657,7 @@ export function useTimeCoach() {
             // yoksay
           }
         }
-      });
+      })();
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);

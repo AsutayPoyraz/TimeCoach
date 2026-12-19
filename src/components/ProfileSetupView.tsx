@@ -30,6 +30,7 @@ import { formatTime24h } from '../utils/timeFormat';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { WebPushSettingsCard } from './AdvancedSuiteTools';
 import { AccountSecurityCard } from './QualityEnhancements';
+import { UiDensityPreferenceCard } from './SharedPack11Tools';
 import { RewardProgressWallet } from './RewardProgressWallet';
 import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
@@ -861,6 +862,9 @@ export function ProfileSetupView({
           </div>
         </section>
       </form>
+
+      {/* Görünüm Profili: Sade / Detaylı */}
+      <UiDensityPreferenceCard userKey={profile.uid} />
 
       {/* Bildirim Tercihleri & Sessiz Saatler */}
       <WebPushSettingsCard authMode={authMode} />
