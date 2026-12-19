@@ -10,6 +10,7 @@ export type PowerSuiteScope =
   | 'flashcards'
   | 'books'
   | 'notes'
+  | 'video_resources'
   | 'optical_history'
   | 'lap_history'
   | 'home_plan'
@@ -17,7 +18,9 @@ export type PowerSuiteScope =
   | 'blueprints'
   | 'private_notes'
   | 'remedial_impacts'
-  | 'teacher_availability';
+  | 'teacher_availability'
+  | 'team_goals'
+  | 'push_subscriptions';
 
 async function getAuthHeaders(): Promise<Record<string, string> | null> {
   if (!supabase) return null;

@@ -60,8 +60,10 @@ import {
   ASSIGNMENT_DURATION_OPTIONS,
   computeAssignmentDurationReality,
   readAssignmentDurationFeedback,
+  readCrossSubjectExams,
   recordAssignmentDurationFeedback,
 } from '../utils/focusCoachingSuite3';
+import { detectAssignmentDateClash } from '../utils/advancedSuite';
 import { isValidYmdDate, toYmdLocal } from '../utils/academicFeatures';
 import {
   buildClassAssignmentMatrix,
@@ -1959,6 +1961,41 @@ export function ClassGroupsView({
                   />
                 </div>
               </div>
+
+              {(() => {
+                const clashes = detectAssignmentDateClash(
+                  blockDate,
+                  readCrossSubjectExams(currentUserKey)
+                );
+                if (clashes.length === 0) return null;
+                const sameDay = clashes.some((c) => c.kind === 'same_day');
+                return (
+                  <div
+                    role="status"
+                    data-testid="teacher-assignment-clash-warning"
+                    className={`rounded-lg border px-3 py-2 text-xs ${
+                      sameDay
+                        ? 'border-red-300 bg-red-50/85 text-red-900 dark:border-red-700/60 dark:bg-red-950/35 dark:text-red-200'
+                        : 'border-amber-300 bg-amber-50/85 text-amber-900 dark:border-amber-600/50 dark:bg-amber-950/35 dark:text-amber-200'
+                    }`}
+                  >
+                    <strong>Sınav Çakışma Uyarısı:</strong>{' '}
+                    {clashes
+                      .slice(0, 2)
+                      .map((c) =>
+                        `${c.item.dersAdi} (${c.item.baslik} · ${c.item.tarih}${
+                          c.kind === 'same_day'
+                            ? ' — aynı gün'
+                            : c.kind === 'previous_day'
+                              ? ' — ertesi gün'
+                              : ''
+                        })`
+                      )
+                      .join(', ')}
+                    . Ağır blokları hafifletmek veya tarihi kaydırmak önerilir.
+                  </div>
+                );
+              })()}
 
               {(() => {
                 const blockCalib = computeWorkloadCalibration({

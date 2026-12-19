@@ -563,6 +563,31 @@ export function FocusModeView({
     return () => document.removeEventListener('keydown', handleEsc);
   }, [showEarlyStopModal, isSaving]);
 
+  useEffect(() => {
+    const handleShortcuts = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.code === 'Space' && !hasModalOpen && !waitingParentApproval && !isSaving) {
+        e.preventDefault();
+        setIsRunning((prev) => !prev);
+      } else if (e.key.toLowerCase() === 'n' && !hasModalOpen) {
+        e.preventDefault();
+        setShowMiniNotesDrawer((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleShortcuts);
+    return () => window.removeEventListener('keydown', handleShortcuts);
+  }, [hasModalOpen, waitingParentApproval, isSaving]);
+
   const elapsedSeconds = Math.max(0, targetSeconds - remainingSeconds);
   const progressPct =
     targetSeconds > 0 ? Math.min(100, Math.round((elapsedSeconds / targetSeconds) * 100)) : 0;
@@ -1720,6 +1745,31 @@ export function FocusModeView({
           />
           )}
         </section>
+      </div>
+
+      <div
+        aria-label="Odak modu klavye kısayolları"
+        data-testid="focus-shortcuts-hint"
+        className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 rounded-xl border border-slate-200/80 bg-white/60 px-4 py-2 text-[11px] text-slate-600 dark:border-[#1f2633] dark:bg-[#0d1017]/60 dark:text-slate-400"
+      >
+        <span>
+          <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200">
+            Space
+          </kbd>{' '}
+          Başlat / Duraklat
+        </span>
+        <span>
+          <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200">
+            N
+          </kbd>{' '}
+          Mini Not Çekmecesi
+        </span>
+        <span>
+          <kbd className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold text-slate-800 dark:border-[#252d3d] dark:bg-[#11161f] dark:text-slate-200">
+            Esc
+          </kbd>{' '}
+          Açık Pencereyi Kapat
+        </span>
       </div>
 
       <SmartBreakOverlay

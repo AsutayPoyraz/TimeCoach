@@ -60,6 +60,7 @@ import {
   GlassSegmentedControl,
 } from './GlassMotionControls';
 import { QuestionSolverCard } from './QuestionSolverCard';
+import { FocusHeatmap90Card } from './AdvancedSuiteTools';
 
 interface BrowserSpeechRecognitionEvent {
   resultIndex: number;
@@ -1546,6 +1547,9 @@ export function AiCoachPanel({
           </div>
         </div>
       </section>
+
+      {/* 90 Günlük Çalışma Isı Haritası & Ortam Sesi / Saat Verimliliği */}
+      <FocusHeatmap90Card sessions={sessions} blocks={blocks} />
 
       {/* AI Koç Mesaj Geçmişi (Coach_Logs) */}
       <section className="space-y-4">

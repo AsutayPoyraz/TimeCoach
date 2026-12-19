@@ -15,6 +15,7 @@ export const ALLOWED_POWER_SUITE_SCOPES = new Set([
   'flashcards',
   'books',
   'notes',
+  'video_resources',
   'optical_history',
   'lap_history',
   'home_plan',
@@ -23,6 +24,8 @@ export const ALLOWED_POWER_SUITE_SCOPES = new Set([
   'private_notes',
   'remedial_impacts',
   'teacher_availability',
+  'team_goals',
+  'push_subscriptions',
 ]);
 
 export async function getPowerSuiteStateDb(

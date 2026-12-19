@@ -1,10 +1,11 @@
 // src/components/KvkkRightsPanel.tsx
-// 6698 sayılı KVKK Madde 11 kapsamında aydınlatma özeti, JSON veri dışa aktarımı ve
-// iki adımlı kalıcı hesap/veri silme bileşeni (Öğrenci, Veli, Öğretmen).
+// 6698 sayılı KVKK Madde 11 kapsamında aydınlatma özeti, JSON veri dışa aktarımı,
+// doğrulanmış yedekten geri yükleme (JSON Import) ve iki adımlı kalıcı hesap silme bileşeni.
 
-import { useState } from 'react';
-import { Download, FileCheck2, ShieldCheck, Trash2 } from 'lucide-react';
+import { useRef, useState, type ChangeEvent } from 'react';
+import { Download, FileCheck2, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import type { UserProfile } from '../types/timecoach';
+import { validateBackupImportPayload, type ValidatedBackupImport } from '../utils/advancedSuite';
 import { KVKK_DISCLOSURE_ITEMS } from '../utils/security';
 import { GlassActionButton } from './GlassMotionControls';
 
@@ -26,6 +27,13 @@ export function KvkkRightsPanel({
   const [showDisclosureDetails, setShowDisclosureDetails] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [pendingImport, setPendingImport] = useState<{
+    raw: unknown;
+    summary: ValidatedBackupImport;
+  } | null>(null);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleExport = async () => {
     setIsProcessing(true);
@@ -43,6 +51,68 @@ export function KvkkRightsPanel({
     } finally {
       setIsProcessing(false);
       setConfirmingDelete(false);
+    }
+  };
+
+  const handlePickImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    setImportError(null);
+    setImportNotice(null);
+    setPendingImport(null);
+    if (!file) return;
+
+    if (file.size > 2_000_000) {
+      setImportError('Yedek dosyası en fazla 2 MB olabilir.');
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed: unknown = JSON.parse(text);
+      const checked = validateBackupImportPayload(parsed);
+      if (!checked.ok) {
+        setImportError(checked.error);
+        return;
+      }
+      setPendingImport({ raw: parsed, summary: checked });
+    } catch {
+      setImportError('Seçilen dosya geçerli bir JSON yedeği değil.');
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!pendingImport) return;
+    setIsProcessing(true);
+    setImportError(null);
+    setImportNotice(null);
+    try {
+      if (authMode === 'supabase') {
+        const res = await fetch('/api/me/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ backup: pendingImport.raw }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setImportError(typeof data?.error === 'string' ? data.error : 'Yedek geri yüklenemedi.');
+          return;
+        }
+        setImportNotice(
+          `Yedek geri yüklendi: ${data.restoredBlocksCount ?? 0} çalışma bloğu, ${data.restoredScopesCount ?? 0} araç alanı${
+            data.updatedPrefs ? ' ve profil tercihleri' : ''
+          } güncellendi.`
+        );
+      } else {
+        setImportNotice(
+          `Demo modda doğrulandı: ${pendingImport.summary.summaryText}. Bulut hesabına giriş yaptığınızda verileriniz doğrudan hesabınıza aktarılır.`
+        );
+      }
+      setPendingImport(null);
+    } catch {
+      setImportError('Geri yükleme isteği sırasında bir bağlantı hatası oluştu.');
+    } finally {
+      setIsProcessing(false);
     }
   };
 
@@ -64,7 +134,7 @@ export function KvkkRightsPanel({
           </div>
           <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
             Kişisel verilerinizin nasıl işlendiğini inceleyebilir, tüm çalışma verilerinizi
-            indirebilir veya hesabınızı kalıcı olarak silebilirsiniz.
+            indirebilir, önceki JSON yedeğinizi geri yükleyebilir veya hesabınızı kalıcı olarak silebilirsiniz.
           </p>
         </div>
 
@@ -113,6 +183,57 @@ export function KvkkRightsPanel({
         </div>
       )}
 
+      {importError && (
+        <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-800/70 dark:bg-red-950/35 dark:text-red-200">
+          {importError}
+        </p>
+      )}
+
+      {importNotice && (
+        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/30 dark:text-emerald-200">
+          {importNotice}
+        </p>
+      )}
+
+      {pendingImport && (
+        <div className="rounded-xl border border-sky-300 bg-sky-50/80 p-4 space-y-2.5 text-xs dark:border-sky-500/40 dark:bg-sky-950/30">
+          <p className="font-semibold text-sky-950 dark:text-sky-100">
+            Geri Yükleme Önizlemesi: {pendingImport.summary.summaryText}
+          </p>
+          {pendingImport.summary.droppedFieldsCount > 0 && (
+            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+              Güvenlik gereği {pendingImport.summary.droppedFieldsCount} hesap/yetki alanı yok sayıldı.
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <GlassActionButton
+              variant="emerald"
+              size="sm"
+              disabled={isBusy || isProcessing}
+              onClick={() => void handleConfirmImport()}
+            >
+              {isProcessing ? 'Geri Yükleniyor...' : 'Onayla ve Geri Yükle'}
+            </GlassActionButton>
+            <GlassActionButton
+              variant="secondary"
+              size="sm"
+              disabled={isProcessing}
+              onClick={() => setPendingImport(null)}
+            >
+              Vazgeç
+            </GlassActionButton>
+          </div>
+        </div>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/json,.json"
+        className="sr-only"
+        onChange={(e) => void handlePickImportFile(e)}
+      />
+
       <div className="flex flex-wrap items-center gap-3 pt-1">
         <GlassActionButton
           variant="primary"
@@ -122,6 +243,16 @@ export function KvkkRightsPanel({
         >
           <Download className="h-3.5 w-3.5" aria-hidden="true" />
           Verilerimi İndir (JSON)
+        </GlassActionButton>
+
+        <GlassActionButton
+          variant="secondary"
+          size="md"
+          disabled={isBusy || isProcessing}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+          Yedekten Geri Yükle (JSON)
         </GlassActionButton>
 
         {!confirmingDelete && (

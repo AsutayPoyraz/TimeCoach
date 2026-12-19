@@ -33,6 +33,11 @@ import {
   SolutionOrderStrategyCard,
   TopicCoolingRadarCard,
 } from './StudentGrowthExtras';
+import {
+  MistakeBookletExportCard,
+  TargetScoreRoadmapCard,
+  VideoResourcesPanel,
+} from './AdvancedSuiteTools';
 
 interface StudentExamsPageProps {
   profile: UserProfile;
@@ -115,6 +120,11 @@ export function StudentExamsPage({
               onDeleteExam={onDeleteTrialExam}
               onBoostSubjectBlock={onBoostSubjectBlock}
               onUpdateCurriculumStatus={onUpdateCurriculumStatus}
+            />
+            <TargetScoreRoadmapCard
+              targetExam={profile.hedefSinav}
+              hedefNet={academicState.hedefNet ?? null}
+              exams={academicState.trialExams}
             />
             <SolutionOrderStrategyCard exams={academicState.trialExams} />
             <ExamMorningBioPlanCard targetExam={profile.hedefSinav} />
@@ -267,21 +277,28 @@ export function StudentReviewPage({
 
         <GlassPanelTransition key={`review-${subTab}`}>
           {subTab === 'mistakes' ? (
-            <MistakeBoxSection
-              cards={academicState.mistakeCards}
-              examEvents={academicState.examEvents}
-              userUid={profile.uid}
-              hasActiveAiProvider={hasActiveAiProvider}
-              onAddCard={onAddMistakeCard}
-              onExtractFromMedia={onExtractMistakeCard}
-              onAdvanceStage={onAdvanceMistakeCard}
-              onReviewSM2={onReviewMistakeSM2}
-              onUpdateCardFields={onUpdateMistakeCardFields}
-              onDeleteCard={onDeleteMistakeCard}
-              onScheduleReview={onScheduleMistakeReview}
-              onGenerateMiniQuiz={onGenerateMiniQuiz}
-              onBoostSubjectBlock={onBoostSubjectBlock}
-            />
+            <div className="space-y-6">
+              <MistakeBoxSection
+                cards={academicState.mistakeCards}
+                examEvents={academicState.examEvents}
+                userUid={profile.uid}
+                hasActiveAiProvider={hasActiveAiProvider}
+                onAddCard={onAddMistakeCard}
+                onExtractFromMedia={onExtractMistakeCard}
+                onAdvanceStage={onAdvanceMistakeCard}
+                onReviewSM2={onReviewMistakeSM2}
+                onUpdateCardFields={onUpdateMistakeCardFields}
+                onDeleteCard={onDeleteMistakeCard}
+                onScheduleReview={onScheduleMistakeReview}
+                onGenerateMiniQuiz={onGenerateMiniQuiz}
+                onBoostSubjectBlock={onBoostSubjectBlock}
+              />
+              <MistakeBookletExportCard
+                studentName={profile.adSoyad}
+                targetExam={profile.hedefSinav}
+                cards={academicState.mistakeCards}
+              />
+            </div>
           ) : subTab === 'curriculum' ? (
             <div className="space-y-6">
               <TopicCoolingRadarCard
@@ -317,16 +334,19 @@ export function StudentReviewPage({
               curriculumStatus={academicState.curriculumStatus}
             />
           ) : subTab === 'books' ? (
-            <StudyBooksPanel
-              userUid={profile.uid}
-              onAddBookStudyBlock={
-                onBoostSubjectBlock
-                  ? async (dersAdi, konuNotu, sureDk) => {
-                      await onBoostSubjectBlock(dersAdi, { konuNotu, sureDk });
-                    }
-                  : undefined
-              }
-            />
+            <div className="space-y-6">
+              <StudyBooksPanel
+                userUid={profile.uid}
+                onAddBookStudyBlock={
+                  onBoostSubjectBlock
+                    ? async (dersAdi, konuNotu, sureDk) => {
+                        await onBoostSubjectBlock(dersAdi, { konuNotu, sureDk });
+                      }
+                    : undefined
+                }
+              />
+              <VideoResourcesPanel userUid={profile.uid} />
+            </div>
           ) : (
             <FormulaSheetPanel
               userUid={profile.uid}

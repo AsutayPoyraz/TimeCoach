@@ -97,6 +97,10 @@ import {
   upsertPowerSuiteStateDb,
 } from './src/db/powerSuiteRepository.ts';
 import {
+  isSafeHttpUrl,
+  validateBackupImportPayload,
+} from './src/utils/advancedSuite.ts';
+import {
   sanitizeInteractiveQuizAttempt,
   sanitizeRecurringFixedSlots,
   sanitizeStructuredQuizPayload,
@@ -644,6 +648,54 @@ async function startServer() {
     }
   });
 
+  // Web Push (VAPID) durumu & güvenli abonelik kaydı (gizli anahtarlar yalnızca ortam değişkenlerinden okunur)
+  app.get('/api/push/status', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const publicKey = process.env.VAPID_PUBLIC_KEY?.trim() || '';
+      const hasPrivateKey = Boolean(process.env.VAPID_PRIVATE_KEY?.trim());
+      const configured = Boolean(publicKey && hasPrivateKey);
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      const existing = await getPowerSuiteStateDb(user.id, 'push_subscriptions');
+      const subs = Array.isArray(existing.data) ? existing.data : [];
+      res.json({
+        configured,
+        publicKey: configured ? publicKey : null,
+        subscriptionCount: subs.length,
+      });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Bildirim durumu alınamadı.'),
+      });
+    }
+  });
+
+  app.post('/api/push/subscribe', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+      const p256dh = typeof req.body?.keys?.p256dh === 'string' ? req.body.keys.p256dh.trim() : '';
+      const authKey = typeof req.body?.keys?.auth === 'string' ? req.body.keys.auth.trim() : '';
+      if (!isSafeHttpUrl(endpoint) || p256dh.length < 16 || p256dh.length > 512 || authKey.length < 8 || authKey.length > 256) {
+        res.status(400).json({ error: 'Geçersiz push abonelik bilgisi.' });
+        return;
+      }
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      const existing = await getPowerSuiteStateDb(user.id, 'push_subscriptions');
+      const current = Array.isArray(existing.data)
+        ? (existing.data as Array<{ endpoint?: string; keys?: { p256dh: string; auth: string }; createdAt?: string }>)
+        : [];
+      const next = [
+        { endpoint, keys: { p256dh, auth: authKey }, createdAt: new Date().toISOString() },
+        ...current.filter((item) => item?.endpoint !== endpoint),
+      ].slice(0, 5);
+      await upsertPowerSuiteStateDb(user.id, 'push_subscriptions', next);
+      res.json({ ok: true, subscriptionCount: next.length });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Bildirim aboneliği kaydedilemedi.'),
+      });
+    }
+  });
+
   // Veli–Öğretmen 15 dk Randevu & Müsaitlik Slotları (Çoklu Cihaz)
   app.get('/api/appointments/availability', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -974,6 +1026,83 @@ async function startServer() {
     } catch (error) {
       res.status(500).json({
         error: sanitizePublicErrorMessage(error, 'KVKK veri dışa aktarımı başarısız oldu.'),
+      });
+    }
+  });
+
+  // Yedekten Geri Yükle (JSON Import): yalnızca kullanıcının kendi güvenli tercihlerini, bloklarını ve allowlist araç verilerini geri yükler
+  app.post('/api/me/import', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email ?? 'ogrenci@timecoach.app';
+      const user = await getOrCreateUser(uid, email);
+
+      const validation = validateBackupImportPayload(req.body?.backup ?? req.body);
+      if (!validation.ok) {
+        res.status(400).json({ error: validation.error });
+        return;
+      }
+
+      const prefPayload: {
+        sinifDuzeyi?: string;
+        hedefSinav?: string;
+        gunlukHedefDk?: number;
+        oturumSuresiDk?: number;
+        molaSuresiDk?: number;
+      } = {};
+      if (validation.preferences.sinifDuzeyi) {
+        prefPayload.sinifDuzeyi = validation.preferences.sinifDuzeyi;
+      }
+      if (validation.preferences.hedefSinav) {
+        prefPayload.hedefSinav = validation.preferences.hedefSinav;
+      }
+      if (typeof validation.preferences.gunlukHedefDk === 'number') {
+        prefPayload.gunlukHedefDk = validation.preferences.gunlukHedefDk;
+      }
+      if (typeof validation.preferences.odakSuresiDk === 'number') {
+        prefPayload.oturumSuresiDk = validation.preferences.odakSuresiDk;
+      }
+      if (typeof validation.preferences.molaSuresiDk === 'number') {
+        prefPayload.molaSuresiDk = validation.preferences.molaSuresiDk;
+      }
+
+      let updatedPrefs = false;
+      if (Object.keys(prefPayload).length > 0) {
+        await updateUserProfile(uid, prefPayload);
+        updatedPrefs = true;
+      }
+
+      let restoredBlocksCount = 0;
+      for (const blk of validation.studyBlocks.slice(0, 60)) {
+        await createSingleBlock(user.id, {
+          dersAdi: blk.dersAdi,
+          konuNotu: blk.konuNotu ?? '',
+          baslangicZamani: blk.baslangicZamani,
+          sureDk: blk.sureDk,
+          molaDk: blk.molaDk,
+          durum: 'bekliyor',
+          kaynak: 'manuel',
+        });
+        restoredBlocksCount += 1;
+      }
+
+      let restoredScopesCount = 0;
+      for (const [scope, data] of Object.entries(validation.powerSuiteScopes)) {
+        if (!ALLOWED_POWER_SUITE_SCOPES.has(scope)) continue;
+        await upsertPowerSuiteStateDb(user.id, scope, data);
+        restoredScopesCount += 1;
+      }
+
+      res.json({
+        ok: true,
+        updatedPrefs,
+        restoredBlocksCount,
+        restoredScopesCount,
+        droppedFieldsCount: validation.droppedFieldsCount,
+      });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Yedek geri yüklenemedi.'),
       });
     }
   });

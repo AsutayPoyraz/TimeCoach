@@ -41,6 +41,7 @@ import { computeRoomSocialSyncState } from '../utils/phase4Features';
 import { formatTime24h } from '../utils/timeFormat';
 import { ContractRewardBar } from './ContractRewardBar';
 import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
+import { TeamFocusMarathonCard } from './AdvancedSuiteTools';
 
 interface RoomPresencePeer {
   userId: number;
@@ -572,6 +573,23 @@ export function FocusRoomsView({
                     {copiedCode === activeRoom.davetKodu ? 'Kopyalandı' : 'Kopyala'}
                   </GlassActionButton>
                 </div>
+
+                <TeamFocusMarathonCard
+                  scopeKey={`room_${activeRoom.odaId}`}
+                  teamName={activeRoom.odaAdi}
+                  completedMinutes={
+                    activeRoom.timer
+                      ? Math.max(
+                          0,
+                          Math.round(
+                            (activeRoom.timer.focusMinutes || 25) *
+                              Math.max(1, activeRoom.timer.activeParticipantCount || approvedMembers.length)
+                          )
+                        )
+                      : 0
+                  }
+                  canEditGoal={isHost}
+                />
 
                 {/* Kurucu onay kuyruğu */}
                 {isHost && pendingMembers.length > 0 && (

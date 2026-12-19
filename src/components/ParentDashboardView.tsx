@@ -56,6 +56,8 @@ import type {
 import { toYmdLocal } from '../utils/academicFeatures';
 import { buildParentTimeOfDayDistractionAnalysis } from '../utils/coachingSuite2';
 import { HomePeaceBoundaryCard, ParentWeeklyMirrorCard } from './FamilyAndTeacherExtras';
+import { MonthlyPortfolioCard } from './MonthlyPortfolioCard';
+import { WebPushSettingsCard } from './AdvancedSuiteTools';
 import { resolveEffectiveWeeklyGoal } from '../utils/crossRoleSync';
 import {
   buildParentPrintableReportHtml,
@@ -756,6 +758,61 @@ export function ParentDashboardView({
                 studentName={activeStudent.adSoyad}
               />
               <ParentWeeklyMirrorCard parentUid={profile.uid} />
+              <MonthlyPortfolioCard
+                profile={{
+                  adSoyad: activeStudent.adSoyad,
+                  hedefSinav: activeStudent.hedefSinav,
+                }}
+                blocks={activeStudent.haftalikBloklar.map((b) => ({
+                  blockId: b.blockId,
+                  userId: activeStudent.ogrenciUserId,
+                  dersAdi: b.dersAdi,
+                  konuNotu: null,
+                  baslangicZamani: b.baslangicZamani,
+                  sureDk: b.sureDk,
+                  molaDk: 10,
+                  durum: b.durum,
+                  kaynak: 'kural_motoru' as const,
+                }))}
+                sessions={
+                  activeStudent.toplamOdakDakika > 0
+                    ? [
+                        {
+                          sessionId: 0,
+                          blockId: 0,
+                          userId: activeStudent.ogrenciUserId,
+                          hedefSureDk: activeStudent.toplamOdakDakika,
+                          gerceklesenSure: activeStudent.toplamOdakDakika,
+                          gerceklesenSaniye: activeStudent.toplamOdakDakika * 60,
+                          engellenenUygulamaSayisi: activeStudent.toplamDikkatUyarisi ?? 0,
+                          kesintiNedeni: null,
+                          veliOnayDurumu: 'onaylandi' as const,
+                          baslangicZamani: new Date().toISOString(),
+                          bitisZamani: new Date().toISOString(),
+                        },
+                      ]
+                    : []
+                }
+                academicState={{
+                  trialExams: activeStudent.sonDenemeOzeti
+                    ? [
+                        {
+                          id: 'latest',
+                          sinavAdi: activeStudent.sonDenemeOzeti.sinavAdi,
+                          sinavTipi: activeStudent.sonDenemeOzeti.sinavTipi,
+                          tarih: activeStudent.sonDenemeOzeti.tarih,
+                          dersSonuclari: [],
+                          toplamNet: activeStudent.sonDenemeOzeti.toplamNet,
+                          createdAt: new Date(activeStudent.sonDenemeOzeti.tarih).toISOString(),
+                        },
+                      ]
+                    : [],
+                  mistakeCards: [],
+                  examEvents: [],
+                  curriculumStatus: {},
+                  hedefNet: activeStudent.sonDenemeOzeti?.hedefNet ?? null,
+                }}
+              />
             </div>
           )}
         </>
@@ -1425,6 +1482,8 @@ export function ParentDashboardView({
 
           {renderStudentLinkerCard()}
           {renderStudentSelector(true)}
+
+          <WebPushSettingsCard authMode={authMode} />
 
           <KvkkRightsPanel
             profile={profile}

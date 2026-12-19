@@ -47,6 +47,7 @@ import { formatDateTime24h } from '../utils/timeFormat';
 import { ClassGroupsView } from './ClassGroupsView';
 import { ClassMasteryHeatmap, type RemedialOpenTarget } from './ClassMasteryHeatmap';
 import { CrossSubjectExamClashRadar } from './FamilyAndTeacherExtras';
+import { TeamFocusMarathonCard } from './AdvancedSuiteTools';
 import { ExitTicketModal } from './ExitTicketModal';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { RemedialPackageBuilderModal } from './RemedialPackageBuilderModal';
@@ -1231,7 +1232,21 @@ export function TeacherDashboardView({
       )}
 
       {activeSection === 'classes' && (
-        <CrossSubjectExamClashRadar teacherUid={profile.uid} />
+        <div className="space-y-6">
+          <CrossSubjectExamClashRadar teacherUid={profile.uid} />
+          {classGroups.length > 0 && (
+            <TeamFocusMarathonCard
+              scopeKey={`class_${classGroups[0].grupId}`}
+              teamName={classGroups.length > 1 ? `${classGroups.length} Sınıf Ortak` : classGroups[0].grupAdi}
+              completedMinutes={classGroups.reduce((sum, g) => {
+                const stat = reconciledStats?.sinifBazliIstatistikler?.[g.grupId];
+                const memberCount = Math.max(1, (g.uyeler ?? []).length);
+                return sum + Math.round((stat?.ortalamaHaftalikOdakDk ?? 0) * memberCount);
+              }, 0)}
+              canEditGoal
+            />
+          )}
+        </div>
       )}
 
       {/* Veli ↔ Öğretmen Mesajlaşma / Bildirim Kutusu */}
