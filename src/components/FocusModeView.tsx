@@ -73,6 +73,7 @@ import { ProofOfStudyQuizModal } from './ProofOfStudyQuizModal';
 import { QuestionSolverCard } from './QuestionSolverCard';
 import { SmartBreakOverlay } from './SmartBreakOverlay';
 import { FocusXrayCard } from './FocusXrayCard';
+import { ExamAnxietyBrakeCard } from './StudentPack8Tools';
 import {
   GlassActionButton,
   GlassInteractiveButton,
@@ -1746,6 +1747,19 @@ export function FocusModeView({
           )}
         </section>
       </div>
+
+      <ExamAnxietyBrakeCard
+        onStartCalmMicroBlock={
+          selectedBlock && !waitingCompletionApproval
+            ? () => {
+                hasAutoCompletedRef.current = false;
+                setRemainingSeconds(600);
+                setIsRunning(true);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            : undefined
+        }
+      />
 
       <div
         aria-label="Odak modu klavye kısayolları"

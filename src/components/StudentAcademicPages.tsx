@@ -59,6 +59,12 @@ import {
   RealTimeFullExamSimulatorCard,
   TopicRoiPriorityMapCard,
 } from './StudentPack11Tools';
+import {
+  ExamAnxietyBrakeCard,
+  MistakeScratchpadCard,
+  StudyEfficiencyNetPerHourCard,
+  TouringStrategySimulatorCard,
+} from './StudentPack8Tools';
 
 interface StudentExamsPageProps {
   profile: UserProfile;
@@ -88,6 +94,7 @@ interface StudentExamsPageProps {
     notMetni: string;
   }) => MistakeCard | void;
   existingBlocks?: StudyBlock[];
+  sessions?: FocusSession[];
   onApplyRemedialPlan?: (
     slots: Array<{
       dersAdi: string;
@@ -109,6 +116,7 @@ export function StudentExamsPage({
   onUpdateCurriculumStatus,
   onAddMistakeCard,
   existingBlocks = [],
+  sessions = [],
   onApplyRemedialPlan,
 }: StudentExamsPageProps) {
   const [examsTab, setExamsTab] = useState<'tracking' | 'optical'>('tracking');
@@ -158,6 +166,15 @@ export function StudentExamsPage({
               exams={academicState.trialExams}
               existingBlocks={existingBlocks}
               onApplyRemedialPlan={onApplyRemedialPlan}
+            />
+            <StudyEfficiencyNetPerHourCard
+              blocks={existingBlocks}
+              sessions={sessions}
+              exams={academicState.trialExams}
+            />
+            <TouringStrategySimulatorCard
+              exams={academicState.trialExams}
+              targetExam={profile.hedefSinav}
             />
             <TopicRoiPriorityMapCard
               targetExam={profile.hedefSinav}
@@ -250,6 +267,7 @@ export function StudentExamsPage({
               }}
             />
             <ExamPacingPlannerCard userUid={profile.uid} examType={profile.hedefSinav} />
+            <ExamAnxietyBrakeCard />
           </div>
         )}
       </GlassPanelTransition>
@@ -378,6 +396,11 @@ export function StudentReviewPage({
                 onScheduleReview={onScheduleMistakeReview}
                 onGenerateMiniQuiz={onGenerateMiniQuiz}
                 onBoostSubjectBlock={onBoostSubjectBlock}
+              />
+              <MistakeScratchpadCard
+                cards={academicState.mistakeCards}
+                onReviewSM2={onReviewMistakeSM2}
+                onAdvanceStage={onAdvanceMistakeCard}
               />
               <MistakeBookletExportCard
                 studentName={profile.adSoyad}

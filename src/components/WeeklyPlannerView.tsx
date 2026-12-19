@@ -66,6 +66,7 @@ import {
   resolveEnergyWindow,
 } from '../utils/calendarAndEnergy';
 import { createWeeklyScheduleIcsContent } from '../utils/powerSuite';
+import { IcsCalendarImportCard } from './StudentPack8Tools';
 import { buildStudentGoalResponsePatch } from '../utils/jointGoalReport';
 import {
   CURRICULUM_CATALOG,
@@ -2435,6 +2436,26 @@ export function WeeklyPlannerView({
             ))}
           </motion.div>
         )}
+
+      <IcsCalendarImportCard
+        onImportStudyBlocks={async (drafts) => {
+          if (onBulkAddBlocks) {
+            await onBulkAddBlocks(drafts);
+          } else {
+            for (const blk of drafts) {
+              await onAddBlock(blk);
+            }
+          }
+        }}
+        onImportExamEvent={(input) => {
+          onAddExamEvent({
+            baslik: input.ad,
+            dersAdi: input.dersAdi || 'Genel',
+            tarih: input.tarih,
+            tur: 'okul_yazilisi',
+          });
+        }}
+      />
 
       {/* Sağdan Açılan Haftalık Program Oluştur Çekmecesi (Drawer) */}
       {showPlanConfigDrawer && (

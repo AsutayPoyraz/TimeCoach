@@ -83,6 +83,11 @@ import {
   TeacherAppointmentsCard,
   TeacherStudentNotesCard,
 } from './TeacherPowerTools';
+import {
+  ClassCommonTrapsAgendaCard,
+  DailyHomeworkQuotaCard,
+} from './TeacherPack8Tools';
+import { DataHygieneAndBackupCard } from './DataHygieneBackupCard';
 
 export type TeacherDashboardSection =
   | 'classes'
@@ -1263,6 +1268,12 @@ export function TeacherDashboardView({
             classGroups={classGroups}
             studentDetailsById={studentDetailsById}
           />
+          <ClassCommonTrapsAgendaCard
+            classGroups={classGroups}
+            selectedGroupId={selectedGroupId}
+            studentDetailsById={studentDetailsById}
+            onAssignTopicBlock={onAssignStudyBlocks}
+          />
         </div>
       )}
 
@@ -1313,6 +1324,10 @@ export function TeacherDashboardView({
             teacherUid={profile.uid}
             classGroups={classGroups}
             onCreateAssignment={onCreateAssignment}
+            onUpdateAssignment={onUpdateAssignment}
+          />
+          <DailyHomeworkQuotaCard
+            classGroups={classGroups}
             onUpdateAssignment={onUpdateAssignment}
           />
           <AssignmentRubricBuilderCard teacherUid={profile.uid} />
@@ -1584,6 +1599,11 @@ export function TeacherDashboardView({
           </section>
 
           <UiDensityPreferenceCard userKey={profile.uid} />
+
+          <DataHygieneAndBackupCard
+            userKey={profile.uid}
+            onExportBackup={onExportData}
+          />
 
           <KvkkRightsPanel
             profile={profile}

@@ -22,6 +22,8 @@ import type {
   AiProviderName,
   ApiConnectionInfo,
   ParentLinkInvite,
+  StudyBlock,
+  TrialExamRecord,
   UserProfile,
 } from '../types/timecoach';
 import { AI_PROVIDER_CATALOG, GRADE_OPTIONS } from '../utils/aiCatalog';
@@ -31,6 +33,7 @@ import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { WebPushSettingsCard } from './AdvancedSuiteTools';
 import { AccountSecurityCard } from './QualityEnhancements';
 import { UiDensityPreferenceCard } from './SharedPack11Tools';
+import { DataHygieneAndBackupCard } from './DataHygieneBackupCard';
 import { RewardProgressWallet } from './RewardProgressWallet';
 import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 
@@ -79,6 +82,10 @@ interface ProfileSetupViewProps {
   onExportData: () => Promise<void>;
   onDeleteAccount: () => Promise<void>;
   onLogout: () => void;
+  blocks?: StudyBlock[];
+  trialExams?: TrialExamRecord[];
+  onDeleteBlock?: (blockId: number) => Promise<void>;
+  onDeleteTrialExam?: (examId: string) => void;
 }
 
 const PROVIDER_ORDER: AiProviderName[] = ['gemini', 'nvidia', 'groq', 'evren'];
@@ -107,6 +114,10 @@ export function ProfileSetupView({
   onExportData,
   onDeleteAccount,
   onLogout,
+  blocks = [],
+  trialExams = [],
+  onDeleteBlock,
+  onDeleteTrialExam,
 }: ProfileSetupViewProps) {
   const [adSoyad, setAdSoyad] = useState(profile.adSoyad);
   const [sinifDuzeyi, setSinifDuzeyi] = useState(profile.sinifDuzeyi || '11. Sınıf');
@@ -871,6 +882,16 @@ export function ProfileSetupView({
 
       {/* Hesap Güvenliği & Oturumlar */}
       <AccountSecurityCard email={profile.email} authMode={authMode} />
+
+      {/* Veri Sağlığı & Yedek Hatırlatıcısı */}
+      <DataHygieneAndBackupCard
+        userKey={profile.uid}
+        blocks={blocks}
+        exams={trialExams}
+        onDeleteBlock={onDeleteBlock}
+        onDeleteExam={onDeleteTrialExam}
+        onExportBackup={onExportData}
+      />
 
       {/* Bölüm 4: KVKK Aydınlatma, Veri Dışa Aktarımı ve Hesap Silme */}
       <KvkkRightsPanel

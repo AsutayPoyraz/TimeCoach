@@ -1139,6 +1139,7 @@ function AppContent() {
                   onUpdateCurriculumStatus={updateCurriculumTopicStatus}
                   onAddMistakeCard={addMistakeCard}
                   existingBlocks={blocks}
+                  sessions={sessions}
                   onApplyRemedialPlan={applyAutopilotPlan}
                 />
               )}
@@ -1336,6 +1337,10 @@ function AppContent() {
                   onExportData={exportMyData}
                   onDeleteAccount={deleteMyAccount}
                   onLogout={handleLogout}
+                  blocks={blocks}
+                  trialExams={academicState.trialExams}
+                  onDeleteBlock={removeStudyBlock}
+                  onDeleteTrialExam={deleteTrialExam}
                 />
               )}
 

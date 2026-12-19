@@ -18,6 +18,7 @@ import {
   isWithinQuietHours,
   normalizePushPrefs,
 } from './src/utils/qualitySuite.ts';
+import { aggregateClassCommonTraps } from './src/utils/featurePack8.ts';
 const webpush =
   (webpushNamespace as unknown as { default?: typeof webpushNamespace }).default ??
   webpushNamespace;
@@ -1048,6 +1049,45 @@ async function startServer() {
     } catch (error) {
       res.status(500).json({
         error: sanitizePublicErrorMessage(error, 'Anonim sınıf nabzı kaydedilemedi.'),
+      });
+    }
+  });
+
+  // Sınıfın En Çok Takıldığı Konular (İsimsiz toplu ders gündemi — yalnızca sınıf öğretmeni görür)
+  app.get('/api/teacher/class-common-traps/:grupId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const grupId = Number(req.params.grupId);
+      if (!Number.isInteger(grupId) || grupId <= 0) {
+        res.status(400).json({ error: 'Geçersiz sınıf kimliği.' });
+        return;
+      }
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const groups = await listClassGroupsForUser(user.id, 'ogretmen');
+      const match = groups.find((g) => g.grupId === grupId && g.ogretmenUserId === user.id);
+      if (!match) {
+        res.status(404).json({ error: 'Sınıf grubu bulunamadı veya erişim yetkiniz yok.' });
+        return;
+      }
+      const memberIds = (match.uyeler ?? []).map((u) => u.userId).slice(0, 60);
+      const toolkits = await Promise.all(memberIds.map((sid) => getUserAcademicToolkit(sid)));
+      const allCards = toolkits.flatMap((tk) =>
+        (tk?.mistakeCards ?? []).map((c) => ({
+          dersAdi: c.dersAdi,
+          konu: c.konu,
+          stage: c.stage,
+        }))
+      );
+      const topics = aggregateClassCommonTraps(allCards, 8);
+      res.json({
+        grupId,
+        studentCount: memberIds.length,
+        totalMistakeCount: allCards.length,
+        topics,
+      });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Sınıf sık takılan konu özeti alınamadı.'),
       });
     }
   });

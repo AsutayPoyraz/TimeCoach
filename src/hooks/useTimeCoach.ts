@@ -2039,6 +2039,15 @@ export function useTimeCoach() {
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
+      try {
+        window.localStorage.setItem(
+          `timecoach_last_backup_at_v1_${profile.uid}`,
+          new Date().toISOString()
+        );
+        window.dispatchEvent(new Event('timecoach-backup-exported'));
+      } catch {
+        // yoksay
+      }
       setStatusNotice('KVKK Madde 11 kapsamındaki kişisel verilerin JSON dosyası olarak indirildi.');
     } catch (err) {
       setErrorMessage(
@@ -4775,7 +4784,7 @@ export function useTimeCoach() {
       cozumSirasi?: string[];
     }) => {
       const record = buildTrialExamRecord({
-        id: `exam-${Date.now()}`,
+        id: `exam-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sinavAdi: input.sinavAdi,
         sinavTipi: input.sinavTipi,
         tarih: input.tarih,
@@ -4836,7 +4845,7 @@ export function useTimeCoach() {
       gorselUrl?: string | null;
     }) => {
       const card = createMistakeCard({
-        id: `mistake-${Date.now()}`,
+        id: `mistake-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         ...input,
       });
       const matchedTopic = matchCurriculumTopicForMistake(
@@ -5341,7 +5350,7 @@ export function useTimeCoach() {
     (input: Omit<ExamCalendarEvent, 'id'>) => {
       const nextEv: ExamCalendarEvent = {
         ...input,
-        id: `exam-ev-${Date.now()}`,
+        id: `exam-ev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       };
       persistAcademicState((prev) => ({
         ...prev,

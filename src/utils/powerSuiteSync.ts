@@ -196,6 +196,22 @@ export async function submitAnonymousClassPulse<T>(
   }
 }
 
+export async function fetchClassCommonTraps<T>(grupId: number): Promise<T[] | null> {
+  const headers = await getAuthHeaders();
+  if (!headers || !Number.isInteger(grupId) || grupId <= 0) return null;
+  try {
+    const res = await fetch(`/api/teacher/class-common-traps/${encodeURIComponent(String(grupId))}`, {
+      method: 'GET',
+      headers,
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { topics?: T[] };
+    return Array.isArray(json.topics) ? json.topics : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function savePowerSuiteScope<T>(
   scope: PowerSuiteScope,
   localKey: string,

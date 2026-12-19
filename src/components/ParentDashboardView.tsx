@@ -58,6 +58,7 @@ import { buildParentTimeOfDayDistractionAnalysis } from '../utils/coachingSuite2
 import { HomePeaceBoundaryCard, ParentWeeklyMirrorCard } from './FamilyAndTeacherExtras';
 import { MonthlyPortfolioCard } from './MonthlyPortfolioCard';
 import { WebPushSettingsCard } from './AdvancedSuiteTools';
+import { DataHygieneAndBackupCard } from './DataHygieneBackupCard';
 import {
   SchoolVsTrialCorrelationCard,
   WeekendRhythmCard,
@@ -1563,6 +1564,11 @@ export function ParentDashboardView({
           <UiDensityPreferenceCard userKey={profile.uid} />
 
           <WebPushSettingsCard authMode={authMode} />
+
+          <DataHygieneAndBackupCard
+            userKey={profile.uid}
+            onExportBackup={onExportData}
+          />
 
           <KvkkRightsPanel
             profile={profile}
