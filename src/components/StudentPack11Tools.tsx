@@ -23,10 +23,12 @@ import {
   X,
 } from 'lucide-react';
 import type { MistakeCard, StudyBlock, TrialExamRecord } from '../types/timecoach';
+import { toYmdLocal } from '../utils/academicFeatures';
 import { readPowerJson, type FlashcardItem } from '../utils/powerSuite';
 import {
   fetchPowerSuiteScopeResult,
   savePowerSuiteScope,
+  submitAnonymousClassPulse,
 } from '../utils/powerSuiteSync';
 import {
   DEFAULT_CUSTOM_TAG_STORE,
@@ -55,7 +57,11 @@ export function RealTimeFullExamSimulatorCard({
   onFinished,
 }: {
   defaultExam?: string;
-  onFinished?: (payload: { examType: 'TYT' | 'AYT' | 'LGS'; elapsedMinutes: number; label: string }) => void;
+  onFinished?: (payload: {
+    examType: 'TYT' | 'AYT' | 'LGS';
+    elapsedMinutes: number;
+    label: string;
+  }) => void | Promise<void>;
 }) {
   const initialBlueprintId = useMemo(() => {
     const up = defaultExam.toUpperCase();
@@ -71,25 +77,39 @@ export function RealTimeFullExamSimulatorCard({
   const [pauseCount, setPauseCount] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [finishNotice, setFinishNotice] = useState<string | null>(null);
+  const [savingFinish, setSavingFinish] = useState(false);
   const containerRef = useRef<HTMLElement | null>(null);
+  const runStartAtRef = useRef<number | null>(null);
+  const accumulatedSecRef = useRef(0);
 
   const blueprint =
     EXAM_SIM_BLUEPRINTS.find((b) => b.id === blueprintId) ?? EXAM_SIM_BLUEPRINTS[0];
   const sim = resolveExamSimSectionAtElapsed(blueprint, elapsedSec);
 
   useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => {
-      setElapsedSec((prev) => {
-        const next = prev + 1;
-        if (next >= blueprint.totalMinutes * 60) {
-          setRunning(false);
-          setFinishNotice(`${blueprint.label} süresi tamamlandı! Sonuçlarını deneme analizine ekleyebilirsin.`);
-          return blueprint.totalMinutes * 60;
-        }
-        return next;
-      });
-    }, 1000);
+    if (!running) {
+      runStartAtRef.current = null;
+      return;
+    }
+    const totalSec = blueprint.totalMinutes * 60;
+    if (runStartAtRef.current === null) {
+      runStartAtRef.current = Date.now();
+    }
+    const syncElapsed = () => {
+      if (runStartAtRef.current === null) return;
+      const deltaSec = Math.max(0, Math.floor((Date.now() - runStartAtRef.current) / 1000));
+      const next = Math.min(totalSec, accumulatedSecRef.current + deltaSec);
+      setElapsedSec(next);
+      if (next >= totalSec) {
+        accumulatedSecRef.current = totalSec;
+        runStartAtRef.current = null;
+        setRunning(false);
+        setFinishNotice(
+          `${blueprint.label} süresi tamamlandı! Sonuçlarını deneme analizine ekleyebilirsin.`
+        );
+      }
+    };
+    const id = window.setInterval(syncElapsed, 500);
     return () => window.clearInterval(id);
   }, [running, blueprint]);
 
@@ -134,6 +154,8 @@ export function RealTimeFullExamSimulatorCard({
             value={blueprintId}
             disabled={running}
             onChange={(e) => {
+              accumulatedSecRef.current = 0;
+              runStartAtRef.current = null;
               setBlueprintId(e.target.value);
               setElapsedSec(0);
               setPauseCount(0);
@@ -232,10 +254,28 @@ export function RealTimeFullExamSimulatorCard({
             size="xs"
             onClick={() => {
               if (running) {
+                if (runStartAtRef.current !== null) {
+                  const deltaSec = Math.max(
+                    0,
+                    Math.floor((Date.now() - runStartAtRef.current) / 1000)
+                  );
+                  const totalSec = blueprint.totalMinutes * 60;
+                  const next = Math.min(totalSec, accumulatedSecRef.current + deltaSec);
+                  accumulatedSecRef.current = next;
+                  setElapsedSec(next);
+                }
+                runStartAtRef.current = null;
                 setRunning(false);
                 setPauseCount((c) => c + 1);
               } else {
+                const totalSec = blueprint.totalMinutes * 60;
+                if (accumulatedSecRef.current >= totalSec) {
+                  accumulatedSecRef.current = 0;
+                  setElapsedSec(0);
+                  setPauseCount(0);
+                }
                 setFinishNotice(null);
+                runStartAtRef.current = Date.now();
                 setRunning(true);
               }
             }}
@@ -257,6 +297,8 @@ export function RealTimeFullExamSimulatorCard({
             variant="secondary"
             size="xs"
             onClick={() => {
+              accumulatedSecRef.current = 0;
+              runStartAtRef.current = null;
               setRunning(false);
               setElapsedSec(0);
               setPauseCount(0);
@@ -272,23 +314,42 @@ export function RealTimeFullExamSimulatorCard({
             type="button"
             variant="sky"
             size="xs"
-            onClick={() => {
+            disabled={savingFinish}
+            onClick={async () => {
+              if (running && runStartAtRef.current !== null) {
+                const deltaSec = Math.max(
+                  0,
+                  Math.floor((Date.now() - runStartAtRef.current) / 1000)
+                );
+                accumulatedSecRef.current = Math.min(
+                  blueprint.totalMinutes * 60,
+                  accumulatedSecRef.current + deltaSec
+                );
+                runStartAtRef.current = null;
+              }
               setRunning(false);
-              const mins = Math.max(1, Math.round(elapsedSec / 60));
-              onFinished({
-                examType:
-                  blueprint.examType === 'LGS'
-                    ? 'LGS'
-                    : blueprint.examType === 'AYT'
-                      ? 'AYT'
-                      : 'TYT',
-                elapsedMinutes: mins,
-                label: `${blueprint.label} Provası`,
-              });
-              setFinishNotice(`Prova süresi (${mins} dk) kayıt notuna aktarıldı.`);
+              setSavingFinish(true);
+              const mins = Math.max(1, Math.round(accumulatedSecRef.current / 60));
+              try {
+                await onFinished({
+                  examType:
+                    blueprint.examType === 'LGS'
+                      ? 'LGS'
+                      : blueprint.examType === 'AYT'
+                        ? 'AYT'
+                        : 'TYT',
+                  elapsedMinutes: mins,
+                  label: `${blueprint.label} Provası`,
+                });
+                setFinishNotice(`Prova süresi (${mins} dk) haftalık programına kaydedildi.`);
+              } catch {
+                setFinishNotice('Prova süresi kaydedilirken bir hata oluştu; tekrar dene.');
+              } finally {
+                setSavingFinish(false);
+              }
             }}
           >
-            Provayı Bitir &amp; Kaydet
+            {savingFinish ? 'Kaydediliyor...' : 'Provayı Bitir & Kaydet'}
           </GlassActionButton>
         )}
       </div>
@@ -316,6 +377,7 @@ export function TopicRoiPriorityMapCard({
   );
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeTone, setNoticeTone] = useState<'success' | 'error'>('success');
 
   const ranked = useMemo(
     () => computeTopicRoiRanking({ examType, exams, mistakeCards }).slice(0, 6),
@@ -353,7 +415,14 @@ export function TopicRoiPriorityMapCard({
       </div>
 
       {notice && (
-        <p role="status" className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+        <p
+          role={noticeTone === 'error' ? 'alert' : 'status'}
+          className={`text-xs font-semibold ${
+            noticeTone === 'error'
+              ? 'text-rose-700 dark:text-rose-300'
+              : 'text-emerald-700 dark:text-emerald-300'
+          }`}
+        >
           {notice}
         </p>
       )}
@@ -397,7 +466,11 @@ export function TopicRoiPriorityMapCard({
                   setNotice(null);
                   try {
                     await onAddTopicBlock(item.dersAdi, item.konu);
+                    setNoticeTone('success');
                     setNotice(`“${item.dersAdi} — ${item.konu}” haftalık programına eklendi.`);
+                  } catch {
+                    setNoticeTone('error');
+                    setNotice('Konu bloğu eklenemedi. Lütfen tekrar dene.');
                   } finally {
                     setBusyId(null);
                   }
@@ -440,10 +513,11 @@ export function CustomTagAndGlobalSearchBar({
   const [showTagManager, setShowTagManager] = useState(false);
 
   useEffect(() => {
+    setStore(normalizeCustomTagStore(readPowerJson(storageKey, DEFAULT_CUSTOM_TAG_STORE)));
     let active = true;
     void fetchPowerSuiteScopeResult('custom_tags', storageKey, DEFAULT_CUSTOM_TAG_STORE).then(
       (res) => {
-        if (active && res.data) setStore(normalizeCustomTagStore(res.data));
+        if (active && res.found && res.data) setStore(normalizeCustomTagStore(res.data));
       }
     );
     return () => {
@@ -479,19 +553,25 @@ export function CustomTagAndGlobalSearchBar({
     const nextList = current.includes(tag)
       ? current.filter((t) => t !== tag)
       : [...current, tag].slice(0, 8);
+    const nextMap = { ...store[mapKey] };
+    if (nextList.length === 0) {
+      delete nextMap[selectedTargetId];
+    } else {
+      nextMap[selectedTargetId] = nextList;
+    }
     persistStore({
       ...store,
-      [mapKey]: { ...store[mapKey], [selectedTargetId]: nextList },
+      [mapKey]: nextMap,
     });
   };
 
   const activeItems =
     selectedTargetKind === 'block'
-      ? blocks.slice(0, 25).map((b) => ({
+      ? blocks.map((b) => ({
           id: String(b.blockId),
           label: `${b.dersAdi}${b.konuNotu ? ` — ${b.konuNotu}` : ''}`,
         }))
-      : mistakeCards.slice(0, 25).map((m) => ({
+      : mistakeCards.map((m) => ({
           id: m.id,
           label: `${m.dersAdi} — ${m.konu}`,
         }));
@@ -696,7 +776,7 @@ export function OfflineStudyPackCard({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `timecoach-cevrimdisi-paket-${new Date().toISOString().slice(0, 10)}.html`;
+    a.download = `timecoach-cevrimdisi-paket-${toYmdLocal(new Date())}.html`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setNotice('Çevrimdışı çalışma paketin indirildi. İnternet olmadan telefonda/bilgisayarda açabilirsin.');
@@ -734,10 +814,29 @@ export function OfflineStudyPackCard({
 // #9 Haftalık Anonim Sınıf Nabzı (Öğrenci Tarafı)
 // ===========================================================================
 
-export function StudentClassPulseCard({ classKey }: { classKey: string }) {
+export function StudentClassPulseCard({
+  classKey,
+  classOptions,
+}: {
+  classKey: string;
+  classOptions?: Array<{ key: string; label: string }>;
+}) {
+  const [activeClassKey, setActiveClassKey] = useState<string>(classKey);
+  useEffect(() => {
+    if (classOptions && classOptions.length > 0) {
+      if (!classOptions.some((o) => o.key === activeClassKey)) {
+        setActiveClassKey(classOptions[0].key);
+      }
+    } else {
+      setActiveClassKey(classKey);
+    }
+  }, [classKey, classOptions, activeClassKey]);
+
+  const effectiveClassKey =
+    classOptions && classOptions.length > 0 ? activeClassKey : classKey;
   const weekKey = getIsoWeekKey();
-  const submittedFlagKey = `timecoach_pulse_sent_${classKey}_${weekKey}`;
-  const storageKey = `timecoach_class_pulse_polls_v1_${classKey}`;
+  const submittedFlagKey = `timecoach_pulse_sent_${effectiveClassKey}_${weekKey}`;
+  const storageKey = `timecoach_class_pulse_polls_v1_${effectiveClassKey}`;
 
   const [understanding, setUnderstanding] = useState(3);
   const [workload, setWorkload] = useState(3);
@@ -751,26 +850,39 @@ export function StudentClassPulseCard({ classKey }: { classKey: string }) {
     }
   });
   const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      setAlreadySent(window.localStorage.getItem(submittedFlagKey) === 'true');
+    } catch {
+      setAlreadySent(false);
+    }
+    setErrorMsg(null);
+  }, [submittedFlagKey]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setErrorMsg(null);
     try {
-      const existing = await fetchPowerSuiteScopeResult<AnonymousPulseEntry[]>(
-        'class_pulse_polls',
-        storageKey,
-        []
-      );
       const entry = sanitizePulseEntry({
-        classKey,
+        classKey: effectiveClassKey,
         understanding,
         workload,
         stress,
         comment,
         weekKey,
       });
-      const next = [...(Array.isArray(existing.data) ? existing.data : []), entry].slice(-200);
-      await savePowerSuiteScope('class_pulse_polls', storageKey, next);
+      const result = await submitAnonymousClassPulse<AnonymousPulseEntry>(
+        effectiveClassKey,
+        storageKey,
+        entry
+      );
+      if (!result.ok) {
+        setErrorMsg(result.error || 'Anonim yanıt gönderilemedi. Lütfen tekrar dene.');
+        return;
+      }
       try {
         window.localStorage.setItem(submittedFlagKey, 'true');
       } catch {
@@ -789,14 +901,30 @@ export function StudentClassPulseCard({ classKey }: { classKey: string }) {
       data-testid="student-class-pulse-card"
       className="tc-glass-panel rounded-2xl p-5 space-y-3"
     >
-      <div>
-        <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <Activity className="h-4 w-4 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-          Haftalık Anonim Sınıf Nabzı ({weekKey})
-        </h2>
-        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-          Yanıtların isimsiz olarak toplanır; öğretmenin yalnızca sınıf ortalamasını görür.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Activity className="h-4 w-4 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+            Haftalık Anonim Sınıf Nabzı ({weekKey})
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+            Yanıtların isimsiz olarak toplanır; öğretmenin yalnızca sınıf ortalamasını görür.
+          </p>
+        </div>
+        {classOptions && classOptions.length > 1 && (
+          <select
+            aria-label="Nabız gönderilecek sınıf"
+            value={effectiveClassKey}
+            onChange={(e) => setActiveClassKey(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-white"
+          >
+            {classOptions.map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {alreadySent ? (
@@ -854,6 +982,11 @@ export function StudentClassPulseCard({ classKey }: { classKey: string }) {
             placeholder="İsteğe bağlı isimsiz not (ör. 'Bu hafta problem ödevleri biraz fazlaydı')"
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-white"
           />
+          {errorMsg && (
+            <p role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+              {errorMsg}
+            </p>
+          )}
           <GlassActionButton type="submit" variant="primary" size="xs" disabled={busy}>
             {busy ? 'Gönderiliyor...' : 'Anonim Gönder'}
           </GlassActionButton>

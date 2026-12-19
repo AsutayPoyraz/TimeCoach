@@ -367,11 +367,13 @@ export function runGlobalStudySearch(input: {
     const tags = input.tagStore.blockTags[key] ?? [];
     const hay = `${b.dersAdi} ${b.konuNotu ?? ''} ${tags.join(' ')}`.toLocaleLowerCase('tr-TR');
     if (hay.includes(q)) {
+      const dt = new Date(b.baslangicZamani);
+      const dateStr = Number.isNaN(dt.getTime()) ? 'Tarih yok' : toYmdLocal(dt);
       hits.push({
         id: `blk-${b.blockId}`,
         kind: 'block',
         title: `${b.dersAdi}${b.konuNotu ? ` — ${b.konuNotu}` : ''}`,
-        subtitle: `${b.sureDk} dk · ${toYmdLocal(new Date(b.baslangicZamani))}`,
+        subtitle: `${b.sureDk} dk · ${dateStr}`,
         tags,
         targetScreen: 'planner',
       });
@@ -644,19 +646,18 @@ function escapeIcsText(value: string): string {
     .replace(/,/g, '\\,');
 }
 
-function toIcsUtcStamp(dateYmd: string, timeHm: string): string | null {
+function parseLocalDateTime(dateYmd: string, timeHm: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateYmd.trim());
   const tm = /^(\d{1,2}):(\d{2})$/.exec(timeHm.trim());
   if (!m || !tm) return null;
-  const dt = new Date(
-    Number(m[1]),
-    Number(m[2]) - 1,
-    Number(m[3]),
-    Number(tm[1]),
-    Number(tm[2]),
-    0
-  );
-  if (Number.isNaN(dt.getTime())) return null;
+  const hour = Number(tm[1]);
+  const minute = Number(tm[2]);
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), hour, minute, 0);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+function formatIcsUtcStamp(dt: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${dt.getUTCFullYear()}${p(dt.getUTCMonth() + 1)}${p(dt.getUTCDate())}T${p(
     dt.getUTCHours()
@@ -671,18 +672,15 @@ export function buildMeetingsIcsContent(meetings: MultiBranchMeetingItem[]): str
     'CALSCALE:GREGORIAN',
   ];
 
-  const nowStamp = toIcsUtcStamp(toYmdLocal(new Date()), '12:00') ?? '20260101T120000Z';
+  const nowStamp = formatIcsUtcStamp(new Date());
 
   for (const m of meetings) {
     if (m.status === 'ertelendi') continue;
-    const start = toIcsUtcStamp(m.date, m.time);
-    if (!start) continue;
-    const startDt = new Date(`${m.date}T${m.time}:00`);
+    const startDt = parseLocalDateTime(m.date, m.time);
+    if (!startDt) continue;
+    const start = formatIcsUtcStamp(startDt);
     const endDt = new Date(startDt.getTime() + 30 * 60_000);
-    const p = (n: number) => String(n).padStart(2, '0');
-    const endStamp = `${endDt.getUTCFullYear()}${p(endDt.getUTCMonth() + 1)}${p(
-      endDt.getUTCDate()
-    )}T${p(endDt.getUTCHours())}${p(endDt.getUTCMinutes())}00Z`;
+    const endStamp = formatIcsUtcStamp(endDt);
 
     lines.push('BEGIN:VEVENT');
     lines.push(`UID:${escapeIcsText(m.id)}@timecoach.local`);

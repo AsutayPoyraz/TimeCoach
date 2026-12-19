@@ -2,7 +2,7 @@
 // TimeCoach AI ana uygulama kabuğu: URL tabanlı SPA yönlendirme (/giris, /program, /odak, /ai-koc, /odalar, /profil, 404),
 // Rol bazlı yetkilendirme, AI Koç, Web Odak Modu, Sosyal Odak Odaları ve Sınıf Grupları.
 
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Compass } from 'lucide-react';
 import { MotionConfig } from 'motion/react';
 import { AuthScreen } from './components/AuthScreen';
@@ -57,6 +57,12 @@ import {
   StudentClassPulseCard,
 } from './components/StudentPack11Tools';
 import { WeeklyDigestNewsletterCard } from './components/SharedPack11Tools';
+import { readPowerJson } from './utils/powerSuite';
+import { savePowerSuiteScope } from './utils/powerSuiteSync';
+import {
+  DEFAULT_CUSTOM_TAG_STORE,
+  normalizeCustomTagStore,
+} from './utils/featurePack11';
 import { useTimeCoach } from './hooks/useTimeCoach';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { useStudyReminders } from './hooks/useStudyReminders';
@@ -99,7 +105,7 @@ export default function App() {
 }
 
 function AppContent() {
-  const { isDark, reduceMotion } = useThemeA11y();
+  const { isDark, reduceMotion, uiDensity, uiDensityChangeSeq } = useThemeA11y();
   const {
     authMode,
     profile,
@@ -279,6 +285,19 @@ function AppContent() {
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
   const [isFocusRunning, setIsFocusRunning] = useState(false);
 
+  const lastSyncedDensitySeqRef = useRef(0);
+  useEffect(() => {
+    if (!profile?.uid) return;
+    if (uiDensityChangeSeq > lastSyncedDensitySeqRef.current) {
+      lastSyncedDensitySeqRef.current = uiDensityChangeSeq;
+      void savePowerSuiteScope(
+        'ui_density',
+        `timecoach_ui_density_v1_${profile.uid}`,
+        uiDensity
+      );
+    }
+  }, [profile?.uid, uiDensity, uiDensityChangeSeq]);
+
   const handleSetCommunitySection = useCallback((section: 'rooms' | 'classes') => {
     setCommunitySection(section);
     try {
@@ -415,21 +434,29 @@ function AppContent() {
           },
         }
       );
-      for (const b of blocks.slice(0, 12)) {
+      const customTagStore = normalizeCustomTagStore(
+        readPowerJson(
+          `timecoach_custom_tags_v1_${profile.uid}`,
+          DEFAULT_CUSTOM_TAG_STORE
+        )
+      );
+      for (const b of blocks.slice(0, 20)) {
+        const tags = customTagStore.blockTags[String(b.blockId)] ?? [];
         list.push({
           id: `srch-blk-${b.blockId}`,
           label: `Blok: ${b.dersAdi}${b.konuNotu ? ` — ${b.konuNotu}` : ''}`,
           category: 'Programda Ara',
-          keywords: `${b.dersAdi} ${b.konuNotu ?? ''} ${b.durum}`,
+          keywords: `${b.dersAdi} ${b.konuNotu ?? ''} ${b.durum} ${tags.map((t) => `#${t} ${t}`).join(' ')}`,
           onRun: () => navigateToScreen('planner'),
         });
       }
-      for (const m of academicState.mistakeCards.slice(0, 12)) {
+      for (const m of academicState.mistakeCards.slice(0, 20)) {
+        const tags = customTagStore.mistakeTags[m.id] ?? [];
         list.push({
           id: `srch-ms-${m.id}`,
           label: `Yanlış Kartı: ${m.dersAdi} — ${m.konu}`,
           category: 'Yanlış Kutusunda Ara',
-          keywords: `${m.dersAdi} ${m.konu} ${m.hataNedeni} ${m.notMetni}`,
+          keywords: `${m.dersAdi} ${m.konu} ${m.hataNedeni} ${m.notMetni} ${tags.map((t) => `#${t} ${t}`).join(' ')}`,
           onRun: () => navigateToScreen('review', { reviewTab: 'mistakes' }),
         });
       }
@@ -859,7 +886,7 @@ function AppContent() {
               className="tc-glass-btn-secondary inline-flex min-h-[38px] items-center gap-2 rounded-xl px-3 text-xs font-semibold text-slate-700 dark:text-slate-200"
             >
               <span>Hızlı Ara</span>
-              <kbd className="rounded border border-slate-300/80 px-1.5 py-0.5 font-mono-tabular text-[10px] text-slate-500 dark:border-slate-600 dark:text-slate-400">
+              <kbd className="rounded border border-slate-300/80 px-1.5 py-0.5 font-mono-tabular text-[11px] text-slate-500 dark:border-slate-600 dark:text-slate-400">
                 Ctrl+K
               </kbd>
             </button>
@@ -1256,7 +1283,13 @@ function AppContent() {
                       ) : (
                         <div className="space-y-6">
                         {classGroups.length > 0 && (
-                          <StudentClassPulseCard classKey={`class_${classGroups[0].grupId}`} />
+                          <StudentClassPulseCard
+                            classKey={`class_${classGroups[0].grupId}`}
+                            classOptions={classGroups.map((g) => ({
+                              key: `class_${g.grupId}`,
+                              label: g.grupAdi,
+                            }))}
+                          />
                         )}
                         <ClassGroupsView
                           role="ogrenci"

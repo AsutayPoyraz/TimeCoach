@@ -37,6 +37,8 @@ interface ThemeA11yContextValue {
   setColorblindSafe: (value: boolean) => void;
   uiDensity: 'sade' | 'detayli';
   setUiDensity: (mode: 'sade' | 'detayli') => void;
+  hydrateUiDensity: (mode: 'sade' | 'detayli') => void;
+  uiDensityChangeSeq: number;
 }
 
 const ThemeA11yContext = createContext<ThemeA11yContextValue | null>(null);
@@ -96,7 +98,7 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
       return false;
     }
   });
-  const [uiDensity, setUiDensity] = useState<'sade' | 'detayli'>(() => {
+  const [uiDensity, setUiDensityState] = useState<'sade' | 'detayli'>(() => {
     try {
       const saved = window.localStorage.getItem('timecoach_ui_density_v1');
       if (saved === 'sade' || saved === 'detayli') return saved;
@@ -105,6 +107,21 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
     }
     return 'detayli';
   });
+  const [uiDensityChangeSeq, setUiDensityChangeSeq] = useState(0);
+
+  const setUiDensity = (mode: 'sade' | 'detayli') => {
+    setUiDensityChangeSeq((n) => n + 1);
+    setUiDensityState(mode);
+    try {
+      window.localStorage.setItem('timecoach_ui_density_v1', mode);
+    } catch {
+      // yoksay
+    }
+  };
+
+  const hydrateUiDensity = (mode: 'sade' | 'detayli') => {
+    setUiDensityState(mode);
+  };
   const [gridOpacity, setGridOpacity] = useState<number>(() => {
     try {
       const saved = window.localStorage.getItem('timecoach_grid_opacity');
@@ -207,6 +224,8 @@ export function ThemeA11yProvider({ children }: { children: ReactNode }) {
         setColorblindSafe,
         uiDensity,
         setUiDensity,
+        hydrateUiDensity,
+        uiDensityChangeSeq,
       }}
     >
       {children}

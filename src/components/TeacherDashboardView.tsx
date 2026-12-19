@@ -979,6 +979,7 @@ export function TeacherDashboardView({
             students={uniqueStudents}
             classGroups={classGroups}
             studentDetailsById={studentDetailsById}
+            onFetchStudentDetail={onFetchStudentDetail}
           />
           <WeeklyDigestNewsletterCard
             userKey={profile.uid}
@@ -1344,21 +1345,50 @@ export function TeacherDashboardView({
         <div className="space-y-6">
           <CrossSubjectExamClashRadar teacherUid={profile.uid} />
           {classGroups.length > 0 && (
-            <TeacherClassPulsePanel classKey={`class_${classGroups[0].grupId}`} />
-          )}
-          {classGroups.length > 0 && (
-            <TeamFocusMarathonCard
-              scopeKey={`class_${classGroups[0].grupId}`}
-              teamName={classGroups.length > 1 ? `${classGroups.length} Sınıf Ortak` : classGroups[0].grupAdi}
-              completedMinutes={classGroups.reduce((sum, g) => {
-                const stat = reconciledStats?.sinifBazliIstatistikler?.[g.grupId];
-                const memberCount = (g.uyeler ?? []).length;
-                if (memberCount === 0) return sum;
-                return sum + Math.round((stat?.ortalamaHaftalikOdakDk ?? 0) * memberCount);
-              }, 0)}
-              canEditGoal
+            <TeacherClassPulsePanel
+              classKey={`class_${
+                selectedGroupId !== 'all' &&
+                classGroups.some((g) => g.grupId === selectedGroupId)
+                  ? selectedGroupId
+                  : classGroups[0].grupId
+              }`}
             />
           )}
+          {classGroups.length > 0 && (() => {
+            const activeClassGroup =
+              selectedGroupId !== 'all'
+                ? classGroups.find((g) => g.grupId === selectedGroupId) ?? classGroups[0]
+                : null;
+            const marathonScopeGroup = activeClassGroup ?? classGroups[0];
+            const marathonMinutes = activeClassGroup
+              ? (() => {
+                  const stat = reconciledStats?.sinifBazliIstatistikler?.[activeClassGroup.grupId];
+                  const memberCount = (activeClassGroup.uyeler ?? []).length;
+                  return memberCount === 0
+                    ? 0
+                    : Math.round((stat?.ortalamaHaftalikOdakDk ?? 0) * memberCount);
+                })()
+              : classGroups.reduce((sum, g) => {
+                  const stat = reconciledStats?.sinifBazliIstatistikler?.[g.grupId];
+                  const memberCount = (g.uyeler ?? []).length;
+                  if (memberCount === 0) return sum;
+                  return sum + Math.round((stat?.ortalamaHaftalikOdakDk ?? 0) * memberCount);
+                }, 0);
+            return (
+              <TeamFocusMarathonCard
+                scopeKey={`class_${marathonScopeGroup.grupId}`}
+                teamName={
+                  activeClassGroup
+                    ? activeClassGroup.grupAdi
+                    : classGroups.length > 1
+                      ? `${classGroups.length} Sınıf Ortak`
+                      : classGroups[0].grupAdi
+                }
+                completedMinutes={marathonMinutes}
+                canEditGoal
+              />
+            );
+          })()}
         </div>
       )}
 

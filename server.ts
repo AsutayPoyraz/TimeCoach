@@ -944,6 +944,114 @@ async function startServer() {
     }
   });
 
+  // Haftalık Anonim Sınıf Nabzı (öğrenci üye kimliği saklanmadan öğretmen grubunun nabız havuzuna eklenir)
+  const PULSE_WEEK_KEY_RE = /^\d{4}-W\d{2}$/;
+  const currentIsoWeekKeyServer = () => {
+    const d = new Date();
+    const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+    const dayNum = utc.getUTCDay() || 7;
+    utc.setUTCDate(utc.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil(((utc.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+    return `${utc.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+  };
+
+  app.get('/api/class-pulse/:grupId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const grupId = Number(req.params.grupId);
+      if (!Number.isInteger(grupId) || grupId <= 0) {
+        res.status(400).json({ error: 'Geçersiz sınıf kimliği.' });
+        return;
+      }
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogretmen'], res)) return;
+      const groups = await listClassGroupsForUser(user.id, user.rol as UserRole);
+      const match = groups.find((g) => g.grupId === grupId && g.ogretmenUserId === user.id);
+      if (!match) {
+        res.status(404).json({ error: 'Sınıf grubu bulunamadı veya erişim yetkiniz yok.' });
+        return;
+      }
+      const classKey = `class_${grupId}`;
+      const state = await getPowerSuiteStateDb(match.ogretmenUserId, 'class_pulse_polls');
+      const allEntries = Array.isArray(state.data) ? state.data : [];
+      const entries = allEntries
+        .filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item && typeof item === 'object' && (item as Record<string, unknown>).classKey === classKey)
+        )
+        .map((item) => ({
+          id: String(item.id ?? ''),
+          weekKey: String(item.weekKey ?? ''),
+          classKey,
+          understanding: Number(item.understanding ?? 3),
+          workload: Number(item.workload ?? 3),
+          stress: Number(item.stress ?? 3),
+          comment: typeof item.comment === 'string' && item.comment.trim() ? item.comment.trim().slice(0, 240) : undefined,
+          createdAt: String(item.createdAt ?? ''),
+        }));
+      res.json({ grupId, classKey, entries });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Sınıf nabız verileri alınamadı.'),
+      });
+    }
+  });
+
+  app.post('/api/class-pulse/:grupId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const grupId = Number(req.params.grupId);
+      if (!Number.isInteger(grupId) || grupId <= 0) {
+        res.status(400).json({ error: 'Geçersiz sınıf kimliği.' });
+        return;
+      }
+      const user = await getOrCreateUser(req.user!.uid, req.user!.email ?? 'user@timecoach.app');
+      if (!enforceRole(user.rol, ['ogrenci'], res)) return;
+      const groups = await listClassGroupsForUser(user.id, user.rol as UserRole);
+      const match = groups.find((g) => g.grupId === grupId);
+      if (!match) {
+        res.status(404).json({ error: 'Bu sınıf grubunun üyesi değilsiniz.' });
+        return;
+      }
+      const clamp15 = (raw: unknown) => {
+        const num = Number(raw);
+        if (!Number.isFinite(num)) return null;
+        return Math.max(1, Math.min(5, Math.round(num)));
+      };
+      const understanding = clamp15(req.body?.understanding);
+      const workload = clamp15(req.body?.workload);
+      const stress = clamp15(req.body?.stress);
+      if (understanding === null || workload === null || stress === null) {
+        res.status(400).json({ error: 'Lütfen 1 ile 5 arasında geçerli puanlar seçin.' });
+        return;
+      }
+      const rawWeek = typeof req.body?.weekKey === 'string' ? req.body.weekKey.trim() : '';
+      const weekKey = PULSE_WEEK_KEY_RE.test(rawWeek) ? rawWeek : currentIsoWeekKeyServer();
+      const rawComment = typeof req.body?.comment === 'string' ? req.body.comment : '';
+      const cleanComment = rawComment.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 240);
+      const classKey = `class_${grupId}`;
+      const existing = await getPowerSuiteStateDb(match.ogretmenUserId, 'class_pulse_polls');
+      const current = Array.isArray(existing.data) ? existing.data : [];
+      // Anonimlik gereği kullanıcı kimliği, e-posta veya ad-soyad kesinlikle saklanmaz.
+      const entry = {
+        id: `pulse-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        weekKey,
+        classKey,
+        understanding,
+        workload,
+        stress,
+        comment: cleanComment || undefined,
+        createdAt: new Date().toISOString(),
+      };
+      const next = [...current, entry].slice(-200);
+      await upsertPowerSuiteStateDb(match.ogretmenUserId, 'class_pulse_polls', next);
+      res.status(201).json({ ok: true, weekKey });
+    } catch (error) {
+      res.status(500).json({
+        error: sanitizePublicErrorMessage(error, 'Anonim sınıf nabzı kaydedilemedi.'),
+      });
+    }
+  });
+
   // Veli–Öğretmen 15 dk Randevu & Müsaitlik Slotları (Çoklu Cihaz)
   app.get('/api/appointments/availability', requireAuth, async (req: AuthRequest, res) => {
     try {

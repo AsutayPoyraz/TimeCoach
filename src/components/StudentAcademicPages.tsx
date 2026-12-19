@@ -240,7 +240,15 @@ export function StudentExamsPage({
               }
             />
             <QuestionPaceTimerCard userUid={profile.uid} />
-            <RealTimeFullExamSimulatorCard defaultExam={profile.hedefSinav} />
+            <RealTimeFullExamSimulatorCard
+              defaultExam={profile.hedefSinav}
+              onFinished={async ({ examType, elapsedMinutes, label }) => {
+                await onBoostSubjectBlock(`${examType} Genel`, {
+                  konuNotu: `${label} (${elapsedMinutes} dk simülasyon)`,
+                  sureDk: Math.max(15, Math.min(240, elapsedMinutes)),
+                });
+              }}
+            />
             <ExamPacingPlannerCard userUid={profile.uid} examType={profile.hedefSinav} />
           </div>
         )}

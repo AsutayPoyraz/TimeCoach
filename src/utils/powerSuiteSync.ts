@@ -127,6 +127,75 @@ export async function saveSharedTeamGoalHours(
   }
 }
 
+function parseClassGroupIdFromKey(classKey: string): number | null {
+  const m = /^class_(\d+)$/.exec(String(classKey ?? '').trim());
+  if (!m) return null;
+  const id = Number(m[1]);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+export async function fetchClassPulseEntries<T>(
+  classKey: string,
+  localKey: string
+): Promise<T[]> {
+  const localVal = readPowerJson<T[]>(localKey, []);
+  const grupId = parseClassGroupIdFromKey(classKey);
+  const headers = await getAuthHeaders();
+  if (!headers || !grupId) {
+    return Array.isArray(localVal) ? localVal : [];
+  }
+  try {
+    const res = await fetch(`/api/class-pulse/${encodeURIComponent(String(grupId))}`, {
+      method: 'GET',
+      headers,
+    });
+    if (!res.ok) return Array.isArray(localVal) ? localVal : [];
+    const json = (await res.json()) as { entries?: T[] };
+    if (Array.isArray(json.entries)) {
+      writePowerJson(localKey, json.entries);
+      return json.entries;
+    }
+    return Array.isArray(localVal) ? localVal : [];
+  } catch {
+    return Array.isArray(localVal) ? localVal : [];
+  }
+}
+
+export async function submitAnonymousClassPulse<T>(
+  classKey: string,
+  localKey: string,
+  entry: T & { understanding: number; workload: number; stress: number; comment?: string; weekKey: string }
+): Promise<{ ok: boolean; error?: string }> {
+  const grupId = parseClassGroupIdFromKey(classKey);
+  const headers = await getAuthHeaders();
+  if (!headers || !grupId) {
+    const existing = readPowerJson<T[]>(localKey, []);
+    const next = [...(Array.isArray(existing) ? existing : []), entry].slice(-200);
+    writePowerJson(localKey, next);
+    return { ok: true };
+  }
+  try {
+    const res = await fetch(`/api/class-pulse/${encodeURIComponent(String(grupId))}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        understanding: entry.understanding,
+        workload: entry.workload,
+        stress: entry.stress,
+        comment: entry.comment,
+        weekKey: entry.weekKey,
+      }),
+    });
+    if (!res.ok) {
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      return { ok: false, error: json.error || 'Anonim yanıt sunucuya kaydedilemedi.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Sunucuya ulaşılamadığı için yanıt gönderilemedi.' };
+  }
+}
+
 export async function savePowerSuiteScope<T>(
   scope: PowerSuiteScope,
   localKey: string,

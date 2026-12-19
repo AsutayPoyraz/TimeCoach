@@ -24,24 +24,25 @@ import { GlassActionButton, GlassSegmentedControl } from './GlassMotionControls'
 // ===========================================================================
 
 export function UiDensityPreferenceCard({ userKey }: { userKey: string }) {
-  const { uiDensity, setUiDensity } = useThemeA11y();
+  const { uiDensity, setUiDensity, hydrateUiDensity, uiDensityChangeSeq } = useThemeA11y();
   const storageKey = `timecoach_ui_density_v1_${userKey}`;
 
   useEffect(() => {
+    if (uiDensityChangeSeq > 0) return;
     let active = true;
     void fetchPowerSuiteScopeResult<'sade' | 'detayli'>(
       'ui_density',
       storageKey,
       uiDensity
     ).then((res) => {
-      if (active && (res.data === 'sade' || res.data === 'detayli')) {
-        setUiDensity(res.data);
+      if (active && res.found && (res.data === 'sade' || res.data === 'detayli')) {
+        hydrateUiDensity(res.data);
       }
     });
     return () => {
       active = false;
     };
-  }, [storageKey]);
+  }, [storageKey, uiDensityChangeSeq]);
 
   const handleChange = (mode: 'sade' | 'detayli') => {
     setUiDensity(mode);
@@ -108,13 +109,15 @@ export function WeeklyDigestNewsletterCard({
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    setPrefs(readPowerJson<WeeklyDigestPrefs>(storageKey, DEFAULT_WEEKLY_DIGEST_PREFS));
+    setNotice(null);
     let active = true;
     void fetchPowerSuiteScopeResult<WeeklyDigestPrefs>(
       'weekly_digest_prefs',
       storageKey,
       DEFAULT_WEEKLY_DIGEST_PREFS
     ).then((res) => {
-      if (active && res.data && typeof res.data === 'object') {
+      if (active && res.found && res.data && typeof res.data === 'object') {
         setPrefs({
           sundayReminderEnabled: res.data.sundayReminderEnabled !== false,
           lastViewedWeekKey: res.data.lastViewedWeekKey ?? null,

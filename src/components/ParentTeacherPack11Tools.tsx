@@ -25,6 +25,7 @@ import type {
 import { toYmdLocal } from '../utils/academicFeatures';
 import { readPowerJson, writePowerJson } from '../utils/powerSuite';
 import {
+  fetchClassPulseEntries,
   fetchPowerSuiteScopeResult,
   savePowerSuiteScope,
 } from '../utils/powerSuiteSync';
@@ -55,6 +56,11 @@ export function ParentSituationGuideCard({ userKey }: { userKey: string }) {
     readPowerJson<Record<string, string>>(noteKey, {})
   );
   const [savedNotice, setSavedNotice] = useState(false);
+
+  useEffect(() => {
+    setNotes(readPowerJson<Record<string, string>>(noteKey, {}));
+    setSavedNotice(false);
+  }, [noteKey]);
 
   const scenario =
     PARENT_SITUATION_SCENARIOS.find((s) => s.id === selectedId) ??
@@ -186,13 +192,15 @@ export function UnifiedTeacherMeetingsCard({ userKey }: { userKey: string }) {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    setMeetings(readPowerJson<MultiBranchMeetingItem[]>(storageKey, []));
+    setNotice(null);
     let active = true;
     void fetchPowerSuiteScopeResult<MultiBranchMeetingItem[]>(
       'teacher_meetings',
       storageKey,
       []
     ).then((res) => {
-      if (active && Array.isArray(res.data)) setMeetings(res.data);
+      if (active && res.found && Array.isArray(res.data)) setMeetings(res.data);
     });
     return () => {
       active = false;
@@ -390,15 +398,19 @@ export function IndividualStudentMeetingCardSection({
   students,
   classGroups,
   studentDetailsById,
+  onFetchStudentDetail,
 }: {
   students: Array<{ userId: number; adSoyad: string }>;
   classGroups: ClassGroupSummary[];
   studentDetailsById: Record<number, TeacherStudentDetail | null | undefined>;
+  onFetchStudentDetail?: (ogrenciUserId: number) => Promise<TeacherStudentDetail | null>;
 }) {
   const [selectedStudentId, setSelectedStudentId] = useState<string>(() =>
     students[0] ? String(students[0].userId) : ''
   );
   const [teacherNote, setTeacherNote] = useState('');
+  const [printing, setPrinting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (students.length === 0) return null;
 
@@ -408,8 +420,19 @@ export function IndividualStudentMeetingCardSection({
     classGroups.find((g) => (g.uyeler ?? []).some((u) => u.userId === currentStudent.userId))
       ?.grupAdi ?? 'Sınıf';
 
-  const handlePrint = () => {
-    const detail = studentDetailsById[currentStudent.userId] ?? null;
+  const handlePrint = async () => {
+    setErrorMsg(null);
+    let detail = studentDetailsById[currentStudent.userId] ?? null;
+    if (!detail && onFetchStudentDetail) {
+      setPrinting(true);
+      try {
+        detail = await onFetchStudentDetail(currentStudent.userId);
+      } catch {
+        setErrorMsg('Öğrenci detayları şu an alınamadı; mevcut özetle tekrar deneyin.');
+      } finally {
+        setPrinting(false);
+      }
+    }
     const payload = buildIndividualStudentMeetingPayload({
       studentName: currentStudent.adSoyad,
       className: groupName,
@@ -459,11 +482,22 @@ export function IndividualStudentMeetingCardSection({
             className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-900 dark:border-[#252d3d] dark:bg-[#07090d] dark:text-white"
           />
         </label>
-        <GlassActionButton type="button" variant="primary" size="xs" onClick={handlePrint}>
+        <GlassActionButton
+          type="button"
+          variant="primary"
+          size="xs"
+          disabled={printing}
+          onClick={() => void handlePrint()}
+        >
           <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-          Kartı Yazdır
+          {printing ? 'Hazırlanıyor...' : 'Kartı Yazdır'}
         </GlassActionButton>
       </div>
+      {errorMsg && (
+        <p role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+          {errorMsg}
+        </p>
+      )}
     </section>
   );
 }
@@ -480,18 +514,15 @@ export function TeacherClassPulsePanel({ classKey }: { classKey: string }) {
   );
 
   useEffect(() => {
+    setEntries(readPowerJson<AnonymousPulseEntry[]>(storageKey, []));
     let active = true;
-    void fetchPowerSuiteScopeResult<AnonymousPulseEntry[]>(
-      'class_pulse_polls',
-      storageKey,
-      []
-    ).then((res) => {
-      if (active && Array.isArray(res.data)) setEntries(res.data);
+    void fetchClassPulseEntries<AnonymousPulseEntry>(classKey, storageKey).then((list) => {
+      if (active && Array.isArray(list)) setEntries(list);
     });
     return () => {
       active = false;
     };
-  }, [storageKey]);
+  }, [classKey, storageKey]);
 
   const agg = useMemo(() => aggregateClassPulse(entries, weekKey), [entries, weekKey]);
 
@@ -615,6 +646,7 @@ export function RecurringHomeworkTemplateCard({
   const [shiftDays, setShiftDays] = useState(2);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [noticeTone, setNoticeTone] = useState<'success' | 'error'>('success');
 
   useEffect(() => {
     if (!selectedGroupId && classGroups[0]?.grupId) {
@@ -623,13 +655,16 @@ export function RecurringHomeworkTemplateCard({
   }, [classGroups, selectedGroupId]);
 
   useEffect(() => {
+    setTemplates(
+      readPowerJson<RecurringHomeworkTemplate[]>(storageKey, DEFAULT_HOMEWORK_TEMPLATES)
+    );
     let active = true;
     void fetchPowerSuiteScopeResult<RecurringHomeworkTemplate[]>(
       'homework_templates',
       storageKey,
       DEFAULT_HOMEWORK_TEMPLATES
     ).then((res) => {
-      if (active && Array.isArray(res.data) && res.data.length > 0) {
+      if (active && res.found && Array.isArray(res.data) && res.data.length > 0) {
         setTemplates(res.data);
       }
     });
@@ -658,25 +693,44 @@ export function RecurringHomeworkTemplateCard({
         aciklama: tpl.description,
         sonTarih: due,
       });
+      setNoticeTone('success');
       setNotice(`“${tpl.title}” şablonu ${activeGroup.grupAdi} sınıfına (${due}) atandı.`);
+    } catch (err) {
+      setNoticeTone('error');
+      setNotice(
+        err instanceof Error && err.message
+          ? `Şablon atanamadı: ${err.message}`
+          : 'Şablon atanırken bir hata oluştu. Lütfen tekrar deneyin.'
+      );
     } finally {
       setBusy(false);
     }
   };
 
   const handleBulkShift = async () => {
-    if (!activeGroup || !onUpdateAssignment || !shiftDays) return;
+    if (!activeGroup || !onUpdateAssignment) return;
+    const rawDays = Number(shiftDays);
+    if (!Number.isFinite(rawDays) || Math.round(rawDays) === 0) {
+      setNoticeTone('error');
+      setNotice('Lütfen 0 dışında geçerli bir gün sayısı girin (-30 ile +30 arası).');
+      return;
+    }
+    const clampedDays = Math.max(-30, Math.min(30, Math.round(rawDays)));
+    if (clampedDays !== shiftDays) {
+      setShiftDays(clampedDays);
+    }
     const targets = (activeGroup.assignments ?? []).filter((o) => Boolean(o.sonTarih));
     if (targets.length === 0) {
+      setNoticeTone('success');
       setNotice('Bu sınıfta son tarihi olan ödev bulunamadı.');
       return;
     }
     setBusy(true);
     setNotice(null);
+    let updated = 0;
     try {
-      let updated = 0;
       for (const odev of targets) {
-        const nextDate = shiftDateYmdByDays(String(odev.sonTarih), shiftDays);
+        const nextDate = shiftDateYmdByDays(String(odev.sonTarih), clampedDays);
         await onUpdateAssignment({
           odevId: odev.odevId,
           baslik: odev.baslik,
@@ -685,8 +739,16 @@ export function RecurringHomeworkTemplateCard({
         });
         updated += 1;
       }
+      setNoticeTone('success');
       setNotice(
-        `${updated} ödevin son tarihi ${shiftDays > 0 ? `+${shiftDays}` : shiftDays} gün kaydırıldı.`
+        `${updated} ödevin son tarihi ${clampedDays > 0 ? `+${clampedDays}` : clampedDays} gün kaydırıldı.`
+      );
+    } catch {
+      setNoticeTone('error');
+      setNotice(
+        updated > 0
+          ? `${updated}/${targets.length} ödev kaydırıldı; kalanlar güncellenemedi. Lütfen tekrar deneyin.`
+          : 'Ödev tarihleri güncellenemedi. Lütfen bağlantınızı kontrol edip tekrar deneyin.'
       );
     } finally {
       setBusy(false);
@@ -831,7 +893,14 @@ export function RecurringHomeworkTemplateCard({
       )}
 
       {notice && (
-        <p role="status" className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+        <p
+          role={noticeTone === 'error' ? 'alert' : 'status'}
+          className={`text-xs font-semibold ${
+            noticeTone === 'error'
+              ? 'text-rose-700 dark:text-rose-300'
+              : 'text-emerald-700 dark:text-emerald-300'
+          }`}
+        >
           {notice}
         </p>
       )}

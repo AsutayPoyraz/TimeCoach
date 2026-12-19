@@ -217,3 +217,58 @@ test('buildIndividualStudentMeetingPayload and weekly digest HTML are XSS-safe',
   assert.ok(html.includes('&lt;b&gt;Deniz&lt;/b&gt;'));
   assert.ok(html.includes('78.5'));
 });
+
+test('runGlobalStudySearch safely handles invalid block dates without NaN', () => {
+  const hits = runGlobalStudySearch({
+    query: 'Fizik',
+    blocks: [
+      {
+        blockId: 99,
+        userId: 1,
+        dersAdi: 'Fizik',
+        konuNotu: 'Kuvvet',
+        baslangicZamani: 'invalid-date',
+        sureDk: 40,
+        molaDk: 10,
+        durum: 'bekliyor',
+        kaynak: 'manuel',
+      },
+    ],
+    mistakeCards: [],
+    tagStore: { availableTags: [], blockTags: {}, mistakeTags: {} },
+  });
+  assert.equal(hits.length, 1);
+  assert.ok(!hits[0].subtitle.includes('NaN'));
+  assert.ok(hits[0].subtitle.includes('Tarih yok'));
+});
+
+test('buildMeetingsIcsContent handles single-digit hours cleanly and skips invalid times', () => {
+  const ics = buildMeetingsIcsContent([
+    {
+      id: 'm-single-hour',
+      branch: 'Matematik',
+      teacherName: 'Zeynep Hoca',
+      date: '2026-12-24',
+      time: '9:05',
+      topic: 'Sabah görüşmesi',
+      actionItems: '',
+      status: 'planlandi',
+      createdAt: '2026-12-19T00:00:00.000Z',
+    },
+    {
+      id: 'm-invalid-time',
+      branch: 'Kimya',
+      teacherName: 'Hatalı Saat',
+      date: '2026-12-24',
+      time: '25:99',
+      topic: 'Atlanmalı',
+      actionItems: '',
+      status: 'planlandi',
+      createdAt: '2026-12-19T00:00:00.000Z',
+    },
+  ]);
+  assert.ok(ics.includes('Zeynep Hoca'));
+  assert.ok(!ics.includes('NaN'));
+  assert.ok(!ics.includes('Hatalı Saat'));
+});
+
