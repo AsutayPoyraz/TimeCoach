@@ -3,6 +3,7 @@
 // B3 (NVIDIA dinamik model seçimi & Önerilir rozeti), B4 (EVREN API desteği), B5 (Kurulum Sihirbazı).
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { QrInviteButton } from './ParentTeacherExpansionTools';
 import {
   AlertTriangle,
   BookOpen,
@@ -680,10 +681,13 @@ export function ProfileSetupView({
                   {parentInvite.davetKodu}
                 </p>
               </div>
-              <p className="font-mono-tabular text-xs text-sky-900 dark:text-sky-200">
-                Son geçerlilik:{' '}
-                {formatTime24h(parentInvite.kodSonGecerlilik)}
-              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <QrInviteButton kind="parent" code={parentInvite.davetKodu} label="QR Göster" />
+                <p className="font-mono-tabular text-xs text-sky-900 dark:text-sky-200">
+                  Son geçerlilik:{' '}
+                  {formatTime24h(parentInvite.kodSonGecerlilik)}
+                </p>
+              </div>
             </div>
           )}
 

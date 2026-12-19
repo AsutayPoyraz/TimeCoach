@@ -20,7 +20,13 @@ export type PowerSuiteScope =
   | 'remedial_impacts'
   | 'teacher_availability'
   | 'team_goals'
-  | 'push_subscriptions';
+  | 'push_subscriptions'
+  | 'school_grades'
+  | 'reading_history'
+  | 'concept_maps'
+  | 'buddy_commitments'
+  | 'weekend_rhythm'
+  | 'confidence_polls';
 
 export async function getPowerSuiteAuthHeaders(): Promise<Record<string, string> | null> {
   if (!supabase) return null;

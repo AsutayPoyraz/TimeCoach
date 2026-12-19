@@ -42,6 +42,8 @@ import { formatTime24h } from '../utils/timeFormat';
 import { ContractRewardBar } from './ContractRewardBar';
 import { GlassActionButton, GlassInteractiveButton } from './GlassMotionControls';
 import { TeamFocusMarathonCard } from './AdvancedSuiteTools';
+import { QrInviteButton } from './ParentTeacherExpansionTools';
+import { StudyBuddyCard } from './StudentExpansionTools';
 
 interface RoomPresencePeer {
   userId: number;
@@ -563,16 +565,21 @@ export function FocusRoomsView({
                       {activeRoom.davetKodu}
                     </p>
                   </div>
-                  <GlassActionButton
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => copyInviteCode(activeRoom.davetKodu)}
-                  >
-                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                    {copiedCode === activeRoom.davetKodu ? 'Kopyalandı' : 'Kopyala'}
-                  </GlassActionButton>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <QrInviteButton kind="room" code={activeRoom.davetKodu} />
+                    <GlassActionButton
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => copyInviteCode(activeRoom.davetKodu)}
+                    >
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      {copiedCode === activeRoom.davetKodu ? 'Kopyalandı' : 'Kopyala'}
+                    </GlassActionButton>
+                  </div>
                 </div>
+
+                <StudyBuddyCard userUid={String(activeRoom.odaId)} />
 
                 <TeamFocusMarathonCard
                   scopeKey={`room_${activeRoom.odaId}`}

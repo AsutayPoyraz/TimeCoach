@@ -58,6 +58,10 @@ import { buildParentTimeOfDayDistractionAnalysis } from '../utils/coachingSuite2
 import { HomePeaceBoundaryCard, ParentWeeklyMirrorCard } from './FamilyAndTeacherExtras';
 import { MonthlyPortfolioCard } from './MonthlyPortfolioCard';
 import { WebPushSettingsCard } from './AdvancedSuiteTools';
+import {
+  SchoolVsTrialCorrelationCard,
+  WeekendRhythmCard,
+} from './ParentTeacherExpansionTools';
 import { resolveEffectiveWeeklyGoal } from '../utils/crossRoleSync';
 import {
   buildParentPrintableReportHtml,
@@ -756,6 +760,25 @@ export function ParentDashboardView({
                 key={String(activeStudent.ogrenciUserId)}
                 studentKey={String(activeStudent.ogrenciUserId)}
                 studentName={activeStudent.adSoyad}
+              />
+              <WeekendRhythmCard studentKey={String(activeStudent.ogrenciUserId)} />
+              <SchoolVsTrialCorrelationCard
+                studentUid={String(activeStudent.ogrenciUserId)}
+                exams={
+                  activeStudent.sonDenemeOzeti
+                    ? [
+                        {
+                          id: 'parent-latest-exam',
+                          sinavAdi: activeStudent.sonDenemeOzeti.sinavAdi,
+                          sinavTipi: activeStudent.sonDenemeOzeti.sinavTipi,
+                          tarih: activeStudent.sonDenemeOzeti.tarih,
+                          dersSonuclari: [],
+                          toplamNet: activeStudent.sonDenemeOzeti.toplamNet,
+                          createdAt: activeStudent.sonDenemeOzeti.tarih,
+                        },
+                      ]
+                    : []
+                }
               />
               <ParentWeeklyMirrorCard parentUid={profile.uid} />
               <MonthlyPortfolioCard

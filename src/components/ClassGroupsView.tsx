@@ -3,6 +3,7 @@
 // öğrenci kodla katılıp metin/fotoğraf/PDF cevap yükler; öğretmen değerlendirip not ve geri bildirim verir.
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { QrInviteButton } from './ParentTeacherExpansionTools';
 import {
   Activity,
   BookCheck,
@@ -2306,6 +2307,7 @@ export function ClassGroupsView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <QrInviteButton kind="class" code={grp.davetKodu} />
                   <GlassActionButton
                     type="button"
                     variant="secondary"

@@ -48,6 +48,10 @@ import { ClassGroupsView } from './ClassGroupsView';
 import { ClassMasteryHeatmap, type RemedialOpenTarget } from './ClassMasteryHeatmap';
 import { CrossSubjectExamClashRadar } from './FamilyAndTeacherExtras';
 import { TeamFocusMarathonCard } from './AdvancedSuiteTools';
+import {
+  BatchParentMeetingCard,
+  ConfidencePollCard,
+} from './ParentTeacherExpansionTools';
 import { ExitTicketModal } from './ExitTicketModal';
 import { KvkkRightsPanel } from './KvkkRightsPanel';
 import { RemedialPackageBuilderModal } from './RemedialPackageBuilderModal';
@@ -906,6 +910,11 @@ export function TeacherDashboardView({
             studentDetailsById={studentDetailsById}
             stats={stats}
           />
+          <BatchParentMeetingCard
+            classGroups={classGroups}
+            studentDetailsById={studentDetailsById}
+          />
+          <ConfidencePollCard teacherUid={profile.uid} />
           <ExamBlueprintPanel teacherUid={profile.uid} />
         </div>
       )}

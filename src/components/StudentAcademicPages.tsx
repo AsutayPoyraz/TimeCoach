@@ -38,6 +38,14 @@ import {
   TargetScoreRoadmapCard,
   VideoResourcesPanel,
 } from './AdvancedSuiteTools';
+import {
+  ConceptMapCanvasCard,
+  ExamResultCardScannerCard,
+  MistakeLeakTrendCard,
+  ObpPlacementCalculatorCard,
+  ReadingSpeedTrainerCard,
+  SchoolGradesTrackerCard,
+} from './StudentExpansionTools';
 
 interface StudentExamsPageProps {
   profile: UserProfile;
@@ -121,11 +129,28 @@ export function StudentExamsPage({
               onBoostSubjectBlock={onBoostSubjectBlock}
               onUpdateCurriculumStatus={onUpdateCurriculumStatus}
             />
+            <ExamResultCardScannerCard
+              defaultExamType={
+                profile.hedefSinav.toUpperCase().includes('LGS')
+                  ? 'LGS'
+                  : profile.hedefSinav.toUpperCase().includes('AYT') &&
+                    !profile.hedefSinav.toUpperCase().includes('TYT')
+                  ? 'AYT'
+                  : 'TYT'
+              }
+              onImportToExams={onAddTrialExam}
+            />
+            <ObpPlacementCalculatorCard
+              userUid={profile.uid}
+              targetExam={profile.hedefSinav}
+              exams={academicState.trialExams}
+            />
             <TargetScoreRoadmapCard
               targetExam={profile.hedefSinav}
               hedefNet={academicState.hedefNet ?? null}
               exams={academicState.trialExams}
             />
+            <MistakeLeakTrendCard cards={academicState.mistakeCards} />
             <SolutionOrderStrategyCard exams={academicState.trialExams} />
             <ExamMorningBioPlanCard targetExam={profile.hedefSinav} />
           </div>
@@ -298,6 +323,7 @@ export function StudentReviewPage({
                 targetExam={profile.hedefSinav}
                 cards={academicState.mistakeCards}
               />
+              <MistakeLeakTrendCard cards={academicState.mistakeCards} />
             </div>
           ) : subTab === 'curriculum' ? (
             <div className="space-y-6">
@@ -345,14 +371,19 @@ export function StudentReviewPage({
                     : undefined
                 }
               />
+              <SchoolGradesTrackerCard userUid={profile.uid} />
+              <ReadingSpeedTrainerCard userUid={profile.uid} />
               <VideoResourcesPanel userUid={profile.uid} />
             </div>
           ) : (
-            <FormulaSheetPanel
-              userUid={profile.uid}
-              studentName={profile.adSoyad}
-              mistakeCards={academicState.mistakeCards}
-            />
+            <div className="space-y-6">
+              <FormulaSheetPanel
+                userUid={profile.uid}
+                studentName={profile.adSoyad}
+                mistakeCards={academicState.mistakeCards}
+              />
+              <ConceptMapCanvasCard userUid={profile.uid} />
+            </div>
           )}
         </GlassPanelTransition>
     </div>
