@@ -46,6 +46,11 @@ const FocusRoomsView = lazy(() =>
 const ClassGroupsView = lazy(() =>
   import('./components/ClassGroupsView').then((m) => ({ default: m.ClassGroupsView }))
 );
+const SmartOnboardingWizardModal = lazy(() =>
+  import('./components/SmartOnboardingWizardModal').then((m) => ({
+    default: m.SmartOnboardingWizardModal,
+  }))
+);
 import { ThemeA11yControls } from './components/ThemeA11yControls';
 import { NotificationCenterBell } from './components/NotificationCenterBell';
 import {
@@ -94,6 +99,7 @@ import {
   formatTeacherGoalProposalMessageBody,
 } from './utils/jointGoalReport';
 import { canAccessCapability } from './utils/security';
+import { shouldAutoPromptOnboarding } from './utils/onboardingWizard';
 import type { StudyBlock } from './types/timecoach';
 
 export default function App() {
@@ -241,7 +247,7 @@ function AppContent() {
     defaultAvailability,
   } = useTimeCoach();
 
-  const { canInstall, isOnline, promptInstall } = usePWAInstall();
+  const { canInstall, isInstalled, isIOS, isOnline, promptInstall } = usePWAInstall();
   const {
     isSupported: remindersSupported,
     permission: reminderPermission,
@@ -286,6 +292,25 @@ function AppContent() {
   } | null>(null);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
   const [isFocusRunning, setIsFocusRunning] = useState(false);
+  const [showSmartOnboarding, setShowSmartOnboarding] = useState(false);
+  const hasAutoPromptedOnboardingRef = useRef(false);
+
+  useEffect(() => {
+    if (hasAutoPromptedOnboardingRef.current || !profile) return;
+    const search = typeof window !== 'undefined' ? window.location.search : '';
+    if (
+      shouldAutoPromptOnboarding({
+        authMode,
+        role: profile.rol,
+        uid: profile.uid,
+        blocksCount: blocks.length,
+        search,
+      })
+    ) {
+      hasAutoPromptedOnboardingRef.current = true;
+      setShowSmartOnboarding(true);
+    }
+  }, [authMode, blocks.length, profile]);
 
   const lastSyncedDensitySeqRef = useRef(0);
   useEffect(() => {
@@ -867,6 +892,7 @@ function AppContent() {
         pendingApprovalsCount={pendingApprovalsCount}
         isOnline={isOnline}
         canInstallPwa={canInstall}
+        isIosInstallable={isIOS && !isInstalled && !canInstall}
         onInstallPwa={() => void promptInstall()}
         headerRightSlot={
           <NotificationCenterBell
@@ -1114,6 +1140,7 @@ function AppContent() {
                     autonomyLevel={autonomyLevel}
                     celebratedMilestoneIds={celebratedMilestoneIds}
                     onActivateRestDay={activateRestDayFreeze}
+                    onOpenSmartOnboarding={() => setShowSmartOnboarding(true)}
                   />
                   <CollapsibleToolCard
                     title="Haftalık Özet Bülteni & Yazdırılabilir Özet"
@@ -1354,6 +1381,7 @@ function AppContent() {
                   trialExams={academicState.trialExams}
                   onDeleteBlock={removeStudyBlock}
                   onDeleteTrialExam={deleteTrialExam}
+                  onOpenSmartOnboarding={() => setShowSmartOnboarding(true)}
                 />
               )}
 
@@ -1366,6 +1394,31 @@ function AppContent() {
                 onLoadNvidiaModels={loadNvidiaModels}
                 onSaveConnection={saveAiConnection}
               />
+
+              {profile.rol === 'ogrenci' && (
+                <SmartOnboardingWizardModal
+                  isOpen={showSmartOnboarding}
+                  onClose={() => setShowSmartOnboarding(false)}
+                  profile={profile}
+                  isBusy={isBusy}
+                  onApplyPlan={async (plan) => {
+                    await saveProfileAndGeneratePlan({
+                      adSoyad: profile.adSoyad,
+                      sinifDuzeyi: plan.sinifDuzeyi,
+                      hedefSinav: plan.hedefSinav,
+                      gunlukHedefDk: plan.gunlukHedefDk,
+                      oturumSuresiDk: plan.oturumSuresiDk,
+                      molaSuresiDk: plan.molaSuresiDk,
+                      haftalikMusaitlik: plan.haftalikMusaitlik,
+                      smartBalance: true,
+                    });
+                    updateTargetNet(plan.recommendedNet);
+                    if (plan.starterBlocks.length > 0) {
+                      await bulkAddStudyBlocks(plan.starterBlocks);
+                    }
+                  }}
+                />
+              )}
               </GlassPanelTransition>
             )}
           </Suspense>

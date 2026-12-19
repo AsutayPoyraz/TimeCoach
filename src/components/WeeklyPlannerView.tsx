@@ -209,6 +209,7 @@ interface WeeklyPlannerViewProps {
   autonomyLevel?: ParentAutonomyLevel;
   celebratedMilestoneIds?: string[];
   onActivateRestDay?: (reason?: string) => Promise<void>;
+  onOpenSmartOnboarding?: () => void;
 }
 
 type FilterMode = 'today' | 'week';
@@ -266,6 +267,7 @@ export function WeeklyPlannerView({
   autonomyLevel = 'rehberli',
   celebratedMilestoneIds = [],
   onActivateRestDay,
+  onOpenSmartOnboarding,
 }: WeeklyPlannerViewProps) {
   const reduceMotion = useReducedMotionPref();
   const initialAvail = profile.haftalikMusaitlik ?? DEFAULT_AVAILABILITY;
@@ -1593,6 +1595,18 @@ export function WeeklyPlannerView({
             <ScanLine className="h-4 w-4" aria-hidden="true" />
             Takvim Tara (PDF/Foto)
           </GlassActionButton>
+
+          {onOpenSmartOnboarding && (
+            <GlassActionButton
+              variant="sky"
+              size="md"
+              data-testid="open-smart-onboarding-btn"
+              onClick={onOpenSmartOnboarding}
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              60 Sn Kurulum
+            </GlassActionButton>
+          )}
 
           <GlassActionButton
             variant="primary"

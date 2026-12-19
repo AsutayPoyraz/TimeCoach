@@ -1685,8 +1685,7 @@ export function MistakeBoxSection({
     }
   };
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
+  const submitCard = (openTwinAfter: boolean) => {
     if (cardLockRef.current || isSubmittingCard) return;
     setFormError(null);
     if (!konu.trim() || !notMetni.trim()) {
@@ -1751,12 +1750,21 @@ export function MistakeBoxSection({
       setPickedFileName('');
       setExtractFeedback(null);
       setShowForm(false);
+
+      if (openTwinAfter && created) {
+        setActiveQuizCard(created);
+      }
     } finally {
       window.setTimeout(() => {
         cardLockRef.current = false;
         setIsSubmittingCard(false);
       }, 150);
     }
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    submitCard(false);
   };
 
   const handleScheduleSafe = async (cardId: string) => {
@@ -1804,10 +1812,11 @@ export function MistakeBoxSection({
           <GlassActionButton
             variant="primary"
             size="md"
+            data-testid="quick-photo-mistake-btn"
             onClick={() => setShowForm((v) => !v)}
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            {showForm ? 'Formu Kapat' : 'Yanlış Soru Ekle'}
+            {showForm ? 'Formu Kapat' : 'Yanlış Soru / Foto Ekle'}
           </GlassActionButton>
         </div>
       </div>
@@ -2038,15 +2047,29 @@ export function MistakeBoxSection({
                 )}
               </div>
 
-              <GlassActionButton
-                type="submit"
-                variant="primary"
-                size="md"
-                disabled={isSubmittingCard}
-              >
-                {isSubmittingCard && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
-                {isSubmittingCard ? 'Kaydediliyor...' : 'Yanlış Kutusuna Kaydet'}
-              </GlassActionButton>
+              <div className="flex flex-wrap items-center gap-2">
+                <GlassActionButton
+                  type="submit"
+                  variant="secondary"
+                  size="md"
+                  disabled={isSubmittingCard}
+                >
+                  {isSubmittingCard && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  {isSubmittingCard ? 'Kaydediliyor...' : 'Yanlış Kutusuna Kaydet'}
+                </GlassActionButton>
+
+                <GlassActionButton
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  data-testid="save-and-twin-quiz-btn"
+                  disabled={isSubmittingCard}
+                  onClick={() => submitCard(true)}
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  Kaydet &amp; İkiz Soru Çöz
+                </GlassActionButton>
+              </div>
             </div>
             {formError && (
               <div

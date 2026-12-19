@@ -6,12 +6,45 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { verifySupabaseAccessToken } from './supabase-admin.ts';
 import { getOrCreateUser } from '../db/users.ts';
 
+export type RoomPresenceStatus = 'focusing' | 'break' | 'ready';
+
+export interface RoomPresencePeer {
+  userId: number;
+  name: string;
+  status: RoomPresenceStatus;
+  updatedAt: number;
+}
+
 interface AuthedSocket extends WebSocket {
   userId?: number;
+  userName?: string;
+  subscribedRooms?: Set<number>;
   isAlive?: boolean;
 }
 
 const userSockets = new Map<number, Set<AuthedSocket>>();
+const roomPresence = new Map<number, Map<number, RoomPresencePeer>>();
+
+function listRoomPeers(odaId: number): RoomPresencePeer[] {
+  const roomMap = roomPresence.get(odaId);
+  if (!roomMap) return [];
+  return Array.from(roomMap.values()).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+}
+
+function broadcastRoomPeers(odaId: number) {
+  const peers = listRoomPeers(odaId);
+  const payload = JSON.stringify({
+    type: 'room:presence_updated',
+    payload: { odaId, peers },
+  });
+  for (const sockSet of userSockets.values()) {
+    for (const sock of sockSet) {
+      if (sock.readyState === 1 && sock.subscribedRooms?.has(odaId)) {
+        sock.send(payload);
+      }
+    }
+  }
+}
 
 export function attachWebSocketHub(
   httpServer: HttpServer,
@@ -63,6 +96,8 @@ export function attachWebSocketHub(
         rol: verified.rol,
       });
       ws.userId = user.id;
+      ws.userName = user.adSoyad;
+      ws.subscribedRooms = new Set<number>();
       ws.isAlive = true;
 
       let set = userSockets.get(user.id);
@@ -76,12 +111,61 @@ export function attachWebSocketHub(
         ws.isAlive = true;
       });
 
+      ws.on('message', (raw) => {
+        try {
+          const parsed = JSON.parse(String(raw)) as {
+            type?: string;
+            odaId?: unknown;
+            status?: unknown;
+          };
+          const odaId = Number(parsed?.odaId);
+          if (!Number.isInteger(odaId) || odaId <= 0 || !ws.userId) return;
+
+          if (parsed.type === 'room:subscribe') {
+            ws.subscribedRooms?.add(odaId);
+            ws.send(
+              JSON.stringify({
+                type: 'room:presence_updated',
+                payload: { odaId, peers: listRoomPeers(odaId) },
+              })
+            );
+          } else if (parsed.type === 'room:presence') {
+            ws.subscribedRooms?.add(odaId);
+            const rawStatus = parsed.status;
+            const status: RoomPresenceStatus =
+              rawStatus === 'focusing' || rawStatus === 'break' ? rawStatus : 'ready';
+            let roomMap = roomPresence.get(odaId);
+            if (!roomMap) {
+              roomMap = new Map();
+              roomPresence.set(odaId, roomMap);
+            }
+            roomMap.set(ws.userId, {
+              userId: ws.userId,
+              name: ws.userName || 'Öğrenci',
+              status,
+              updatedAt: Date.now(),
+            });
+            broadcastRoomPeers(odaId);
+          }
+        } catch {
+          // yoksay
+        }
+      });
+
       ws.on('close', () => {
-        if (ws.userId) {
-          const peers = userSockets.get(ws.userId);
+        const uid = ws.userId;
+        const rooms = ws.subscribedRooms ? Array.from(ws.subscribedRooms) : [];
+        if (uid) {
+          const peers = userSockets.get(uid);
           peers?.delete(ws);
           if (peers && peers.size === 0) {
-            userSockets.delete(ws.userId);
+            userSockets.delete(uid);
+            for (const rId of rooms) {
+              const roomMap = roomPresence.get(rId);
+              if (roomMap?.delete(uid)) {
+                broadcastRoomPeers(rId);
+              }
+            }
           }
         }
       });

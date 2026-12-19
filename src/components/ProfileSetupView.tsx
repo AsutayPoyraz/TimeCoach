@@ -14,6 +14,7 @@ import {
   LogOut,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   UserCheck,
   Wand2,
 } from 'lucide-react';
@@ -86,6 +87,7 @@ interface ProfileSetupViewProps {
   trialExams?: TrialExamRecord[];
   onDeleteBlock?: (blockId: number) => Promise<void>;
   onDeleteTrialExam?: (examId: string) => void;
+  onOpenSmartOnboarding?: () => void;
 }
 
 const PROVIDER_ORDER: AiProviderName[] = ['gemini', 'nvidia', 'groq', 'evren'];
@@ -118,6 +120,7 @@ export function ProfileSetupView({
   trialExams = [],
   onDeleteBlock,
   onDeleteTrialExam,
+  onOpenSmartOnboarding,
 }: ProfileSetupViewProps) {
   const [adSoyad, setAdSoyad] = useState(profile.adSoyad);
   const [sinifDuzeyi, setSinifDuzeyi] = useState(profile.sinifDuzeyi || '11. Sınıf');
@@ -327,15 +330,29 @@ export function ProfileSetupView({
             Profil, AI Bağlantısı ve Günlük Hedefler
           </h1>
         </div>
-        <GlassActionButton
-          type="button"
-          variant="secondary"
-          size="md"
-          onClick={onLogout}
-        >
-          <LogOut className="h-4 w-4" aria-hidden="true" />
-          Çıkış Yap
-        </GlassActionButton>
+        <div className="flex flex-wrap items-center gap-2">
+          {profile.rol === 'ogrenci' && onOpenSmartOnboarding && (
+            <GlassActionButton
+              type="button"
+              variant="sky"
+              size="md"
+              data-testid="profile-smart-onboarding-btn"
+              onClick={onOpenSmartOnboarding}
+            >
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+              60 Sn Akıllı Kurulum
+            </GlassActionButton>
+          )}
+          <GlassActionButton
+            type="button"
+            variant="secondary"
+            size="md"
+            onClick={onLogout}
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            Çıkış Yap
+          </GlassActionButton>
+        </div>
       </div>
 
       {/* Bölüm 1: Çoklu AI Sağlayıcı Bağlantısı (B1-B5) */}

@@ -68,6 +68,39 @@ export function TeacherClassSprintCard({
     void loadSprint();
   }, [loadSprint]);
 
+  useEffect(() => {
+    if (!activeGroup) return;
+    const targetGrupId = activeGroup.grupId;
+    const onWsEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: string; payload?: { grupId?: number; sprint?: ClassTeamSprintState } }>).detail;
+      if (
+        detail?.type === 'class_sprint:updated' &&
+        Number(detail.payload?.grupId) === targetGrupId &&
+        detail.payload?.sprint
+      ) {
+        setSprint(detail.payload.sprint);
+      }
+    };
+    window.addEventListener('timecoach-ws-event', onWsEvent);
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('timecoach_sprint_live');
+        bc.onmessage = (msg) => {
+          if (msg.data?.grupId === targetGrupId && msg.data?.sprint) {
+            setSprint(msg.data.sprint as ClassTeamSprintState);
+          }
+        };
+      }
+    } catch {
+      bc = null;
+    }
+    return () => {
+      window.removeEventListener('timecoach-ws-event', onWsEvent);
+      bc?.close();
+    };
+  }, [activeGroup]);
+
   if (!activeGroup) return null;
 
   const selectedTopic =
@@ -88,6 +121,15 @@ export function TeacherClassSprintCard({
         return;
       }
       setSprint(res.sprint);
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const bc = new BroadcastChannel('timecoach_sprint_live');
+          bc.postMessage({ grupId: activeGroup.grupId, sprint: res.sprint });
+          bc.close();
+        }
+      } catch {
+        // yoksay
+      }
       setStatusMessage(`${activeGroup.grupAdi} için 5 dk anonim bayrak yarışı başlatıldı!`);
     } finally {
       setIsLoading(false);
@@ -105,9 +147,15 @@ export function TeacherClassSprintCard({
             <Flag className="h-5 w-5" />
           </span>
           <div>
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-              Sınıf İçi Anonim Takım Sprinti (5 Dk Bayrak Yarışı)
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                Sınıf İçi Anonim Takım Sprinti (5 Dk Bayrak Yarışı)
+              </h3>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                Canlı
+              </span>
+            </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {activeGroup.grupAdi} sınıfını isim göstermeden Takım A ve Takım B olarak eşleştirip hızlı konu yarışması başlat.
             </p>
@@ -244,6 +292,47 @@ export function StudentClassSprintCard({
   }, [loadSprint]);
 
   useEffect(() => {
+    if (!activeGroup) return;
+    const targetGrupId = activeGroup.grupId;
+    const onWsEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: string; payload?: { grupId?: number; sprint?: ClassTeamSprintState } }>).detail;
+      if (
+        detail?.type === 'class_sprint:updated' &&
+        Number(detail.payload?.grupId) === targetGrupId &&
+        detail.payload?.sprint
+      ) {
+        setSprint((prev) => ({
+          ...detail.payload!.sprint!,
+          myTeam: prev?.myTeam ?? detail.payload!.sprint!.myTeam,
+          alreadySubmitted: prev?.alreadySubmitted ?? detail.payload!.sprint!.alreadySubmitted,
+        }));
+      }
+    };
+    window.addEventListener('timecoach-ws-event', onWsEvent);
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('timecoach_sprint_live');
+        bc.onmessage = (msg) => {
+          if (msg.data?.grupId === targetGrupId && msg.data?.sprint) {
+            setSprint((prev) => ({
+              ...(msg.data.sprint as ClassTeamSprintState),
+              myTeam: prev?.myTeam,
+              alreadySubmitted: prev?.alreadySubmitted,
+            }));
+          }
+        };
+      }
+    } catch {
+      bc = null;
+    }
+    return () => {
+      window.removeEventListener('timecoach-ws-event', onWsEvent);
+      bc?.close();
+    };
+  }, [activeGroup]);
+
+  useEffect(() => {
     if (!quizRunning) return;
     const id = window.setInterval(() => {
       setElapsedSec((prev) => prev + 1);
@@ -289,6 +378,15 @@ export function StudentClassSprintCard({
         return;
       }
       setSprint(res.sprint);
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const bc = new BroadcastChannel('timecoach_sprint_live');
+          bc.postMessage({ grupId: activeGroup.grupId, sprint: res.sprint });
+          bc.close();
+        }
+      } catch {
+        // yoksay
+      }
       setFeedback(
         `Harika! ${nextCorrect}/${topic.questions.length} doğru ile Takım ${
           res.team ?? res.sprint.myTeam ?? 'A'
@@ -310,9 +408,15 @@ export function StudentClassSprintCard({
             <Trophy className="h-5 w-5" />
           </span>
           <div>
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-              Sınıf Takım Sprinti (Anonim Bayrak Yarışı)
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                Sınıf Takım Sprinti (Anonim Bayrak Yarışı)
+              </h3>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                Canlı
+              </span>
+            </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               İsmin görünmeden takımın için hızlı soruları çöz ve sınıf skor tabelasını öne taşı.
             </p>

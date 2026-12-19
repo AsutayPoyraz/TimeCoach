@@ -1532,6 +1532,11 @@ export function useTimeCoach() {
                   setXpTotal((prev) => getUserXpBalance(profileRef.current!.uid, prev));
                 }
               }
+            } else if (
+              msg.type === 'class_sprint:updated' ||
+              msg.type === 'room:presence_updated'
+            ) {
+              window.dispatchEvent(new CustomEvent('timecoach-ws-event', { detail: msg }));
             }
           } catch {
             // geçersiz ws mesajı
@@ -1550,6 +1555,17 @@ export function useTimeCoach() {
       }
     };
 
+    const onWsSend = (ev: Event) => {
+      const detail = (ev as CustomEvent<Record<string, unknown>>).detail;
+      if (!detail || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+      try {
+        wsRef.current.send(JSON.stringify(detail));
+      } catch {
+        // yoksay
+      }
+    };
+    window.addEventListener('timecoach-ws-send', onWsSend);
+
     void client.auth.getSession().then(({ data }) => {
       void handleSession(data.session);
     });
@@ -1561,6 +1577,7 @@ export function useTimeCoach() {
     });
 
     return () => {
+      window.removeEventListener('timecoach-ws-send', onWsSend);
       subscription.unsubscribe();
       if (wsRef.current) {
         wsRef.current.close();

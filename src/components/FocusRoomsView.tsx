@@ -157,7 +157,7 @@ export function FocusRoomsView({
     return () => window.clearInterval(timerId);
   }, [activeRoom?.odaId, activeRoom?.timer?.status, activeRoom?.timer?.phaseEndsAt]);
 
-  // Gerçek zamanlı oda varlık (Supabase Realtime Presence / Yerel oturum durumu)
+  // Gerçek zamanlı oda varlık (WebSocket + Supabase Realtime Presence fallback)
   useEffect(() => {
     if (!activeRoom) {
       setPresencePeers([]);
@@ -170,9 +170,42 @@ export function FocusRoomsView({
           : 'focusing'
         : 'ready';
 
+    const mySelf: RoomPresencePeer = {
+      userId: profile.id,
+      name: profile.adSoyad,
+      status: myStatus,
+    };
+
+    // WebSocket üzerinden anlık varlık bildirimi
+    window.dispatchEvent(
+      new CustomEvent('timecoach-ws-send', {
+        detail: { type: 'room:presence', odaId: activeRoom.odaId, status: myStatus },
+      })
+    );
+
+    const onWsEvent = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          type?: string;
+          payload?: { odaId?: number; peers?: RoomPresencePeer[] };
+        }>
+      ).detail;
+      if (
+        detail?.type === 'room:presence_updated' &&
+        Number(detail.payload?.odaId) === activeRoom.odaId &&
+        Array.isArray(detail.payload?.peers)
+      ) {
+        const incoming = detail.payload.peers;
+        setPresencePeers(incoming.length > 0 ? incoming : [mySelf]);
+      }
+    };
+    window.addEventListener('timecoach-ws-event', onWsEvent);
+
     if (!supabase) {
-      setPresencePeers([{ userId: profile.id, name: profile.adSoyad, status: myStatus }]);
-      return;
+      setPresencePeers([mySelf]);
+      return () => {
+        window.removeEventListener('timecoach-ws-event', onWsEvent);
+      };
     }
 
     const channel = supabase.channel(`room:${activeRoom.odaId}`, {
@@ -190,21 +223,16 @@ export function FocusRoomsView({
             }
           }
         }
-        setPresencePeers(
-          list.length > 0 ? list : [{ userId: profile.id, name: profile.adSoyad, status: myStatus }]
-        );
+        setPresencePeers(list.length > 0 ? list : [mySelf]);
       })
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
-          void channel.track({
-            userId: profile.id,
-            name: profile.adSoyad,
-            status: myStatus,
-          });
+          void channel.track(mySelf);
         }
       });
 
     return () => {
+      window.removeEventListener('timecoach-ws-event', onWsEvent);
       void supabase?.removeChannel(channel);
     };
   }, [activeRoom?.odaId, activeRoom?.timer?.status, activeRoom?.timer?.phase, profile.adSoyad, profile.id]);

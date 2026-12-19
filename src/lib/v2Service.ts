@@ -50,6 +50,12 @@ import type {
   XpLeagueEntry,
 } from '../types/timecoach';
 import { mergeRealDataIntoMasteryHeatmap } from '../utils/coachingSuite2';
+import {
+  buildFallbackExamResultMedia,
+  validateExamResultMediaJson,
+  type ExamResultRow,
+  type ParsedExamResultMediaPayload,
+} from '../utils/examResultMedia';
 
 export const BYOK_MISSING_KEY_WARNING =
   'Lütfen Profilim > AI Sağlayıcı bölümünden API anahtarınızı girin.';
@@ -335,6 +341,51 @@ export async function callExamScannerAi(params: {
   const fb = buildFallbackExamScanner(params.rawText);
   return {
     ...fb,
+    warning: resolveFallbackWarning(raw) ?? fb.warning,
+  };
+}
+
+export async function callExamResultScannerAi(params: {
+  rawText?: string;
+  imageBase64?: string;
+  mimeType?: string;
+  fileName?: string;
+  defaultExamType?: 'TYT' | 'AYT' | 'LGS' | 'Okul Denemesi';
+}): Promise<
+  ParsedExamResultMediaPayload & {
+    source: 'ai' | 'fallback';
+    warning?: string;
+    rows: ExamResultRow[];
+  }
+> {
+  const raw = await invokeAiBackend<Record<string, unknown>>(
+    'ai-exam-result-scanner',
+    '/api/v2/exam-result-scanner',
+    {
+      rawText: params.rawText ?? '',
+      imageBase64: params.imageBase64,
+      mimeType: params.mimeType,
+      fileName: params.fileName,
+      defaultExamType: params.defaultExamType,
+    },
+    false
+  );
+  const validated = validateExamResultMediaJson(raw);
+  if (validated) {
+    return {
+      ...validated,
+      source: raw?.source === 'fallback' ? 'fallback' : 'ai',
+      warning: typeof raw?.warning === 'string' ? raw.warning : undefined,
+    };
+  }
+  const fb = buildFallbackExamResultMedia({
+    rawText: params.rawText,
+    fileName: params.fileName,
+    defaultExamType: params.defaultExamType,
+  });
+  return {
+    ...fb.result,
+    source: 'fallback',
     warning: resolveFallbackWarning(raw) ?? fb.warning,
   };
 }

@@ -24,6 +24,10 @@ import {
   CLASS_SPRINT_TOPICS,
   computeSprintSubmissionPoints,
 } from './src/utils/featurePackWow.ts';
+import {
+  buildFallbackExamResultMedia,
+  validateExamResultMediaJson,
+} from './src/utils/examResultMedia.ts';
 const webpush =
   (webpushNamespace as unknown as { default?: typeof webpushNamespace }).default ??
   webpushNamespace;
@@ -1213,6 +1217,11 @@ async function startServer() {
       await upsertPowerSuiteStateDb(match.ogretmenUserId, 'class_team_sprints', mapObj);
 
       const { submittedHashes: _omit, ...publicSprint } = sprintRecord;
+      const memberIds = (match.uyeler ?? []).map((m) => m.userId);
+      emitToUsers(
+        Array.from(new Set([match.ogretmenUserId, ...memberIds])),
+        { type: 'class_sprint:updated', payload: { grupId, sprint: publicSprint } }
+      );
       res.status(201).json({ sprint: publicSprint });
     } catch (error) {
       res.status(500).json({
@@ -1285,20 +1294,29 @@ async function startServer() {
       mapObj[String(grupId)] = updatedRecord;
       await upsertPowerSuiteStateDb(match.ogretmenUserId, 'class_team_sprints', mapObj);
 
+      const publicSprintPayload = {
+        sprintId,
+        grupId,
+        topicId: String(current.topicId ?? ''),
+        dersAdi: String(current.dersAdi ?? ''),
+        konu: String(current.konu ?? ''),
+        durationMin: Number(current.durationMin ?? 5),
+        startedAt: String(current.startedAt ?? ''),
+        endsAt: String(current.endsAt ?? ''),
+        teamA: nextTeamA,
+        teamB: nextTeamB,
+      };
+      const memberIds = (match.uyeler ?? []).map((m) => m.userId);
+      emitToUsers(
+        Array.from(new Set([match.ogretmenUserId, ...memberIds])),
+        { type: 'class_sprint:updated', payload: { grupId, sprint: publicSprintPayload } }
+      );
+
       res.status(200).json({
         team: myTeam,
         earnedPoints,
         sprint: {
-          sprintId,
-          grupId,
-          topicId: String(current.topicId ?? ''),
-          dersAdi: String(current.dersAdi ?? ''),
-          konu: String(current.konu ?? ''),
-          durationMin: Number(current.durationMin ?? 5),
-          startedAt: String(current.startedAt ?? ''),
-          endsAt: String(current.endsAt ?? ''),
-          teamA: nextTeamA,
-          teamB: nextTeamB,
+          ...publicSprintPayload,
           myTeam,
           alreadySubmitted: true,
         },
@@ -4561,6 +4579,45 @@ async function startServer() {
     }
     const fallback = buildFallbackExamScanner(body.rawText);
     res.json({ ...fallback, ...(warning ? { warning } : {}) });
+  });
+
+  app.post('/api/v2/exam-result-scanner', async (req, res) => {
+    const caller = await requireV2Caller(req, res);
+    if (!caller) return;
+    const body = (req.body ?? {}) as {
+      rawText?: string;
+      imageBase64?: string;
+      mimeType?: string;
+      fileName?: string;
+      defaultExamType?: 'TYT' | 'AYT' | 'LGS' | 'Okul Denemesi';
+    };
+    let warning: string | undefined;
+    try {
+      const parsedJson = await callV2ByokJson(req, caller, {
+        systemInstruction:
+          'Sen Türk lise öğrencilerinin TYT, AYT ve LGS deneme karnesi görsellerini veya PDF sonuç belgelerini ayrıştıran bir asistansın. Yalnızca JSON döndür.',
+        promptText: `Aşağıdaki deneme sınavı sonuç belgesi görselini, PDF\'ini veya metnini analiz et ve {"sinavAdi": string, "sinavTipi": "TYT" | "AYT" | "LGS" | "Okul Denemesi", "rows": [{"dersAdi": string, "dogru": number, "yanlis": number, "bos": number}]} JSON formatında döndür. Ders adları Türkçe, Matematik, Fizik, Kimya, Biyoloji, Tarih, Coğrafya, Felsefe, Din Kültürü, Fen Bilimleri, İnkılap Tarihi, İngilizce gibi net Türkçe adlar olsun. Metin/dosya bilgisi:\n${String(body.fileName ?? '')} ${String(body.rawText ?? '').slice(0, 3500)}`,
+        inlineBase64: typeof body.imageBase64 === 'string' ? body.imageBase64 : undefined,
+        inlineMimeType: typeof body.mimeType === 'string' ? body.mimeType : undefined,
+      });
+      const validated = validateExamResultMediaJson(parsedJson);
+      if (validated) {
+        res.json({ ...validated, source: 'ai' });
+        return;
+      }
+    } catch (err) {
+      warning = resolveV2FallbackWarning(err);
+    }
+    const fallback = buildFallbackExamResultMedia({
+      rawText: body.rawText,
+      fileName: body.fileName,
+      defaultExamType: body.defaultExamType,
+    });
+    res.json({
+      ...fallback.result,
+      source: fallback.source,
+      warning: warning ?? fallback.warning,
+    });
   });
 
   app.post('/api/v2/micro-steps', async (req, res) => {

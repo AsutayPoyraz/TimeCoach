@@ -18,11 +18,16 @@ export function usePWAInstall() {
       Boolean((window.navigator as { standalone?: boolean }).standalone)
     );
   });
+  const [isIOS, setIsIOS] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return /iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase());
+  });
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
 
   useEffect(() => {
+    setIsIOS(/iphone|ipad|ipod/.test(window.navigator.userAgent.toLowerCase()));
     try {
       registerSW({ immediate: true });
     } catch {
@@ -72,6 +77,7 @@ export function usePWAInstall() {
   return {
     canInstall: Boolean(deferredPrompt) && !isInstalled,
     isInstalled,
+    isIOS,
     isOnline,
     promptInstall,
   };

@@ -90,6 +90,7 @@ interface SidebarShellProps {
   pendingApprovalsCount?: number;
   isOnline?: boolean;
   canInstallPwa?: boolean;
+  isIosInstallable?: boolean;
   onInstallPwa?: () => void;
   headerRightSlot?: ReactNode;
 }
@@ -109,10 +110,12 @@ export function SidebarShell({
   pendingApprovalsCount = 0,
   isOnline = true,
   canInstallPwa = false,
+  isIosInstallable = false,
   onInstallPwa,
   headerRightSlot,
 }: SidebarShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [iosGuideOpen, setIosGuideOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState<boolean>(() =>
     readSidebarCollapsed()
   );
@@ -748,9 +751,10 @@ export function SidebarShell({
                 <span className="whitespace-nowrap">Profilim</span>
               </GlassInteractiveButton>
 
-              {canInstallPwa && onInstallPwa && (
+              {canInstallPwa && onInstallPwa ? (
                 <GlassInteractiveButton
                   sheen
+                  data-testid="pwa-install-btn"
                   onClick={() => {
                     setMobileOpen(false);
                     onInstallPwa();
@@ -761,7 +765,20 @@ export function SidebarShell({
                   <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span className="whitespace-nowrap">Uygulamayı Yükle</span>
                 </GlassInteractiveButton>
-              )}
+              ) : isIosInstallable ? (
+                <GlassInteractiveButton
+                  data-testid="pwa-ios-install-btn"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    setIosGuideOpen(true);
+                  }}
+                  contentClassName="relative z-20 flex w-full items-center gap-2.5"
+                  className="flex w-full items-center rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-left text-xs font-semibold text-sky-900 hover:bg-sky-100 dark:border-sky-500/35 dark:bg-[#102538] dark:text-sky-200 min-h-[40px]"
+                >
+                  <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="whitespace-nowrap">Ana Ekrana Ekle (iOS)</span>
+                </GlassInteractiveButton>
+              ) : null}
 
               <GlassInteractiveButton
                 onClick={() => {
@@ -901,6 +918,47 @@ export function SidebarShell({
         )}
       </AnimatePresence>
       <OfflineSyncStatusPill />
+
+      {iosGuideOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ios-pwa-install-title"
+          onClick={() => setIosGuideOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="ios-pwa-install-title" className="font-display text-base font-bold text-slate-900 dark:text-white">
+                iPhone / iPad Ana Ekrana Ekle
+              </h3>
+              <button
+                type="button"
+                aria-label="Kapat"
+                onClick={() => setIosGuideOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <ol className="mt-3 space-y-2 text-xs text-slate-600 dark:text-slate-300 list-decimal list-inside">
+              <li>Safari alt çubuğundaki <strong>Paylaş</strong> simgesine dokunun.</li>
+              <li>Aşağı kaydırıp <strong>Ana Ekrana Ekle</strong> seçeneğini seçin.</li>
+              <li>Sağ üstteki <strong>Ekle</strong> butonuna dokunun; TimeCoach artık çevrimdışı da uygulama gibi açılır.</li>
+            </ol>
+            <button
+              type="button"
+              onClick={() => setIosGuideOpen(false)}
+              className="mt-4 w-full rounded-xl bg-sky-600 py-2 text-xs font-semibold text-white hover:bg-sky-700"
+            >
+              Anladım
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 }
